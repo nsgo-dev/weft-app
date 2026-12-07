@@ -4,14 +4,16 @@ import (
 	"fmt"
 
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/motion"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
 	"github.com/nsgo-dev/weft-app/pkg/protocol"
 )
 
-// View renders the top Weft tab bar & toolbar: sidebar toggle, horizontal scrollable
-// tab strip with OSC 7501 status dots, and right action cluster.
+// View renders the unified Weft title/tab bar: traffic-light clearance when sidebar is hidden,
+// sidebar toggle, horizontal scrollable tab strip with pulsing OSC 7501 dots, and grouped right actions.
 type View struct {
 	Store *state.Store
 }
@@ -19,19 +21,27 @@ type View struct {
 func (v View) Render(cx *core.Scope) core.Node {
 	store := v.Store
 	return core.View{
-		TestID: "tabbar",
+		TestID:  "tabbar",
+		Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOn},
 		StyleFunc: func() core.Style {
 			p := store.Palette()
-			h := core.Points(38)
+			h := core.Points(42)
 			if store.Settings.Get().CompactToolbar {
-				h = 32
+				h = 36
+			}
+			leftPad := core.Points(10)
+			// When the docked sidebar is collapsed, keep clear of macOS traffic lights.
+			if desktop.IsAvailable(cx) && !store.SidebarOpen.Get() {
+				if tb := desktop.TitleBar(cx); tb.Left > 0 {
+					leftPad = tb.Left + 8
+				}
 			}
 			return core.Style{
 				Direction:    core.Row,
 				AlignItems:   core.AlignCenter,
 				Height:       core.Pt(h),
-				Padding:      core.Symmetric(0, 8),
-				Gap:          6,
+				Padding:      core.Edges{Left: leftPad, Right: 10},
+				Gap:          8,
 				Background:   p.ToolbarBG,
 				Borders:      core.Edges{Bottom: 1},
 				BorderColors: core.EdgeColors{Bottom: p.Hairline},
@@ -66,54 +76,48 @@ func (v View) Render(cx *core.Scope) core.Node {
 							active := w.WindowID == sess.ActiveWindowID
 							ws := store.WindowStatus(w)
 							hasStatus := ws.State != "" && ws.State != protocol.ProgramStateIdle
+							pulsing := ws.State == protocol.ProgramStateWorking || ws.State == protocol.ProgramStateBlocked
+
+							dotCol := p.TextFaint
+							if hasStatus {
+								dotCol = p.StatusColor(ws.State)
+							} else if active {
+								dotCol = p.Accent
+							}
+
+							tabStyle := core.Style{
+								Direction:    core.Row,
+								AlignItems:   core.AlignCenter,
+								Gap:          7,
+								Height:       core.Pt(28),
+								Padding:      core.Edges{Left: 11, Right: 7},
+								Margin:       core.Edges{Right: 4},
+								CornerRadius: 8,
+								BorderCurve:  core.BorderCurveContinuous,
+								FlexShrink:   core.NoShrink,
+								Cursor:       core.CursorPointer,
+								Transition:   motion.HoverTransition,
+								Hover:        &core.Style{Background: p.HoverBG},
+								Active:       motion.PressScale(),
+							}
+							if active {
+								tabStyle.Background = p.ElevatedBG
+								tabStyle.BorderWidth = 1
+								tabStyle.BorderColor = p.Border
+								tabStyle.Shadows = motion.CardShadows(p.Dark)
+							} else {
+								tabStyle.Background = core.RGBA(0, 0)
+							}
 
 							tabs = append(tabs, core.View{
-								TestID: fmt.Sprintf("tab-%d", i),
+								TestID:  fmt.Sprintf("tab-%d", i),
+								Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
 								OnPress: func(core.PressEvent) {
 									store.SelectWindow(sess.SessionID, w.WindowID)
 								},
-								Style: core.Style{
-									Direction:    core.Row,
-									AlignItems:   core.AlignCenter,
-									Gap:          6,
-									Height:       core.Pt(26),
-									Padding:      core.Edges{Left: 10, Right: 6},
-									Margin:       core.Edges{Right: 3},
-									CornerRadius: 6,
-									FlexShrink:   core.NoShrink,
-									Background: func() core.Color {
-										if active {
-											return p.WindowBG
-										}
-										return core.RGBA(0, 0)
-									}(),
-									BorderWidth: func() core.Points {
-										if active {
-											return 1
-										}
-										return 0
-									}(),
-									BorderColor: p.Border,
-									Cursor:      core.CursorPointer,
-									Hover:       &core.Style{Background: p.HoverBG},
-								},
+								Style: tabStyle,
 								Children: []core.Node{
-									core.View{
-										Style: core.Style{
-											Width:        core.Pt(6),
-											Height:       core.Pt(6),
-											CornerRadius: 3,
-											Background: func() core.Color {
-												if hasStatus {
-													return p.StatusColor(ws.State)
-												}
-												if active {
-													return p.Accent
-												}
-												return p.TextFaint
-											}(),
-										},
-									},
+									motion.PulseDot{Color: dotCol, Size: 6, Active: pulsing},
 									core.Text{
 										Content:  w.Label,
 										MaxLines: 1,
@@ -140,11 +144,12 @@ func (v View) Render(cx *core.Scope) core.Node {
 											store.Dispatch("client.tab.close", map[string]any{"window_id": w.WindowID})
 										},
 										Style: core.Style{
-											Width:          core.Pt(16),
-											Height:         core.Pt(16),
-											CornerRadius:   4,
+											Width:          core.Pt(18),
+											Height:         core.Pt(18),
+											CornerRadius:   5,
 											AlignItems:     core.AlignCenter,
 											JustifyContent: core.JustifyCenter,
+											Transition:     motion.FastTransition,
 											Hover:          &core.Style{Background: p.HoverBG},
 										},
 										Children: []core.Node{
@@ -156,22 +161,26 @@ func (v View) Render(cx *core.Scope) core.Node {
 						}
 						// New Tab "+" button inline after tabs
 						tabs = append(tabs, core.View{
-							TestID: "toolbar-new-tab",
-							Label:  store.Strings().NewTab,
+							TestID:  "toolbar-new-tab",
+							Label:   store.Strings().NewTab,
+							Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
 							OnPress: func(core.PressEvent) {
 								store.Dispatch("client.tab.new", nil)
 							},
 							Style: core.Style{
-								Width:          core.Pt(24),
-								Height:         core.Pt(24),
-								CornerRadius:   6,
+								Width:          core.Pt(26),
+								Height:         core.Pt(26),
+								CornerRadius:   7,
+								BorderCurve:    core.BorderCurveContinuous,
 								AlignItems:     core.AlignCenter,
 								JustifyContent: core.JustifyCenter,
 								Cursor:         core.CursorPointer,
+								Transition:     motion.HoverTransition,
 								Hover:          &core.Style{Background: p.HoverBG},
+								Active:         motion.PressScale(),
 							},
 							Children: []core.Node{
-								ui.Icon(lucide.Plus, 13, ui.Fixed(p.TextMuted)),
+								ui.Icon(lucide.Plus, 13.5, ui.Fixed(p.TextMuted)),
 							},
 						})
 						return core.View{
@@ -182,9 +191,10 @@ func (v View) Render(cx *core.Scope) core.Node {
 				},
 			},
 
-			// Right action cluster: Split Right, Split Down, Zoom, Float, Palette, Settings
+			// Grouped right action cluster: Layout controls | App actions
 			core.View{
-				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 2, FlexShrink: core.NoShrink},
+				Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
+				Style:   core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 2, FlexShrink: core.NoShrink},
 				Children: []core.Node{
 					toolBtn(store, lucide.Columns2, store.Strings().SplitRight, "toolbar-split-right", nil, func() {
 						store.Dispatch("pane.split", map[string]any{"direction": "right"})
@@ -202,6 +212,17 @@ func (v View) Render(cx *core.Scope) core.Node {
 					toolBtn(store, lucide.PictureInPicture2, store.Strings().NewFloatingPane, "toolbar-new-float", nil, func() {
 						store.Dispatch("pane.new_floating", nil)
 					}),
+					// Hairline group separator
+					core.View{
+						StyleFunc: func() core.Style {
+							return core.Style{
+								Width:      core.Pt(1),
+								Height:     core.Pt(14),
+								Margin:     core.Symmetric(0, 5),
+								Background: store.Palette().Hairline,
+							}
+						},
+					},
 					toolBtn(store, lucide.Smartphone, store.Strings().PairDevice, "tabbar-pair", func() bool {
 						return store.PairModalOpen.Get()
 					}, func() {
@@ -225,8 +246,9 @@ func (v View) Render(cx *core.Scope) core.Node {
 
 func toolBtn(store *state.Store, icon func() *core.SVG, label, testID string, active func() bool, onPress func()) core.Node {
 	return core.View{
-		TestID: testID,
-		Label:  label,
+		TestID:  testID,
+		Label:   label,
+		Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
 		OnPress: func(core.PressEvent) {
 			if onPress != nil {
 				onPress()
@@ -234,19 +256,23 @@ func toolBtn(store *state.Store, icon func() *core.SVG, label, testID string, ac
 		},
 		StyleFunc: func() core.Style {
 			p := store.Palette()
+			isActive := active != nil && active()
 			bg := core.RGBA(0, 0)
-			if active != nil && active() {
+			if isActive {
 				bg = p.ActiveBG
 			}
 			return core.Style{
-				Width:          core.Pt(26),
-				Height:         core.Pt(26),
-				CornerRadius:   6,
+				Width:          core.Pt(28),
+				Height:         core.Pt(28),
+				CornerRadius:   7,
+				BorderCurve:    core.BorderCurveContinuous,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
 				Background:     bg,
 				Cursor:         core.CursorPointer,
+				Transition:     motion.HoverTransition,
 				Hover:          &core.Style{Background: p.HoverBG},
+				Active:         motion.PressScale(),
 			}
 		},
 		Children: []core.Node{

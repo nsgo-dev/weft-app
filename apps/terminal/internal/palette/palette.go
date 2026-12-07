@@ -8,8 +8,8 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/motion"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
-	"github.com/nsgo-dev/weft-app/apps/terminal/internal/theme"
 )
 
 type entry struct {
@@ -178,50 +178,58 @@ func (v View) Render(cx *core.Scope) core.Node {
 	})
 	cx.OnKeyWith("enter", core.KeyOptions{When: core.KeyAlways}, executeSelected)
 
+	scrimMotion := core.NewMotion(cx, &motion.ScrimEnter)
+	scrimMotion.Exit(motion.ScrimExit)
+	cardMotion := core.NewMotion(cx, &motion.ModalEnter)
+	cardMotion.Exit(motion.ModalExit)
+
 	return core.View{
 		TestID: "palette-overlay",
 		Style: core.Style{
-			Position:       core.Absolute,
-			Left:           core.Pt(0),
-			Top:            core.Pt(0),
-			Right:          core.Pt(0),
-			Bottom:         core.Pt(0),
-			ZIndex:         100,
-			AlignItems:     core.AlignCenter,
-			Padding:        core.Edges{Top: 64, Left: 16, Right: 16},
+			Position:   core.Absolute,
+			Left:       core.Pt(0),
+			Top:        core.Pt(0),
+			Right:      core.Pt(0),
+			Bottom:     core.Pt(0),
+			ZIndex:     100,
+			AlignItems: core.AlignCenter,
+			Padding:    core.Edges{Top: 68, Left: 16, Right: 16},
 		},
 		Children: []core.Node{
-			// Backdrop
+			// Frosted animated backdrop
 			core.View{
 				OnPress: func(core.PressEvent) { store.PaletteOpen.Set(false) },
 				StyleFunc: func() core.Style {
 					return core.Style{
-						Position:   core.Absolute,
-						Left:       core.Pt(0),
-						Top:        core.Pt(0),
-						Right:      core.Pt(0),
-						Bottom:     core.Pt(0),
-						Background: store.Palette().ModalScrim,
+						Position:        core.Absolute,
+						Left:            core.Pt(0),
+						Top:             core.Pt(0),
+						Right:           core.Pt(0),
+						Bottom:          core.Pt(0),
+						Background:      store.Palette().ModalScrim,
+						BackdropFilters: []core.Filter{core.Blur(8)},
+						Animated:        scrimMotion.Style(),
 					}
 				},
 			},
-			// Palette card
+			// Frosted glass Spotlight-style palette card
 			core.View{
 				TestID: "palette-modal",
 				StyleFunc: func() core.Style {
 					p := store.Palette()
 					return core.Style{
-						Width:        core.Pct(100),
-						MaxWidth:     core.Pt(560),
-						MaxHeight:    core.Pt(460),
-						CornerRadius: 12,
-						Overflow:     core.Hidden,
-						Background:   p.ElevatedBG,
-						BorderWidth:  1,
-						BorderColor:  p.Border,
-						Shadows: []core.BoxShadow{
-							{Color: theme.WithAlpha(core.RGB(0x000000), 0.42), Offset: core.Point{Y: 14}, Blur: 36},
-						},
+						Width:           core.Pct(100),
+						MaxWidth:        core.Pt(580),
+						MaxHeight:       core.Pt(470),
+						CornerRadius:    16,
+						BorderCurve:     core.BorderCurveContinuous,
+						Overflow:        core.Hidden,
+						Background:      p.GlassBG,
+						BackdropFilters: []core.Filter{core.Blur(28)},
+						BorderWidth:     1,
+						BorderColor:     p.Border,
+						Shadows:         motion.ModalShadows(p.Dark),
+						Animated:        cardMotion.Style(),
 					}
 				},
 				Children: []core.Node{
@@ -325,12 +333,15 @@ func (v View) Render(cx *core.Scope) core.Node {
 											Direction:      core.Row,
 											AlignItems:     core.AlignCenter,
 											JustifyContent: core.JustifySpaceBetween,
-											Height:         core.Pt(32),
-											Padding:        core.Symmetric(0, 10),
-											CornerRadius:   6,
+											Height:         core.Pt(34),
+											Padding:        core.Symmetric(0, 11),
+											CornerRadius:   8,
+											BorderCurve:    core.BorderCurveContinuous,
 											Background:     bg,
 											Cursor:         core.CursorPointer,
+											Transition:     motion.FastTransition,
 											Hover:          &core.Style{Background: p.HoverBG},
+											Active:         motion.PressScale(),
 										},
 										Children: []core.Node{
 											core.View{

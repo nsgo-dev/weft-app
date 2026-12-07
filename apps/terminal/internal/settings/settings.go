@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/i18n"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/motion"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/theme"
 )
@@ -28,6 +29,11 @@ func (v View) Render(cx *core.Scope) core.Node {
 		store.SettingsOpen.Set(false)
 	})
 
+	scrimMotion := core.NewMotion(cx, &motion.ScrimEnter)
+	scrimMotion.Exit(motion.ScrimExit)
+	cardMotion := core.NewMotion(cx, &motion.ModalEnter)
+	cardMotion.Exit(motion.ModalExit)
+
 	return core.View{
 		TestID: "settings-overlay",
 		Style: core.Style{
@@ -42,38 +48,41 @@ func (v View) Render(cx *core.Scope) core.Node {
 			Padding:        core.All(20),
 		},
 		Children: []core.Node{
-			// Scrim
+			// Frosted animated scrim
 			core.View{
 				OnPress: func(core.PressEvent) { store.SettingsOpen.Set(false) },
 				StyleFunc: func() core.Style {
 					return core.Style{
-						Position:   core.Absolute,
-						Left:       core.Pt(0),
-						Top:        core.Pt(0),
-						Right:      core.Pt(0),
-						Bottom:     core.Pt(0),
-						Background: store.Palette().ModalScrim,
+						Position:        core.Absolute,
+						Left:            core.Pt(0),
+						Top:             core.Pt(0),
+						Right:           core.Pt(0),
+						Bottom:          core.Pt(0),
+						Background:      store.Palette().ModalScrim,
+						BackdropFilters: []core.Filter{core.Blur(8)},
+						Animated:        scrimMotion.Style(),
 					}
 				},
 			},
-			// Modal dialog
+			// Frosted glass Settings modal
 			core.View{
 				TestID: "settings-modal",
 				StyleFunc: func() core.Style {
 					p := store.Palette()
 					return core.Style{
-						Width:        core.Pct(100),
-						MaxWidth:     core.Pt(780),
-						Height:       core.Pct(100),
-						MaxHeight:    core.Pt(560),
-						CornerRadius: 12,
-						Overflow:     core.Hidden,
-						Background:   p.ElevatedBG,
-						BorderWidth:  1,
-						BorderColor:  p.Border,
-						Shadows: []core.BoxShadow{
-							{Color: theme.WithAlpha(core.RGB(0x000000), 0.44), Offset: core.Point{Y: 16}, Blur: 40},
-						},
+						Width:           core.Pct(100),
+						MaxWidth:        core.Pt(800),
+						Height:          core.Pct(100),
+						MaxHeight:       core.Pt(580),
+						CornerRadius:    16,
+						BorderCurve:     core.BorderCurveContinuous,
+						Overflow:        core.Hidden,
+						Background:      p.GlassBG,
+						BackdropFilters: []core.Filter{core.Blur(28)},
+						BorderWidth:     1,
+						BorderColor:     p.Border,
+						Shadows:         motion.ModalShadows(p.Dark),
+						Animated:        cardMotion.Style(),
 					}
 				},
 				Children: []core.Node{
