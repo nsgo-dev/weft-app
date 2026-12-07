@@ -13,9 +13,6 @@ import (
 	"github.com/nsgo-dev/terminal-app/pkg/protocol"
 )
 
-// IsExternalRexSocket always returns false on js/wasm.
-func IsExternalRexSocket(string) bool { return false }
-
 // DefaultSocketPath returns an empty string on js/wasm where local Unix sockets
 // are unavailable.
 func DefaultSocketPath() string {

@@ -13,7 +13,7 @@ import (
 	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/theme"
 )
 
-// View renders the multi-category Rex Settings modal dialog.
+// View renders the multi-category Weft Settings modal dialog.
 type View struct {
 	Store *state.Store
 }

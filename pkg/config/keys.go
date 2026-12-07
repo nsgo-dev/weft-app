@@ -13,7 +13,7 @@ func DefaultAppleKeys() bool {
 	return runtime.GOOS == "darwin"
 }
 
-// KeySpec represents a parsed, canonically normalized Rex key binding
+// KeySpec represents a parsed, canonically normalized Weft key binding
 // specification with an optional mode prefix and one or more chord strokes.
 type KeySpec struct {
 	Mode    string   `json:"mode,omitempty"`
@@ -30,7 +30,7 @@ func (k KeySpec) Canonical() string {
 	return seq
 }
 
-// Display returns the Rex CLI display representation matching `rex keymap`
+// Display returns the Weft CLI display representation matching `weft keymap`
 // (e.g. "ctrl+a shift+\\", "repeat/esc", "shift+cmd+z").
 func (k KeySpec) Display() string {
 	parts := make([]string, len(k.Strokes))
@@ -57,7 +57,7 @@ func (k KeySpec) Equal(other KeySpec) bool {
 	return true
 }
 
-// Canonical modifier order matching Rex: ctrl, alt, shift, cmd.
+// Canonical modifier order matching Weft: ctrl, alt, shift, cmd.
 var canonicalModOrder = []string{"ctrl", "alt", "shift", "cmd"}
 
 // keyAliases maps common key aliases to their canonical lower-case key names.
@@ -144,12 +144,12 @@ var shiftedSymbols = map[string]string{
 }
 
 // displayKeyAliases maps canonical key names to their compact display names
-// used by `rex keymap`.
+// used by `weft keymap`.
 var displayKeyAliases = map[string]string{
 	"escape": "esc",
 }
 
-// FormatStrokeDisplay formats a canonical stroke for display in `rex keymap`
+// FormatStrokeDisplay formats a canonical stroke for display in `weft keymap`
 // and Key Sequence Hints HUDs.
 func FormatStrokeDisplay(canonicalStroke string) string {
 	if canonicalStroke == "" {
@@ -165,14 +165,14 @@ func FormatStrokeDisplay(canonicalStroke string) string {
 	return strings.Join(append(mods, key), "+")
 }
 
-// FormatDisplay parses a key specification and returns its `rex keymap` display
+// FormatDisplay parses a key specification and returns its `weft keymap` display
 // string using the current platform's AppleKeys default.
 func FormatDisplay(spec string) (string, error) {
 	return FormatDisplayWith(spec, DefaultAppleKeys())
 }
 
 // FormatDisplayWith parses a key specification with the given AppleKeys flag
-// and returns its `rex keymap` display string.
+// and returns its `weft keymap` display string.
 func FormatDisplayWith(spec string, apple bool) (string, error) {
 	ks, err := ParseKeySpecWith(spec, apple)
 	if err != nil {
@@ -181,14 +181,14 @@ func FormatDisplayWith(spec string, apple bool) (string, error) {
 	return ks.Display(), nil
 }
 
-// ParseKeySpec parses and normalizes a Rex key specification (optional
+// ParseKeySpec parses and normalizes a Weft key specification (optional
 // `<mode>/` prefix and `>` or space-separated chord strokes) using the current
 // platform's AppleKeys default.
 func ParseKeySpec(spec string) (KeySpec, error) {
 	return ParseKeySpecWith(spec, DefaultAppleKeys())
 }
 
-// ParseKeySpecWith parses and normalizes a Rex key specification with explicit
+// ParseKeySpecWith parses and normalizes a Weft key specification with explicit
 // AppleKeys control ("mod" -> "cmd" when apple is true, "ctrl" otherwise).
 func ParseKeySpecWith(spec string, apple bool) (KeySpec, error) {
 	trimmed := strings.TrimSpace(spec)
@@ -321,7 +321,7 @@ func isValidCanonicalKey(key string) bool {
 	return len(runes) == 1 && unicode.IsPrint(runes[0]) && !unicode.IsSpace(runes[0])
 }
 
-// isValidModeName reports whether s is a valid Rex mode identifier
+// isValidModeName reports whether s is a valid Weft mode identifier
 // ([a-zA-Z_][a-zA-Z0-9_-]*).
 func isValidModeName(s string) bool {
 	if s == "" {

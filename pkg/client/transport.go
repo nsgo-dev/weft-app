@@ -31,7 +31,7 @@ const (
 	DataHandshakeType = "data_connect"
 )
 
-// TransportScheme identifies a supported Rex transport scheme.
+// TransportScheme identifies a supported Weft transport scheme.
 type TransportScheme string
 
 const (
@@ -53,7 +53,7 @@ var (
 // transports (Unix, TCP, SSH) immediately before switching to framed binary
 // protocol.WriteFrame / protocol.ReadFrame frames:
 //
-//	{"type":"data_connect","ticket":"...","protocol":"rex.terminal.mirror.v1"}\n
+//	{"type":"data_connect","ticket":"...","protocol":"weft.terminal.mirror.v1"}\n
 //
 // On WebSocket transports, clients dial WSPathData with query parameters
 // ticket=<ticket>&protocol=<proto> and exchange binary WebSocket frames
@@ -84,7 +84,7 @@ type DataConn interface {
 	Close() error
 }
 
-// ParsedAddr holds a normalized Rex server address.
+// ParsedAddr holds a normalized Weft server address.
 type ParsedAddr struct {
 	Scheme TransportScheme
 	Raw    string
@@ -95,7 +95,7 @@ type ParsedAddr struct {
 	URL    string // WebSocket URL
 }
 
-// ParseAddress parses a Rex server address into a normalized ParsedAddr.
+// ParseAddress parses a Weft server address into a normalized ParsedAddr.
 // Supported forms:
 //   - unix:///path/to/sock or /path/to/sock
 //   - tcp://host:port or host:port

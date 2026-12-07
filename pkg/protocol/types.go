@@ -74,7 +74,7 @@ type ServerVersion struct {
 	GoVersion string `json:"go_version,omitempty"`
 }
 
-// ServerStatus summarizes runtime health and counters for the Rex daemon.
+// ServerStatus summarizes runtime health and counters for the Weft daemon.
 type ServerStatus struct {
 	Running       bool          `json:"running"`
 	PID           int           `json:"pid,omitempty"`
@@ -101,7 +101,7 @@ type SessionSummary struct {
 	UpdatedAt      time.Time `json:"updated_at,omitempty"`
 }
 
-// SessionView is the full serialized snapshot of a Rex session.
+// SessionView is the full serialized snapshot of a Weft session.
 type SessionView struct {
 	Revision       uint64       `json:"revision"`
 	SessionID      string       `json:"session_id"`
@@ -200,7 +200,7 @@ type KeymapResponse struct {
 	Bindings   []KeyBindingSpec `json:"bindings,omitempty"`
 }
 
-// HostConfig describes a local or remote Rex host target.
+// HostConfig describes a local or remote Weft host target.
 type HostConfig struct {
 	HostID     string            `json:"host_id"`
 	Name       string            `json:"name"`
@@ -278,7 +278,7 @@ type ProcessInfo struct {
 	State   string   `json:"state,omitempty"`
 }
 
-// Event represents a sequenced pub/sub notification from the Rex server.
+// Event represents a sequenced pub/sub notification from the Weft server.
 type Event struct {
 	Seq       uint64          `json:"seq"`
 	Type      string          `json:"type"`

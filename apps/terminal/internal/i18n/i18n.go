@@ -15,7 +15,7 @@ const (
 	LangZH   Lang = "zh"
 )
 
-// Strings holds all user-facing UI labels for Rex Terminal.
+// Strings holds all user-facing UI labels for Weft Terminal.
 type Strings struct {
 	AppName string
 
@@ -170,7 +170,7 @@ type Strings struct {
 }
 
 var en = Strings{
-	AppName: "Rex",
+	AppName: "Weft",
 
 	LocalHost:      "Local",
 	Connected:      "Connected",
@@ -310,11 +310,11 @@ var en = Strings{
 	MenuCopy:        "Copy",
 	MenuPaste:       "Paste",
 	MenuSelectAll:   "Select All",
-	MenuQuit:        "Quit Rex",
+	MenuQuit:        "Quit Weft",
 }
 
 var zh = Strings{
-	AppName: "Rex",
+	AppName: "Weft",
 
 	LocalHost:      "本机",
 	Connected:      "已连接",
@@ -454,7 +454,7 @@ var zh = Strings{
 	MenuCopy:        "复制",
 	MenuPaste:       "粘贴",
 	MenuSelectAll:   "全选",
-	MenuQuit:        "退出 Rex",
+	MenuQuit:        "退出 Weft",
 }
 
 // Resolve returns the localized Strings for override or the active scope locale.

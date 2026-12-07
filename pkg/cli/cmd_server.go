@@ -20,17 +20,17 @@ import (
 )
 
 func (s *runState) defaultConfigPath() string {
-	if env := s.getenv("REX_CONFIG"); env != "" {
+	if env := s.getenv("WEFT_CONFIG"); env != "" {
 		return env
 	}
 	if runtime.GOOS == "windows" {
 		if appData := s.getenv("AppData"); appData != "" {
-			return filepath.Join(appData, "nsgo-rex", "init.lua")
+			return filepath.Join(appData, "weft", "init.lua")
 		}
 		return config.DefaultConfigPath()
 	}
 	if xdg := s.getenv("XDG_CONFIG_HOME"); xdg != "" {
-		return filepath.Join(xdg, "nsgo-rex", "init.lua")
+		return filepath.Join(xdg, "weft", "init.lua")
 	}
 	return config.DefaultConfigPath()
 }
@@ -45,12 +45,12 @@ func (s *runState) defaultLogsPath(socketPath string) string {
 		return filepath.Join(filepath.Dir(socketPath), "server.log")
 	}
 	if dir, err := os.UserCacheDir(); err == nil && dir != "" {
-		return filepath.Join(dir, "nsgo-rex", "server.log")
+		return filepath.Join(dir, "weft", "server.log")
 	}
-	return filepath.Join(os.TempDir(), "nsgo-rex", "server.log")
+	return filepath.Join(os.TempDir(), "weft", "server.log")
 }
 
-// --- rex server ---
+// --- weft server ---
 
 func (s *runState) cmdServer(ctx context.Context, args []string) error {
 	sub, rest, err := s.extractLeadingCommand(args)
@@ -143,9 +143,9 @@ func (s *runState) cmdServerStart(ctx context.Context, args []string) error {
 		return s.writeJSON(info)
 	}
 	if info.PID > 0 {
-		fmt.Fprintf(s.stdout, "rex server started (pid %d, socket %s)\n", info.PID, info.SocketPath)
+		fmt.Fprintf(s.stdout, "weft server started (pid %d, socket %s)\n", info.PID, info.SocketPath)
 	} else {
-		fmt.Fprintf(s.stdout, "rex server started (%s)\n", info.SocketPath)
+		fmt.Fprintf(s.stdout, "weft server started (%s)\n", info.SocketPath)
 	}
 	return nil
 }
@@ -291,7 +291,7 @@ func (s *runState) cmdServerStop(ctx context.Context, args []string) error {
 		if s.global.JSON {
 			return s.writeJSON(map[string]any{"stopped": false, "reason": "not_running"})
 		}
-		fmt.Fprintln(s.stdout, "rex server is not running")
+		fmt.Fprintln(s.stdout, "weft server is not running")
 		return nil
 	}
 	defer c.Close()
@@ -310,7 +310,7 @@ func (s *runState) cmdServerStop(ctx context.Context, args []string) error {
 					"block_count":   st.BlockCount,
 				})
 			}
-			fmt.Fprintf(s.stdout, "rex server busy (%d sessions, %d blocks); not stopped\n", st.SessionCount, st.BlockCount)
+			fmt.Fprintf(s.stdout, "weft server busy (%d sessions, %d blocks); not stopped\n", st.SessionCount, st.BlockCount)
 			return nil
 		}
 	}
@@ -321,7 +321,7 @@ func (s *runState) cmdServerStop(ctx context.Context, args []string) error {
 	if s.global.JSON {
 		return s.writeJSON(map[string]any{"stopped": true})
 	}
-	fmt.Fprintln(s.stdout, "rex server stopped")
+	fmt.Fprintln(s.stdout, "weft server stopped")
 	return nil
 }
 
@@ -343,7 +343,7 @@ func (s *runState) cmdServerStdio(ctx context.Context, args []string) error {
 	return s.app.ServerHooks.RunStdio(ctx, s.defaultSocketPath())
 }
 
-// --- rex config ---
+// --- weft config ---
 
 func (s *runState) cmdConfig(ctx context.Context, args []string) error {
 	sub, rest, err := s.extractLeadingCommand(args)
@@ -459,7 +459,7 @@ func (s *runState) cmdConfigReload(ctx context.Context, args []string) error {
 	return nil
 }
 
-// --- rex keymap ---
+// --- weft keymap ---
 
 func (s *runState) cmdKeymap(_ context.Context, args []string) error {
 	var (
@@ -577,7 +577,7 @@ func (s *runState) cmdKeymap(_ context.Context, args []string) error {
 	return s.writeTable([]string{"KEY", "MODE", "ACTION", "ARGS", "SOURCE"}, rows)
 }
 
-// --- rex hosts ---
+// --- weft hosts ---
 
 func (s *runState) cmdHosts(_ context.Context, args []string) error {
 	sub, rest, err := s.extractLeadingCommand(args)
@@ -740,7 +740,7 @@ func (s *runState) cmdHostsRemove(args []string) error {
 	return nil
 }
 
-// --- rex whoami ---
+// --- weft whoami ---
 
 type whoamiReport struct {
 	Principal  *protocol.Principal `json:"principal,omitempty"`
@@ -789,9 +789,9 @@ func (s *runState) cmdWhoAmI(ctx context.Context, args []string) error {
 		ClientID:  who.ClientID,
 		Endpoint:  endpoint,
 		Version:   s.version(),
-		SessionID: firstNonEmpty(s.global.Session, s.getenv("REX_SESSION"), who.SessionID),
-		WindowID:  firstNonEmpty(s.global.Window, s.getenv("REX_WINDOW")),
-		BlockID:   firstNonEmpty(s.global.Block, s.getenv("REX_BLOCK")),
+		SessionID: firstNonEmpty(s.global.Session, s.getenv("WEFT_SESSION"), who.SessionID),
+		WindowID:  firstNonEmpty(s.global.Window, s.getenv("WEFT_WINDOW")),
+		BlockID:   firstNonEmpty(s.global.Block, s.getenv("WEFT_BLOCK")),
 	}
 	if who.Info.Metadata != nil {
 		report.InstanceID = who.Info.Metadata["instance_id"]
@@ -862,10 +862,10 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-// --- rex terminfo ---
+// --- weft terminfo ---
 
-const rexTerminfoSource = `# Rex terminal description (xterm-256color compatible)
-xterm-256color|rex|Rex terminal emulator (256 colors + truecolor),
+const weftTerminfoSource = `# Weft terminal description (xterm-256color compatible)
+xterm-256color|weft|Weft terminal emulator (256 colors + truecolor),
 	use=xterm-256color,
 `
 
@@ -892,10 +892,10 @@ func (s *runState) cmdTerminfo(ctx context.Context, args []string) error {
 			return s.writeJSON(map[string]any{
 				"term":        "xterm-256color",
 				"truecolor":   true,
-				"description": rexTerminfoSource,
+				"description": weftTerminfoSource,
 			})
 		}
-		fmt.Fprintf(s.stdout, "TERM=xterm-256color\n%s", rexTerminfoSource)
+		fmt.Fprintf(s.stdout, "TERM=xterm-256color\n%s", weftTerminfoSource)
 		return nil
 
 	case "install":
@@ -921,7 +921,7 @@ func (s *runState) cmdTerminfo(ctx context.Context, args []string) error {
 			return fmt.Errorf("tic not found in PATH; install ncurses or use standard TERM=xterm-256color")
 		}
 		cmd := exec.CommandContext(ctx, ticPath, "-x", "-")
-		cmd.Stdin = strings.NewReader(rexTerminfoSource)
+		cmd.Stdin = strings.NewReader(weftTerminfoSource)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("tic failed: %w: %s", err, strings.TrimSpace(string(out)))
@@ -937,7 +937,7 @@ func (s *runState) cmdTerminfo(ctx context.Context, args []string) error {
 	}
 }
 
-// --- rex completion ---
+// --- weft completion ---
 
 var topLevelCommands = []string{
 	"new", "ls", "list", "run", "split", "do", "send", "send-key", "capture",
@@ -982,8 +982,8 @@ func (s *runState) cmdCompletion(_ context.Context, args []string) error {
 
 func generateBashCompletion() string {
 	cmds := strings.Join(topLevelCommands, " ")
-	return fmt.Sprintf(`# bash completion for rex
-_rex_completions() {
+	return fmt.Sprintf(`# bash completion for weft
+_weft_completions() {
     local cur prev words cword
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
@@ -1036,14 +1036,14 @@ _rex_completions() {
             ;;
     esac
 }
-complete -F _rex_completions rex
+complete -F _weft_completions weft
 `, cmds)
 }
 
 func generateZshCompletion() string {
-	return `#compdef rex
+	return `#compdef weft
 
-_rex() {
+_weft() {
     local -a commands
     commands=(
         'new:Create a new session'
@@ -1057,7 +1057,7 @@ _rex() {
         'capture:Capture terminal screen or scrollback'
         'kill:Destroy session(s)'
         'open:Open URL or file on client'
-        'cp:Copy files to/from a remote Rex server'
+        'cp:Copy files to/from a remote Weft server'
         'forward:Forward TCP or Unix ports'
         'fwd:Forward TCP or Unix ports'
         'focus:Focus a block, window, or direction'
@@ -1073,7 +1073,7 @@ _rex() {
         'wait:Wait until target ends/exits'
         'api:Inspect and invoke RPC methods'
         'actions:List available actions'
-        'server:Manage Rex server daemon'
+        'server:Manage Weft server daemon'
         'config:Check or reload configuration'
         'keymap:Display active keybindings and modes'
         'hosts:Manage remote host shortcuts'
@@ -1104,7 +1104,7 @@ _rex() {
 
     case $state in
         cmd)
-            _describe -t commands 'rex command' commands
+            _describe -t commands 'weft command' commands
             ;;
         args)
             case $words[1] in
@@ -1124,29 +1124,29 @@ _rex() {
     esac
 }
 
-_rex "$@"
+_weft "$@"
 `
 }
 
 func generateFishCompletion() string {
 	var b strings.Builder
-	b.WriteString("# fish completion for rex\n")
-	b.WriteString("complete -c rex -f\n")
-	b.WriteString("complete -c rex -s S -l server -r -d 'Target server host label or address'\n")
-	b.WriteString("complete -c rex -l socket -r -F -d 'Explicit Unix socket path'\n")
-	b.WriteString("complete -c rex -s C -l client -r -d 'Target client ID or label'\n")
-	b.WriteString("complete -c rex -s s -l session -r -d 'Target session ID or label'\n")
-	b.WriteString("complete -c rex -s b -l block -r -d 'Target block ID or label'\n")
-	b.WriteString("complete -c rex -s w -l window -r -d 'Target window ID or label'\n")
-	b.WriteString("complete -c rex -l json -d 'Emit structured JSON output'\n")
-	b.WriteString("complete -c rex -l autostart -d 'Auto-start local server'\n")
-	b.WriteString("complete -c rex -l no-autostart -d 'Disable auto-start'\n")
-	b.WriteString("complete -c rex -l timeout -r -d 'RPC timeout duration'\n")
-	b.WriteString("complete -c rex -l color -r -a 'auto always never' -d 'Color output mode'\n")
-	b.WriteString("complete -c rex -s v -l verbose -d 'Verbose output'\n")
-	b.WriteString("complete -c rex -s h -l help -d 'Show help'\n")
+	b.WriteString("# fish completion for weft\n")
+	b.WriteString("complete -c weft -f\n")
+	b.WriteString("complete -c weft -s S -l server -r -d 'Target server host label or address'\n")
+	b.WriteString("complete -c weft -l socket -r -F -d 'Explicit Unix socket path'\n")
+	b.WriteString("complete -c weft -s C -l client -r -d 'Target client ID or label'\n")
+	b.WriteString("complete -c weft -s s -l session -r -d 'Target session ID or label'\n")
+	b.WriteString("complete -c weft -s b -l block -r -d 'Target block ID or label'\n")
+	b.WriteString("complete -c weft -s w -l window -r -d 'Target window ID or label'\n")
+	b.WriteString("complete -c weft -l json -d 'Emit structured JSON output'\n")
+	b.WriteString("complete -c weft -l autostart -d 'Auto-start local server'\n")
+	b.WriteString("complete -c weft -l no-autostart -d 'Disable auto-start'\n")
+	b.WriteString("complete -c weft -l timeout -r -d 'RPC timeout duration'\n")
+	b.WriteString("complete -c weft -l color -r -a 'auto always never' -d 'Color output mode'\n")
+	b.WriteString("complete -c weft -s v -l verbose -d 'Verbose output'\n")
+	b.WriteString("complete -c weft -s h -l help -d 'Show help'\n")
 	for _, cmd := range topLevelCommands {
-		fmt.Fprintf(&b, "complete -c rex -n '__fish_use_subcommand' -a '%s'\n", cmd)
+		fmt.Fprintf(&b, "complete -c weft -n '__fish_use_subcommand' -a '%s'\n", cmd)
 	}
 	subMap := map[string][]string{
 		"session":    {"new", "ls", "list", "inspect", "rename", "move", "kill", "undo-close"},
@@ -1168,84 +1168,84 @@ func generateFishCompletion() string {
 	sort.Strings(keys)
 	for _, k := range keys {
 		for _, sub := range subMap[k] {
-			fmt.Fprintf(&b, "complete -c rex -n '__fish_seen_subcommand_from %s' -a '%s'\n", k, sub)
+			fmt.Fprintf(&b, "complete -c weft -n '__fish_seen_subcommand_from %s' -a '%s'\n", k, sub)
 		}
 	}
 	return b.String()
 }
 
-// --- rex skill & __internal skill ---
+// --- weft skill & __internal skill ---
 
-const rexAgentSkillGuide = `# Rex CLI Guide for AI Coding Agents
+const weftAgentSkillGuide = `# Weft CLI Guide for AI Coding Agents
 
-Use the ` + "`rex`" + ` CLI to manage persistent Rex sessions, tabs (windows), split panes (blocks), run commands, inspect terminal output, and control connected Rex apps.
+Use the ` + "`weft`" + ` CLI to manage persistent Weft sessions, tabs (windows), split panes (blocks), run commands, inspect terminal output, and control connected Weft apps.
 
 ## Core Principles
 
 1. Always pass ` + "`--json`" + ` when parsing output programmatically.
-2. Start by inspecting context with ` + "`rex whoami --json`" + ` and listing workspaces with ` + "`rex ls --json`" + `.
-3. Target resources explicitly via ` + "`-s/--session`" + `, ` + "`-w/--window`" + `, ` + "`-b/--block`" + `, or ` + "`-C/--client`" + `. Inside a Rex PTY, ` + "`$REX_BLOCK`" + ` is automatically used as the default target.
-4. Prefer ` + "`rex run --wait --json -- <cmd>`" + ` for non-interactive commands so you get deterministic exit status.
-5. For interactive tools (servers, REPLs, TUI debuggers), launch in a split or window and inspect with ` + "`rex capture`" + `, ` + "`rex send`" + `, and ` + "`rex send-key`" + `.
+2. Start by inspecting context with ` + "`weft whoami --json`" + ` and listing workspaces with ` + "`weft ls --json`" + `.
+3. Target resources explicitly via ` + "`-s/--session`" + `, ` + "`-w/--window`" + `, ` + "`-b/--block`" + `, or ` + "`-C/--client`" + `. Inside a Weft PTY, ` + "`$WEFT_BLOCK`" + ` is automatically used as the default target.
+4. Prefer ` + "`weft run --wait --json -- <cmd>`" + ` for non-interactive commands so you get deterministic exit status.
+5. For interactive tools (servers, REPLs, TUI debuggers), launch in a split or window and inspect with ` + "`weft capture`" + `, ` + "`weft send`" + `, and ` + "`weft send-key`" + `.
 
 ## Essential Commands
 
 ### Sessions, Windows & Blocks
-- ` + "`rex new [NAME] -- <cmd>`" + ` — create a session
-- ` + "`rex ls --json`" + ` — list sessions
-- ` + "`rex session inspect [SESSION] --json`" + ` — full window/layer/block tree
-- ` + "`rex window new [NAME] -- <cmd>`" + ` — open a new tab
-- ` + "`rex split --split=right|left|above|below [-b BLOCK] [--dir DIR] -- <cmd>`" + ` — split a pane
-- ` + "`rex block ls --json`" + ` / ` + "`rex block inspect [BLOCK] --json`" + ` — list or inspect panes
+- ` + "`weft new [NAME] -- <cmd>`" + ` — create a session
+- ` + "`weft ls --json`" + ` — list sessions
+- ` + "`weft session inspect [SESSION] --json`" + ` — full window/layer/block tree
+- ` + "`weft window new [NAME] -- <cmd>`" + ` — open a new tab
+- ` + "`weft split --split=right|left|above|below [-b BLOCK] [--dir DIR] -- <cmd>`" + ` — split a pane
+- ` + "`weft block ls --json`" + ` / ` + "`weft block inspect [BLOCK] --json`" + ` — list or inspect panes
 
 ### Running & Controlling Terminals
-- ` + "`rex run --wait [--dir DIR] [--label NAME] -- <cmd>`" + ` — run and wait for exit code
-- ` + "`rex send [-b BLOCK] --newline \"command\"`" + ` — type input into a pane
-- ` + "`rex send-key [-b BLOCK] ctrl+c`" + ` — send control or navigation keys
-- ` + "`rex capture [-b BLOCK] [--lines N] [--scrollback] [--trim] [--format text|ansi|html]`" + ` — read terminal screen
-- ` + "`rex wait [-b BLOCK] [--status done,blocked,error] [--timeout 5m]`" + ` — wait for exit or OSC 7501 status
-- ` + "`rex events [-s SESSION] [--type TYPE] --json`" + ` — stream NDJSON server events
+- ` + "`weft run --wait [--dir DIR] [--label NAME] -- <cmd>`" + ` — run and wait for exit code
+- ` + "`weft send [-b BLOCK] --newline \"command\"`" + ` — type input into a pane
+- ` + "`weft send-key [-b BLOCK] ctrl+c`" + ` — send control or navigation keys
+- ` + "`weft capture [-b BLOCK] [--lines N] [--scrollback] [--trim] [--format text|ansi|html]`" + ` — read terminal screen
+- ` + "`weft wait [-b BLOCK] [--status done,blocked,error] [--timeout 5m]`" + ` — wait for exit or OSC 7501 status
+- ` + "`weft events [-s SESSION] [--type TYPE] --json`" + ` — stream NDJSON server events
 
 ### Layout, Actions & Remote Operations
-- ` + "`rex focus [TARGET | --direction left|right|up|down|next|prev]`" + `
-- ` + "`rex zoom [BLOCK] [--on | --off | --toggle]`" + `
-- ` + "`rex move BLOCK --beside TARGET --split=right|left|above|below`" + `
-- ` + "`rex swap BLOCK_A BLOCK_B`" + `
-- ` + "`rex resize [-b BLOCK] --direction right --amount 10`" + `
-- ` + "`rex do ACTION [key=val...]`" + ` / ` + "`rex do --lua \"rex.call('session.list')\"`" + `
-- ` + "`rex cp [-r] HOST:/remote/path ./local`" + ` — copy files over Rex binary streams
-- ` + "`rex forward -L 8080:127.0.0.1:8080`" + ` — tunnel TCP/Unix ports
-- ` + "`rex api list --json`" + ` / ` + "`rex api describe METHOD`" + ` / ` + "`rex api call METHOD k=v`" + `
+- ` + "`weft focus [TARGET | --direction left|right|up|down|next|prev]`" + `
+- ` + "`weft zoom [BLOCK] [--on | --off | --toggle]`" + `
+- ` + "`weft move BLOCK --beside TARGET --split=right|left|above|below`" + `
+- ` + "`weft swap BLOCK_A BLOCK_B`" + `
+- ` + "`weft resize [-b BLOCK] --direction right --amount 10`" + `
+- ` + "`weft do ACTION [key=val...]`" + ` / ` + "`weft do --lua \"weft.call('session.list')\"`" + `
+- ` + "`weft cp [-r] HOST:/remote/path ./local`" + ` — copy files over Weft binary streams
+- ` + "`weft forward -L 8080:127.0.0.1:8080`" + ` — tunnel TCP/Unix ports
+- ` + "`weft api list --json`" + ` / ` + "`weft api describe METHOD`" + ` / ` + "`weft api call METHOD k=v`" + `
 
 ### Configuration & Daemon
-- ` + "`rex config check --json`" + ` / ` + "`rex config reload`" + `
-- ` + "`rex keymap --json`" + `
-- ` + "`rex server status --json`" + ` / ` + "`rex server logs -n 100`" + `
+- ` + "`weft config check --json`" + ` / ` + "`weft config reload`" + `
+- ` + "`weft keymap --json`" + `
+- ` + "`weft server status --json`" + ` / ` + "`weft server logs -n 100`" + `
 `
 
-const rexSkillStub = `---
-name: rex
-description: Use the rex CLI to manage Rex sessions, open tabs, arrange panes, run commands, inspect terminal output, and control connected Rex apps.
+const weftSkillStub = `---
+name: weft
+description: Use the weft CLI to manage Weft sessions, open tabs, arrange panes, run commands, inspect terminal output, and control connected Weft apps.
 metadata:
-  rex-stub: "2"
+  weft-stub: "2"
 ---
-<!-- Installed by "rex skill setup". Remove it with "rex skill remove". -->
+<!-- Installed by "weft skill setup". Remove it with "weft skill remove". -->
 
-Run ` + "`rex __internal skill`" + ` and follow the guide it prints. The guide comes from
-the installed Rex CLI, so it describes the commands available in that version.
+Run ` + "`weft __internal skill`" + ` and follow the guide it prints. The guide comes from
+the installed Weft CLI, so it describes the commands available in that version.
 
-If the command fails, the installed Rex version predates the guide. Start with
-` + "`rex whoami --json`" + `, then use ` + "`rex --help`" + ` and ` + "`rex COMMAND --help`" + `.
+If the command fails, the installed Weft version predates the guide. Start with
+` + "`weft whoami --json`" + `, then use ` + "`weft --help`" + ` and ` + "`weft COMMAND --help`" + `.
 `
 
 func (s *runState) defaultSkillDir() string {
-	if env := s.getenv("REX_SKILL_DIR"); env != "" {
+	if env := s.getenv("WEFT_SKILL_DIR"); env != "" {
 		return env
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".agents", "skills", "rex")
+		return filepath.Join(home, ".agents", "skills", "weft")
 	}
-	return filepath.Join(".agents", "skills", "rex")
+	return filepath.Join(".agents", "skills", "weft")
 }
 
 func (s *runState) cmdSkill(_ context.Context, args []string) error {
@@ -1276,9 +1276,9 @@ func (s *runState) cmdSkill(_ context.Context, args []string) error {
 	switch sub {
 	case "show":
 		if s.global.JSON {
-			return s.writeJSON(map[string]any{"guide": rexAgentSkillGuide})
+			return s.writeJSON(map[string]any{"guide": weftAgentSkillGuide})
 		}
-		fmt.Fprint(s.stdout, rexAgentSkillGuide)
+		fmt.Fprint(s.stdout, weftAgentSkillGuide)
 		return nil
 
 	case "setup":
@@ -1290,13 +1290,13 @@ func (s *runState) cmdSkill(_ context.Context, args []string) error {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fmt.Errorf("create skill directory %q: %w", dir, err)
 		}
-		if err := os.WriteFile(skillFile, []byte(rexSkillStub), 0o644); err != nil {
+		if err := os.WriteFile(skillFile, []byte(weftSkillStub), 0o644); err != nil {
 			return fmt.Errorf("write skill file %q: %w", skillFile, err)
 		}
 		if s.global.JSON {
 			return s.writeJSON(map[string]any{"installed": true, "path": skillFile})
 		}
-		fmt.Fprintf(s.stdout, "installed Rex skill stub at %s\n", skillFile)
+		fmt.Fprintf(s.stdout, "installed Weft skill stub at %s\n", skillFile)
 		return nil
 
 	case "remove", "rm":
@@ -1319,9 +1319,9 @@ func (s *runState) cmdSkill(_ context.Context, args []string) error {
 			return s.writeJSON(map[string]any{"removed": existed, "path": skillFile})
 		}
 		if existed {
-			fmt.Fprintf(s.stdout, "removed Rex skill stub at %s\n", skillFile)
+			fmt.Fprintf(s.stdout, "removed Weft skill stub at %s\n", skillFile)
 		} else {
-			fmt.Fprintf(s.stdout, "no Rex skill stub found at %s\n", skillFile)
+			fmt.Fprintf(s.stdout, "no Weft skill stub found at %s\n", skillFile)
 		}
 		return nil
 
@@ -1341,16 +1341,16 @@ func (s *runState) cmdInternal(_ context.Context, args []string) error {
 	switch sub {
 	case "skill":
 		if s.global.JSON {
-			return s.writeJSON(map[string]any{"guide": rexAgentSkillGuide})
+			return s.writeJSON(map[string]any{"guide": weftAgentSkillGuide})
 		}
-		fmt.Fprint(s.stdout, rexAgentSkillGuide)
+		fmt.Fprint(s.stdout, weftAgentSkillGuide)
 		return nil
 	default:
 		return errUsage("unknown __internal subcommand %q", sub)
 	}
 }
 
-// --- rex version ---
+// --- weft version ---
 
 func (s *runState) cmdVersion(_ context.Context, args []string) error {
 	parsed, err := s.parseCommandFlags(args, nil)
@@ -1377,7 +1377,7 @@ func (s *runState) cmdVersion(_ context.Context, args []string) error {
 	if s.global.JSON {
 		return s.writeJSON(info)
 	}
-	fmt.Fprintf(s.stdout, "rex %s (commit %s, built %s, api %s, %s %s/%s)\n",
+	fmt.Fprintf(s.stdout, "weft %s (commit %s, built %s, api %s, %s %s/%s)\n",
 		s.version(), s.commit(), s.builtAt(), APIRevision, runtime.Version(), runtime.GOOS, runtime.GOARCH)
 	return nil
 }

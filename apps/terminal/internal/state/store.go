@@ -89,7 +89,7 @@ type WindowState struct {
 	Layout   *layout.WindowLayout
 }
 
-// SessionState represents one Rex session containing tabs/windows.
+// SessionState represents one Weft session containing tabs/windows.
 type SessionState struct {
 	SessionID      string
 	Label          string
@@ -116,7 +116,7 @@ type Options struct {
 	OnNewWindow func()
 }
 
-// Store is the central reactive state store for Rex Terminal.
+// Store is the central reactive state store for Weft Terminal.
 type Store struct {
 	cx   *core.Scope
 	opts Options
@@ -212,8 +212,8 @@ func (s *Store) initConfig() {
 	}
 	cfgPath := s.opts.ConfigPath
 	if cfgPath == "" && s.opts.DemoMode {
-		// In demo/test mode, don't read a developer's personal ~/.config/nsgo-rex/init.lua.
-		cfgPath = filepath.Join(os.TempDir(), "rex-test-nonexistent-init.lua")
+		// In demo/test mode, don't read a developer's personal ~/.config/weft/init.lua.
+		cfgPath = filepath.Join(os.TempDir(), "weft-test-nonexistent-init.lua")
 	}
 	s.configMgr = config.NewManager(cfgPath, cfgOpts...)
 	snap, err := s.configMgr.Reload()
@@ -252,7 +252,7 @@ func (s *Store) isAppleKeys() bool {
 	return config.DefaultAppleKeys()
 }
 
-// enrichDefaultChords ensures standard Rex prefix chords (ctrl+a ...) and repeat mode
+// enrichDefaultChords ensures standard Weft prefix chords (ctrl+a ...) and repeat mode
 // exist alongside pkg/config defaults when not explicitly overridden by user init.lua.
 func enrichDefaultChords(snap *config.Snapshot, apple bool) *config.Snapshot {
 	cp := snap.Clone()
@@ -546,7 +546,7 @@ func (s *Store) Strings() i18n.Strings {
 	return i18n.Resolve(s.cx, s.Settings.Get().Language)
 }
 
-// IsDark reports whether Rex is currently rendering in dark mode.
+// IsDark reports whether Weft is currently rendering in dark mode.
 func (s *Store) IsDark() bool {
 	scheme := s.Settings.Get().ColorScheme
 	switch scheme {
@@ -571,7 +571,7 @@ func (s *Store) ActiveThemeName() string {
 	return st.LightTheme
 }
 
-// Palette computes the current theme-tinted Rex chrome palette.
+// Palette computes the current theme-tinted Weft chrome palette.
 func (s *Store) Palette() theme.ChromePalette {
 	st := s.Settings.Get()
 	dark := s.IsDark()
@@ -582,7 +582,7 @@ func (s *Store) Palette() theme.ChromePalette {
 	return theme.Compute(s.cx, dark, name, st.TintWithTheme)
 }
 
-// PassKeys returns all key strokes the terminal view should forward to Rex.
+// PassKeys returns all key strokes the terminal view should forward to Weft.
 func (s *Store) PassKeys() []string {
 	if s.matcher == nil {
 		return nil

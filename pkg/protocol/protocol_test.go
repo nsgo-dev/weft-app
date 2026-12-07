@@ -293,7 +293,7 @@ func TestSchemaJSONRoundTrips(t *testing.T) {
 		ClientID:    "client:1",
 		SessionID:   "session:1",
 		Principal:   &Principal{ID: "u1", Name: "alice", Kind: "local", Roles: []string{"admin"}},
-		Info:        ClientInfo{Name: "rex-gui", Version: "0.1.0", Platform: "darwin/arm64", Kind: "gui", Capabilities: []string{"mirror"}},
+		Info:        ClientInfo{Name: "weft-gui", Version: "0.1.0", Platform: "darwin/arm64", Kind: "gui", Capabilities: []string{"mirror"}},
 		Transport:   "unix",
 		ConnectedAt: now,
 	})
@@ -301,13 +301,13 @@ func TestSchemaJSONRoundTrips(t *testing.T) {
 		ClientID:  "client:1",
 		SessionID: "session:1",
 		Principal: &Principal{ID: "u1", Name: "alice"},
-		Info:      ClientInfo{Name: "rex-cli"},
+		Info:      ClientInfo{Name: "weft-cli"},
 	})
 	assertRoundTrip(t, "ServerStatus", ServerStatus{
 		Running:       true,
 		PID:           4242,
-		SocketPath:    "/tmp/rex.sock",
-		ListenAddrs:   []string{"unix:///tmp/rex.sock"},
+		SocketPath:    "/tmp/weft.sock",
+		ListenAddrs:   []string{"unix:///tmp/weft.sock"},
 		StartedAt:     now,
 		UptimeSeconds: 120,
 		SessionCount:  1,
@@ -350,7 +350,7 @@ func TestSchemaJSONRoundTrips(t *testing.T) {
 	assertRoundTrip(t, "TerminalNotification", TerminalNotification{Title: "Build", Body: "Done", Urgency: "normal", Timestamp: now})
 	assertRoundTrip(t, "TerminalModes", TerminalModes{AltScreen: true, BracketedPaste: true, CursorVisible: true, MouseTracking: 1002, MouseSGR: true})
 	assertRoundTrip(t, "ProcessInfo", ProcessInfo{PID: 99, PPID: 1, Name: "zsh", Command: "/bin/zsh", Args: []string{"-l"}, Cwd: "/tmp", User: "e-hu", State: "S"})
-	assertRoundTrip(t, "MethodDoc", MethodDoc{Name: "session.list", Summary: "List active sessions", Category: "session", Examples: []string{"rex session list"}})
+	assertRoundTrip(t, "MethodDoc", MethodDoc{Name: "session.list", Summary: "List active sessions", Category: "session", Examples: []string{"weft session list"}})
 }
 
 func assertRoundTrip[T any](t *testing.T, name string, in T) {

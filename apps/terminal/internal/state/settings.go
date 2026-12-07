@@ -6,7 +6,7 @@ import (
 	"github.com/nsgo-dev/terminal-app/pkg/config"
 )
 
-// Settings holds the complete Rex Terminal configuration model.
+// Settings holds the complete Weft Terminal configuration model.
 type Settings struct {
 	// Appearance
 	ColorScheme   string // "system", "dark", "light"
@@ -52,7 +52,7 @@ type Settings struct {
 	KeyBindings      []config.Binding
 }
 
-// DefaultSettings returns Rex's default settings.
+// DefaultSettings returns Weft's default settings.
 func DefaultSettings() Settings {
 	return Settings{
 		ColorScheme:   "dark",

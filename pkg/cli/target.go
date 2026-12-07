@@ -23,25 +23,25 @@ type hostEntry struct {
 }
 
 func (s *runState) hostsListPath() string {
-	if env := s.getenv("REX_HOSTS_FILE"); env != "" {
+	if env := s.getenv("WEFT_HOSTS_FILE"); env != "" {
 		return env
 	}
 	if runtime.GOOS == "windows" {
 		if appData := s.getenv("AppData"); appData != "" {
-			return filepath.Join(appData, "nsgo-rex", "hosts.list")
+			return filepath.Join(appData, "weft", "hosts.list")
 		}
 		if dir, err := os.UserConfigDir(); err == nil && dir != "" {
-			return filepath.Join(dir, "nsgo-rex", "hosts.list")
+			return filepath.Join(dir, "weft", "hosts.list")
 		}
-		return filepath.Join("nsgo-rex", "hosts.list")
+		return filepath.Join("weft", "hosts.list")
 	}
 	if xdg := s.getenv("XDG_CONFIG_HOME"); xdg != "" {
-		return filepath.Join(xdg, "nsgo-rex", "hosts.list")
+		return filepath.Join(xdg, "weft", "hosts.list")
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".config", "nsgo-rex", "hosts.list")
+		return filepath.Join(home, ".config", "weft", "hosts.list")
 	}
-	return filepath.Join(".config", "nsgo-rex", "hosts.list")
+	return filepath.Join(".config", "weft", "hosts.list")
 }
 
 func (s *runState) loadHosts() ([]hostEntry, error) {
@@ -97,7 +97,7 @@ func (s *runState) saveHosts(entries []hostEntry) error {
 		return fmt.Errorf("create hosts config dir: %w", err)
 	}
 	var b strings.Builder
-	b.WriteString("# Rex remote hosts list: <id> <label> <address>\n")
+	b.WriteString("# Weft remote hosts list: <id> <label> <address>\n")
 	for _, e := range entries {
 		id := e.ID
 		if id == "" {
@@ -129,7 +129,7 @@ func (s *runState) resolveHostSpec(spec string) (string, error) {
 	return "", fmt.Errorf("unknown server or host label %q", spec)
 }
 
-// shortID formats a Rex resource ID for compact human display.
+// shortID formats a Weft resource ID for compact human display.
 func shortID(id string) string {
 	if idx := strings.IndexByte(id, ':'); idx >= 0 {
 		rest := id[idx+1:]
@@ -160,14 +160,14 @@ func matchIDOrSuffix(fullID, prefix, query string) bool {
 }
 
 // resolveSessionID resolves a session target by full ID, UUID prefix/suffix,
-// exact/case-insensitive label, 1-based index, $REX_BLOCK owner, or single/active session.
+// exact/case-insensitive label, 1-based index, $WEFT_BLOCK owner, or single/active session.
 func (s *runState) resolveSessionID(ctx context.Context, c *client.Client, requested string) (string, error) {
 	target := strings.TrimSpace(requested)
 	if target == "" {
 		target = strings.TrimSpace(s.global.Session)
 	}
 	if target == "" {
-		target = s.getenv("REX_SESSION")
+		target = s.getenv("WEFT_SESSION")
 	}
 
 	sessions, err := c.ListSessions(ctx)
@@ -179,10 +179,10 @@ func (s *runState) resolveSessionID(ctx context.Context, c *client.Client, reque
 		return matchSessionSummary(sessions, target)
 	}
 
-	// If a block target is specified (via -b or $REX_BLOCK), prefer the session owning it.
+	// If a block target is specified (via -b or $WEFT_BLOCK), prefer the session owning it.
 	blockHint := strings.TrimSpace(s.global.Block)
 	if blockHint == "" {
-		blockHint = s.getenv("REX_BLOCK")
+		blockHint = s.getenv("WEFT_BLOCK")
 	}
 	if blockHint != "" {
 		for _, sess := range sessions {
@@ -197,7 +197,7 @@ func (s *runState) resolveSessionID(ctx context.Context, c *client.Client, reque
 	}
 
 	if len(sessions) == 0 {
-		return "", fmt.Errorf("no sessions found (create one with 'rex new')")
+		return "", fmt.Errorf("no sessions found (create one with 'weft new')")
 	}
 	if len(sessions) == 1 {
 		return sessions[0].SessionID, nil
@@ -259,7 +259,7 @@ func matchSessionSummary(sessions []protocol.SessionSummary, query string) (stri
 }
 
 // resolveWindow resolves a window inside sessionID by full ID, UUID suffix/prefix,
-// exact label, 1-based index, $REX_WINDOW, or the session's active window.
+// exact label, 1-based index, $WEFT_WINDOW, or the session's active window.
 func (s *runState) resolveWindow(ctx context.Context, c *client.Client, sessionID, requested string) (*protocol.SessionView, *protocol.WindowView, error) {
 	view, err := c.ViewSession(ctx, sessionID)
 	if err != nil {
@@ -270,7 +270,7 @@ func (s *runState) resolveWindow(ctx context.Context, c *client.Client, sessionI
 		target = strings.TrimSpace(s.global.Window)
 	}
 	if target == "" {
-		target = s.getenv("REX_WINDOW")
+		target = s.getenv("WEFT_WINDOW")
 	}
 
 	if target == "" {
@@ -346,11 +346,11 @@ func (s *runState) resolveBlock(ctx context.Context, c *client.Client, requested
 		target = strings.TrimSpace(s.global.Block)
 	}
 	if target == "" {
-		target = s.getenv("REX_BLOCK")
+		target = s.getenv("WEFT_BLOCK")
 	}
 
 	// If explicit session is set (or no target given), resolve within that session.
-	if s.global.Session != "" || s.getenv("REX_SESSION") != "" || target == "" {
+	if s.global.Session != "" || s.getenv("WEFT_SESSION") != "" || target == "" {
 		sessID, err := s.resolveSessionID(ctx, c, "")
 		if err != nil {
 			return nil, err

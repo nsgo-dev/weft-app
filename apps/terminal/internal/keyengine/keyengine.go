@@ -11,7 +11,7 @@ import (
 )
 
 // Binder hooks NSGo keyboard shortcuts dynamically from config.Matcher.PassKeys()
-// and feeds every matched stroke into the Rex key chord / modal engine.
+// and feeds every matched stroke into the Weft key chord / modal engine.
 type Binder struct {
 	Store *state.Store
 }

@@ -165,47 +165,47 @@ func (s *Server) dispatchRPC(ctx context.Context, cc *clientConn, msg *protocol.
 	case "block.method":
 		return s.rpcBlockMethod(ctx, cc, sessID, params)
 
-	// --- Direct Terminal RPCs & com.superlogical.terminal.* ---
-	case client.MethodTerminalWrite, "com.superlogical.terminal.write",
-		client.MethodTerminalSendKey, "com.superlogical.terminal.send_key",
-		client.MethodTerminalFormat, "com.superlogical.terminal.format",
-		client.MethodTerminalClear, "com.superlogical.terminal.clear",
-		client.MethodTerminalReset, "com.superlogical.terminal.reset",
-		client.MethodTerminalResize, "com.superlogical.terminal.resize",
-		client.MethodTerminalSize, "com.superlogical.terminal.size",
-		client.MethodTerminalModes, "com.superlogical.terminal.modes",
-		client.MethodTerminalPwd, "com.superlogical.terminal.pwd",
-		client.MethodTerminalTitle, "com.superlogical.terminal.title",
-		client.MethodTerminalPorts, "com.superlogical.terminal.ports",
-		client.MethodTerminalProcess, "com.superlogical.terminal.process",
-		client.MethodTerminalProgramStatus, "com.superlogical.terminal.program_status",
-		client.MethodTerminalResumeRecords, "com.superlogical.terminal.program_resume_records",
-		"com.superlogical.terminal.clipboard_read",
-		"com.superlogical.terminal.list_dir",
-		"com.superlogical.terminal.download_begin",
-		"com.superlogical.terminal.upload_begin":
+	// --- Direct Terminal RPCs & weft.terminal.* ---
+	case client.MethodTerminalWrite, "weft.terminal.write",
+		client.MethodTerminalSendKey, "weft.terminal.send_key",
+		client.MethodTerminalFormat, "weft.terminal.format",
+		client.MethodTerminalClear, "weft.terminal.clear",
+		client.MethodTerminalReset, "weft.terminal.reset",
+		client.MethodTerminalResize, "weft.terminal.resize",
+		client.MethodTerminalSize, "weft.terminal.size",
+		client.MethodTerminalModes, "weft.terminal.modes",
+		client.MethodTerminalPwd, "weft.terminal.pwd",
+		client.MethodTerminalTitle, "weft.terminal.title",
+		client.MethodTerminalPorts, "weft.terminal.ports",
+		client.MethodTerminalProcess, "weft.terminal.process",
+		client.MethodTerminalProgramStatus, "weft.terminal.program_status",
+		client.MethodTerminalResumeRecords, "weft.terminal.program_resume_records",
+		"weft.terminal.clipboard_read",
+		"weft.terminal.list_dir",
+		"weft.terminal.download_begin",
+		"weft.terminal.upload_begin":
 		return s.invokeBlockMethod(ctx, cc, sessID, stringArg(params, "block_id"), msg.Method, params)
 
 	// --- FS / Tunnel / Onboarding Direct RPCs ---
-	case "com.superlogical.fs.download_begin":
+	case "weft.fs.download_begin":
 		return s.beginFSDownload(stringArg(params, "path"), boolArg(params, "recursive"))
-	case "com.superlogical.fs.upload_begin":
+	case "weft.fs.upload_begin":
 		return s.beginFSUpload(stringArg(params, "path"), boolArg(params, "recursive"))
-	case "com.superlogical.fs.list_dir":
+	case "weft.fs.list_dir":
 		return listDirResult(resolveBlockPath(stringArg(params, "path"), ""))
-	case "com.superlogical.tunnel.dial":
+	case "weft.tunnel.dial":
 		return s.handleTunnelDial(stringArg(params, "network"), stringArg(params, "address"))
-	case "com.superlogical.tunnel.listen":
+	case "weft.tunnel.listen":
 		cid := ""
 		if cc != nil {
 			cid = cc.id
 		}
 		return s.handleTunnelListen(cid, stringArg(params, "network"), stringArg(params, "address"))
-	case "com.superlogical.tunnel.info":
+	case "weft.tunnel.info":
 		return s.handleTunnelInfo(), nil
-	case "com.superlogical.tunnel.close":
+	case "weft.tunnel.close":
 		return s.handleTunnelClose(stringArg(params, "listener_id"))
-	case "com.superlogical.onboarding.state", "com.superlogical.onboarding.set_step":
+	case "weft.onboarding.state", "weft.onboarding.set_step":
 		return s.invokeBlockMethod(ctx, cc, sessID, stringArg(params, "block_id"), msg.Method, params)
 
 	// --- Client, Actions & History ---
@@ -2324,7 +2324,7 @@ func (s *Server) methodDocs() []protocol.MethodDoc {
 		{Name: "server.whoami", Category: "server", Summary: "Alias of whoami"},
 		{Name: client.MethodServerStatus, Category: "server", Summary: "Return server health, listeners, and resource counts"},
 		{Name: client.MethodServerVersion, Category: "server", Summary: "Return server build and protocol version"},
-		{Name: client.MethodServerStop, Category: "server", Summary: "Gracefully stop the Rex server daemon"},
+		{Name: client.MethodServerStop, Category: "server", Summary: "Gracefully stop the Weft server daemon"},
 		{Name: client.MethodConfigReload, Category: "config", Summary: "Reload Lua configuration from disk"},
 		{Name: client.MethodBootstrap, Category: "session", Summary: "Initialize client connection, keymap, and active session"},
 		{Name: client.MethodSessionList, Category: "session", Summary: "List all active sessions"},
@@ -2384,11 +2384,11 @@ func (s *Server) methodDocs() []protocol.MethodDoc {
 		{Name: client.MethodTerminalProcess, Category: "terminal", Summary: "Inspect processes in a terminal block"},
 		{Name: client.MethodTerminalProgramStatus, Category: "terminal", Summary: "Query OSC 7501 program status"},
 		{Name: client.MethodTerminalResumeRecords, Category: "terminal", Summary: "Query OSC 7577 resume records"},
-		{Name: "com.superlogical.fs.download_begin", Category: "fs", Streaming: true, Summary: "Begin tar download stream"},
-		{Name: "com.superlogical.fs.upload_begin", Category: "fs", Streaming: true, Summary: "Begin tar upload stream"},
-		{Name: "com.superlogical.tunnel.dial", Category: "tunnel", Streaming: true, Summary: "Dial a TCP/Unix target over a binary stream"},
-		{Name: "com.superlogical.tunnel.listen", Category: "tunnel", Streaming: true, Summary: "Listen on a server TCP/Unix address for reverse forwarding"},
-		{Name: "com.superlogical.tunnel.info", Category: "tunnel", Summary: "List active tunnel listeners"},
+		{Name: "weft.fs.download_begin", Category: "fs", Streaming: true, Summary: "Begin tar download stream"},
+		{Name: "weft.fs.upload_begin", Category: "fs", Streaming: true, Summary: "Begin tar upload stream"},
+		{Name: "weft.tunnel.dial", Category: "tunnel", Streaming: true, Summary: "Dial a TCP/Unix target over a binary stream"},
+		{Name: "weft.tunnel.listen", Category: "tunnel", Streaming: true, Summary: "Listen on a server TCP/Unix address for reverse forwarding"},
+		{Name: "weft.tunnel.info", Category: "tunnel", Summary: "List active tunnel listeners"},
 		{Name: client.MethodClientList, Category: "client", Summary: "List connected clients"},
 		{Name: client.MethodClientInspect, Category: "client", Summary: "Inspect a connected client"},
 		{Name: client.MethodClientSetLabel, Category: "client", Summary: "Set a connected client's label"},

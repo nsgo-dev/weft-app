@@ -15,12 +15,12 @@ import (
 )
 
 func launchOptions() state.Options {
-	socketFlag := flag.String("socket", "", "Rex Unix socket path")
-	serverFlag := flag.String("server", "", "Rex server address (unix://, tcp://, ws://, ssh://)")
-	tokenFlag := flag.String("token", "", "Bearer token for remote Rex server")
-	wsFlag := flag.String("ws", "", "Optional WebSocket listen address for embedded Rex server (e.g. 127.0.0.1:7502)")
+	socketFlag := flag.String("socket", "", "Weft Unix socket path")
+	serverFlag := flag.String("server", "", "Weft server address (unix://, tcp://, ws://, ssh://)")
+	tokenFlag := flag.String("token", "", "Bearer token for remote Weft server")
+	wsFlag := flag.String("ws", "", "Optional WebSocket listen address for embedded Weft server (e.g. 127.0.0.1:7502)")
 	demoFlag := flag.Bool("demo", false, "Run with interactive in-process demo shell")
-	standaloneFlag := flag.Bool("standalone", false, "Run with direct local PTYs without connecting to a Rex server")
+	standaloneFlag := flag.Bool("standalone", false, "Run with direct local PTYs without connecting to a Weft server")
 	flag.Parse()
 
 	addr := *serverFlag
@@ -28,29 +28,22 @@ func launchOptions() state.Options {
 		addr = *socketFlag
 	}
 	if addr == "" {
-		addr = os.Getenv("NSGO_REX_SERVER")
+		addr = os.Getenv("WEFT_SERVER")
 	}
 	if addr == "" {
-		if envSrv := os.Getenv("REX_SERVER"); envSrv != "" && !client.IsExternalRexSocket(envSrv) {
-			addr = envSrv
-		}
-	}
-	if addr == "" {
-		if envSock := os.Getenv("REX_SOCKET"); envSock != "" && !client.IsExternalRexSocket(envSock) {
-			addr = envSock
-		}
+		addr = os.Getenv("WEFT_SOCKET")
 	}
 	token := *tokenFlag
 	if token == "" {
-		token = os.Getenv("REX_TOKEN")
+		token = os.Getenv("WEFT_TOKEN")
 	}
 	wsAddr := *wsFlag
 	if wsAddr == "" {
-		wsAddr = os.Getenv("REX_WS")
+		wsAddr = os.Getenv("WEFT_WS")
 	}
 
-	// Default desktop behavior: connect to existing local Rex server or start an embedded persistent one
-	// on the isolated nsgo-rex socket so GUI and `rex` CLI share live sessions.
+	// Default desktop behavior: connect to existing local Weft server or start an embedded persistent one
+	// on the local weft socket so GUI and `weft` CLI share live sessions.
 	if addr == "" && !*demoFlag && !*standaloneFlag {
 		sockPath := client.DefaultSocketPath()
 		if sockPath != "" {

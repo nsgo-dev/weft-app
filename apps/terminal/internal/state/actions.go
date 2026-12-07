@@ -11,7 +11,7 @@ import (
 	"github.com/nsgo-dev/terminal-app/pkg/protocol"
 )
 
-// Dispatch executes any Rex action centrally, supporting both canonical Rex action names
+// Dispatch executes any Weft action centrally, supporting both canonical Weft action names
 // (e.g. "client.tab.new", "client.sidebar.toggle") and short config defaults ("tab.create", "ui.sidebar.toggle").
 func (s *Store) Dispatch(action string, args map[string]any) {
 	if args == nil {
@@ -319,12 +319,12 @@ func (s *Store) Dispatch(action string, args map[string]any) {
 		})
 
 	// --- Terminal operations ---
-	case "com.superlogical.terminal.clear":
+	case "weft.terminal.clear":
 		if blk := s.ActiveBlock(); blk != nil && blk.Terminal != nil {
 			blk.Terminal.ClearScreen()
 		}
 
-	case "com.superlogical.terminal.reset":
+	case "weft.terminal.reset":
 		if blk := s.ActiveBlock(); blk != nil && blk.Terminal != nil {
 			blk.Terminal.Feed([]byte("\x1bc"))
 			blk.Terminal.ClearScrollback()

@@ -21,10 +21,10 @@ import (
 )
 
 // DefaultEvalTimeout bounds Lua config loading and action execution so a
-// runaway script can never hang the Rex app or server.
+// runaway script can never hang the Weft app or server.
 const DefaultEvalTimeout = 5 * time.Second
 
-// Binding represents an effective keybinding in the Rex keymap.
+// Binding represents an effective keybinding in the Weft keymap.
 type Binding struct {
 	Key     string         `json:"key"`
 	Display string         `json:"display"`
@@ -36,7 +36,7 @@ type Binding struct {
 	RawKey  string         `json:"raw_key,omitempty"`
 }
 
-// ModeConfig configures a named keymap mode registered via `rex.mode`.
+// ModeConfig configures a named keymap mode registered via `weft.mode`.
 type ModeConfig struct {
 	Name      string   `json:"name"`
 	Exclusive bool     `json:"exclusive"`
@@ -53,7 +53,7 @@ type ActionArgSpec struct {
 	Description string `json:"description,omitempty"`
 }
 
-// ActionSpec describes a custom action registered via `rex.action`.
+// ActionSpec describes a custom action registered via `weft.action`.
 type ActionSpec struct {
 	Name        string          `json:"name"`
 	Title       string          `json:"title,omitempty"`
@@ -75,19 +75,19 @@ type ActionContext struct {
 	Extra     map[string]any `json:"extra,omitempty"`
 }
 
-// CallFunc invokes a Rex RPC method on behalf of `rex.call(method, params)`.
+// CallFunc invokes a Weft RPC method on behalf of `weft.call(method, params)`.
 type CallFunc func(method string, params map[string]any) (any, error)
 
-// QueueFunc enqueues a client action on behalf of `rex.client.queue(action, args)`.
+// QueueFunc enqueues a client action on behalf of `weft.client.queue(action, args)`.
 type QueueFunc func(action string, args map[string]any)
 
-// HostBridge connects Lua actions to the hosting Rex client/server runtime.
+// HostBridge connects Lua actions to the hosting Weft client/server runtime.
 type HostBridge struct {
 	Call  CallFunc
 	Queue QueueFunc
 }
 
-// Snapshot is an immutable view of a loaded or validated Rex configuration.
+// Snapshot is an immutable view of a loaded or validated Weft configuration.
 type Snapshot struct {
 	Path       string                `json:"path"`
 	Exists     bool                  `json:"exists"`
@@ -225,39 +225,39 @@ func WithDefaults(enabled bool) Option {
 	}
 }
 
-// DefaultConfigPath returns the Rex config file path, honoring:
-// 1. REX_CONFIG environment variable
-// 2. On Windows: %AppData%\nsgo-rex\init.lua
-// 3. On Unix/macOS: $XDG_CONFIG_HOME/nsgo-rex/init.lua or ~/.config/nsgo-rex/init.lua
+// DefaultConfigPath returns the Weft config file path, honoring:
+// 1. WEFT_CONFIG environment variable
+// 2. On Windows: %AppData%\weft\init.lua
+// 3. On Unix/macOS: $XDG_CONFIG_HOME/weft/init.lua or ~/.config/weft/init.lua
 func DefaultConfigPath() string {
-	if env := strings.TrimSpace(os.Getenv("REX_CONFIG")); env != "" {
+	if env := strings.TrimSpace(os.Getenv("WEFT_CONFIG")); env != "" {
 		return env
 	}
 	if runtime.GOOS == "windows" {
 		if appData := strings.TrimSpace(os.Getenv("AppData")); appData != "" {
-			return filepath.Join(appData, "nsgo-rex", "init.lua")
+			return filepath.Join(appData, "weft", "init.lua")
 		}
 		if dir, err := os.UserConfigDir(); err == nil && dir != "" {
-			return filepath.Join(dir, "nsgo-rex", "init.lua")
+			return filepath.Join(dir, "weft", "init.lua")
 		}
-		return filepath.Join("nsgo-rex", "init.lua")
+		return filepath.Join("weft", "init.lua")
 	}
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
-		return filepath.Join(xdg, "nsgo-rex", "init.lua")
+		return filepath.Join(xdg, "weft", "init.lua")
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".config", "nsgo-rex", "init.lua")
+		return filepath.Join(home, ".config", "weft", "init.lua")
 	}
-	return filepath.Join(".config", "nsgo-rex", "init.lua")
+	return filepath.Join(".config", "weft", "init.lua")
 }
 
-// DefaultBindings returns the built-in Rex default keybindings normalized for
+// DefaultBindings returns the built-in Weft default keybindings normalized for
 // the current platform.
 func DefaultBindings() []Binding {
 	return DefaultBindingsWith(DefaultAppleKeys())
 }
 
-// DefaultBindingsWith returns the built-in Rex default keybindings normalized
+// DefaultBindingsWith returns the built-in Weft default keybindings normalized
 // with explicit AppleKeys control.
 func DefaultBindingsWith(apple bool) []Binding {
 	type defSpec struct {
@@ -378,7 +378,7 @@ func LoadString(source, name string, opts ...Option) (*Manager, *Snapshot, error
 	return m, snap.Clone(), nil
 }
 
-// Check validates a Rex configuration file on disk without retaining a live Lua
+// Check validates a Weft configuration file on disk without retaining a live Lua
 // runtime, returning a structured Snapshot report. If the file does not exist,
 // Exists is false and default bindings are returned with no error.
 func Check(path string, opts ...Option) (*Snapshot, error) {
@@ -561,13 +561,13 @@ func (c *evalCollector) removeBinding(canonKey string) bool {
 }
 
 func (c *evalCollector) validate() {
-	// Warn if a binding references a mode that was never declared via rex.mode.
+	// Warn if a binding references a mode that was never declared via weft.mode.
 	undeclared := make(map[string]bool)
 	for _, b := range c.bindings {
 		if b.Mode != "" {
 			if _, ok := c.modes[b.Mode]; !ok && !undeclared[b.Mode] {
 				undeclared[b.Mode] = true
-				c.warnings = append(c.warnings, fmt.Sprintf("mode %q used by binding %q was not declared with rex.mode", b.Mode, b.Display))
+				c.warnings = append(c.warnings, fmt.Sprintf("mode %q used by binding %q was not declared with weft.mode", b.Mode, b.Display))
 			}
 		}
 	}
@@ -603,7 +603,7 @@ func evalLuaConfig(data []byte, path string, exists bool, gen uint64, opts optio
 		L:       L,
 		runners: c.runners,
 	}
-	registerRexAPI(L, c, rt)
+	registerWeftAPI(L, c, rt)
 
 	if exists && len(data) > 0 {
 		evalCtx, cancel := context.WithTimeout(context.Background(), opts.timeout)
@@ -700,12 +700,12 @@ func newSandboxedLuaState() *lua.LState {
 	return L
 }
 
-func registerRexAPI(L *lua.LState, c *evalCollector, rt *luaRuntime) {
-	rexTbl := L.NewTable()
+func registerWeftAPI(L *lua.LState, c *evalCollector, rt *luaRuntime) {
+	weftTbl := L.NewTable()
 	clientTbl := L.NewTable()
 
-	// rex.bind(keySpec, actionName, argsTable?)
-	L.SetField(rexTbl, "bind", L.NewFunction(func(L *lua.LState) int {
+	// weft.bind(keySpec, actionName, argsTable?)
+	L.SetField(weftTbl, "bind", L.NewFunction(func(L *lua.LState) int {
 		rawKey := L.CheckString(1)
 		actionName := strings.TrimSpace(L.CheckString(2))
 		if actionName == "" {
@@ -738,8 +738,8 @@ func registerRexAPI(L *lua.LState, c *evalCollector, rt *luaRuntime) {
 		return 0
 	}))
 
-	// rex.unbind(keySpec)
-	L.SetField(rexTbl, "unbind", L.NewFunction(func(L *lua.LState) int {
+	// weft.unbind(keySpec)
+	L.SetField(weftTbl, "unbind", L.NewFunction(func(L *lua.LState) int {
 		rawKey := L.CheckString(1)
 		ks, err := ParseKeySpecWith(rawKey, c.apple)
 		if err != nil {
@@ -750,8 +750,8 @@ func registerRexAPI(L *lua.LState, c *evalCollector, rt *luaRuntime) {
 		return 0
 	}))
 
-	// rex.mode(name, optsTable?)
-	L.SetField(rexTbl, "mode", L.NewFunction(func(L *lua.LState) int {
+	// weft.mode(name, optsTable?)
+	L.SetField(weftTbl, "mode", L.NewFunction(func(L *lua.LState) int {
 		name := strings.TrimSpace(L.CheckString(1))
 		if !isValidModeName(name) {
 			L.ArgError(1, fmt.Sprintf("invalid mode name %q", name))
@@ -796,8 +796,8 @@ func registerRexAPI(L *lua.LState, c *evalCollector, rt *luaRuntime) {
 		return 0
 	}))
 
-	// rex.action(specTable)
-	L.SetField(rexTbl, "action", L.NewFunction(func(L *lua.LState) int {
+	// weft.action(specTable)
+	L.SetField(weftTbl, "action", L.NewFunction(func(L *lua.LState) int {
 		specTbl := L.CheckTable(1)
 		nameVal := specTbl.RawGetString("name")
 		nameStr, ok := nameVal.(lua.LString)
@@ -838,8 +838,8 @@ func registerRexAPI(L *lua.LState, c *evalCollector, rt *luaRuntime) {
 		return 0
 	}))
 
-	// rex.setting(key, value)
-	L.SetField(rexTbl, "setting", L.NewFunction(func(L *lua.LState) int {
+	// weft.setting(key, value)
+	L.SetField(weftTbl, "setting", L.NewFunction(func(L *lua.LState) int {
 		key := strings.TrimSpace(L.CheckString(1))
 		if key == "" {
 			L.ArgError(1, "setting key must not be empty")
@@ -850,15 +850,15 @@ func registerRexAPI(L *lua.LState, c *evalCollector, rt *luaRuntime) {
 		return 0
 	}))
 
-	// rex.call(method, paramsTable?)
-	L.SetField(rexTbl, "call", L.NewFunction(func(L *lua.LState) int {
+	// weft.call(method, paramsTable?)
+	L.SetField(weftTbl, "call", L.NewFunction(func(L *lua.LState) int {
 		method := strings.TrimSpace(L.CheckString(1))
 		if method == "" {
 			L.ArgError(1, "method must not be empty")
 			return 0
 		}
 		if rt.bridge == nil || rt.bridge.Call == nil {
-			L.RaiseError("rex.call(%q): no host bridge available", method)
+			L.RaiseError("weft.call(%q): no host bridge available", method)
 			return 0
 		}
 		params := map[string]any{}
@@ -868,14 +868,14 @@ func registerRexAPI(L *lua.LState, c *evalCollector, rt *luaRuntime) {
 		}
 		res, err := rt.bridge.Call(method, params)
 		if err != nil {
-			L.RaiseError("rex.call(%q): %v", method, err)
+			L.RaiseError("weft.call(%q): %v", method, err)
 			return 0
 		}
 		L.Push(goToLua(L, res))
 		return 1
 	}))
 
-	// rex.client.queue(actionName, argsTable?)
+	// weft.client.queue(actionName, argsTable?)
 	L.SetField(clientTbl, "queue", L.NewFunction(func(L *lua.LState) int {
 		actionName := strings.TrimSpace(L.CheckString(1))
 		if actionName == "" {
@@ -883,7 +883,7 @@ func registerRexAPI(L *lua.LState, c *evalCollector, rt *luaRuntime) {
 			return 0
 		}
 		if rt.bridge == nil || rt.bridge.Queue == nil {
-			L.RaiseError("rex.client.queue(%q): no host bridge available", actionName)
+			L.RaiseError("weft.client.queue(%q): no host bridge available", actionName)
 			return 0
 		}
 		var args map[string]any
@@ -895,8 +895,8 @@ func registerRexAPI(L *lua.LState, c *evalCollector, rt *luaRuntime) {
 		return 0
 	}))
 
-	L.SetField(rexTbl, "client", clientTbl)
-	L.SetGlobal("rex", rexTbl)
+	L.SetField(weftTbl, "client", clientTbl)
+	L.SetGlobal("weft", weftTbl)
 }
 
 func formatLuaWhere(where string) string {

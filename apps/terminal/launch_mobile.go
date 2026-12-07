@@ -9,8 +9,8 @@ import (
 )
 
 func launchOptions() state.Options {
-	addr := os.Getenv("REX_SERVER")
-	token := os.Getenv("REX_TOKEN")
+	addr := os.Getenv("WEFT_SERVER")
+	token := os.Getenv("WEFT_TOKEN")
 	return state.Options{
 		ServerAddr:  addr,
 		ServerToken: token,

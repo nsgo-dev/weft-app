@@ -31,13 +31,13 @@ func TestParseAddressAndDefaultSocketPath(t *testing.T) {
 		user   string
 		port   string
 	}{
-		{"unix:///tmp/rex.sock", SchemeUnix, "", "/tmp/rex.sock", "", ""},
-		{"/tmp/rex.sock", SchemeUnix, "", "/tmp/rex.sock", "", ""},
+		{"unix:///tmp/weft.sock", SchemeUnix, "", "/tmp/weft.sock", "", ""},
+		{"/tmp/weft.sock", SchemeUnix, "", "/tmp/weft.sock", "", ""},
 		{"tcp://127.0.0.1:9000", SchemeTCP, "127.0.0.1:9000", "", "", ""},
 		{"127.0.0.1:9000", SchemeTCP, "127.0.0.1:9000", "", "", ""},
 		{"[::1]:9000", SchemeTCP, "[::1]:9000", "", "", ""},
 		{"ws://127.0.0.1:8080/ws/rpc", SchemeWS, "127.0.0.1:8080", "", "", ""},
-		{"wss://rex.example.com/app", SchemeWSS, "rex.example.com", "", "", ""},
+		{"wss://weft.example.com/app", SchemeWSS, "weft.example.com", "", "", ""},
 		{"ssh://alice@devbox:2222", SchemeSSH, "devbox", "", "alice", "2222"},
 		{"ssh://devbox", SchemeSSH, "devbox", "", "", ""},
 	}
@@ -58,20 +58,17 @@ func TestParseAddressAndDefaultSocketPath(t *testing.T) {
 		}
 	}
 
-	// DefaultSocketPath honors REX_SOCKET and avoids Application Support/rex.
-	t.Setenv("REX_SOCKET", "")
+	// DefaultSocketPath honors WEFT_SOCKET and defaults to <UserCacheDir>/weft/server.sock.
+	t.Setenv("WEFT_SOCKET", "")
 	def := DefaultSocketPath()
-	if !strings.HasSuffix(def, filepath.Join("nsgo-rex", "server.sock")) {
-		t.Fatalf("DefaultSocketPath() = %q, want suffix nsgo-rex/server.sock", def)
-	}
-	if strings.Contains(def, "Application Support/rex/server.sock") {
-		t.Fatalf("DefaultSocketPath() collided with live rex socket: %q", def)
+	if !strings.HasSuffix(def, filepath.Join("weft", "server.sock")) {
+		t.Fatalf("DefaultSocketPath() = %q, want suffix weft/server.sock", def)
 	}
 
 	custom := filepath.Join(t.TempDir(), "custom.sock")
-	t.Setenv("REX_SOCKET", custom)
+	t.Setenv("WEFT_SOCKET", custom)
 	if got := DefaultSocketPath(); got != custom {
-		t.Fatalf("DefaultSocketPath() with REX_SOCKET = %q, want %q", got, custom)
+		t.Fatalf("DefaultSocketPath() with WEFT_SOCKET = %q, want %q", got, custom)
 	}
 }
 
@@ -108,7 +105,7 @@ func TestConcurrentRPCErrorAndEventsOverPipe(t *testing.T) {
 				case MethodServerVersion:
 					resp, _ := protocol.NewResponse(req.ID, protocol.ServerVersion{
 						Version:  "1.2.3",
-						Protocol: "rex.v1",
+						Protocol: "weft.v1",
 					})
 					_ = sendServer(resp)
 
@@ -498,7 +495,7 @@ func TestWebSocketRPCAndMirrorConn(t *testing.T) {
 
 func TestUnixSocketDataHandshakeAndByteStream(t *testing.T) {
 	// Keep Unix socket path short (<104 bytes on macOS sun_path limit).
-	dir, err := os.MkdirTemp("", "rex-")
+	dir, err := os.MkdirTemp("", "weft-")
 	if err != nil {
 		t.Fatalf("mkdirtemp: %v", err)
 	}
@@ -605,7 +602,7 @@ func TestUnixSocketDataHandshakeAndByteStream(t *testing.T) {
 	}
 	defer bs.Close()
 
-	if _, err := bs.Write([]byte("hello rex")); err != nil {
+	if _, err := bs.Write([]byte("hello weft")); err != nil {
 		t.Fatalf("ByteStream.Write failed: %v", err)
 	}
 	if err := bs.SendEOF(); err != nil {
@@ -616,8 +613,8 @@ func TestUnixSocketDataHandshakeAndByteStream(t *testing.T) {
 	if err != nil {
 		t.Fatalf("io.ReadAll(ByteStream) failed: %v", err)
 	}
-	if string(echoed) != "HELLO REX" {
-		t.Fatalf("ByteStream echoed %q, want %q", string(echoed), "HELLO REX")
+	if string(echoed) != "HELLO WEFT" {
+		t.Fatalf("ByteStream echoed %q, want %q", string(echoed), "HELLO WEFT")
 	}
 }
 

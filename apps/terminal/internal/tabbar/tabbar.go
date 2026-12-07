@@ -10,7 +10,7 @@ import (
 	"github.com/nsgo-dev/terminal-app/pkg/protocol"
 )
 
-// View renders the top Rex tab bar & toolbar: sidebar toggle, horizontal scrollable
+// View renders the top Weft tab bar & toolbar: sidebar toggle, horizontal scrollable
 // tab strip with OSC 7501 status dots, and right action cluster.
 type View struct {
 	Store *state.Store

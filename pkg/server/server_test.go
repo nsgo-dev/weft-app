@@ -22,7 +22,7 @@ func startTestServer(t *testing.T, opts Options) *Server {
 	if opts.SocketPath == "" {
 		// macOS limits Unix domain socket paths to 104 bytes (sun_path),
 		// which long t.TempDir() test names can exceed.
-		sockDir, err := os.MkdirTemp("", "rex-sock-*")
+		sockDir, err := os.MkdirTemp("", "weft-sock-*")
 		if err != nil {
 			t.Fatalf("MkdirTemp sockDir: %v", err)
 		}
@@ -125,11 +125,11 @@ func TestServerUnixAndMirrorTerminalE2E(t *testing.T) {
 	defer clientTerm.Close()
 
 	// Write a command and verify env vars + output appear cell-for-cell in clientTerm!
-	if err := c.TerminalWrite(ctx, sessID, blkID, []byte("echo REX_OK:$REX_BLOCK:$REX_SESSION\r")); err != nil {
+	if err := c.TerminalWrite(ctx, sessID, blkID, []byte("echo WEFT_OK:$WEFT_BLOCK:$WEFT_SESSION\r")); err != nil {
 		t.Fatalf("TerminalWrite: %v", err)
 	}
 
-	expected := "REX_OK:" + blkID + ":" + sessID
+	expected := "WEFT_OK:" + blkID + ":" + sessID
 	waitUntil(t, 5*time.Second, "mirror terminal output", func() bool {
 		return strings.Contains(clientTerm.Text(), expected)
 	})
@@ -140,7 +140,7 @@ func TestServerUnixAndMirrorTerminalE2E(t *testing.T) {
 		t.Fatalf("TerminalFormat plain: %+v err=%v", plain, err)
 	}
 	ansiRes, err := c.TerminalFormat(ctx, sessID, blkID, client.TerminalFormatParams{Format: "ansi"})
-	if err != nil || !strings.Contains(ansiRes.Content, "REX_OK:"+blkID) || !strings.Contains(ansiRes.Content, "\x1b[") {
+	if err != nil || !strings.Contains(ansiRes.Content, "WEFT_OK:"+blkID) || !strings.Contains(ansiRes.Content, "\x1b[") {
 		t.Fatalf("TerminalFormat ansi: %+v err=%v", ansiRes, err)
 	}
 	htmlRes, err := c.TerminalFormat(ctx, sessID, blkID, client.TerminalFormatParams{Format: "html"})
@@ -334,7 +334,7 @@ func TestServerOSCEventsClientPerformHostsAndExtraBlocks(t *testing.T) {
 	}
 	rawStep, err := c1.RawCall(ctx, "block.method", sessID, map[string]any{
 		"block_id": onb.BlockID,
-		"method":   "com.superlogical.onboarding.set_step",
+		"method":   "weft.onboarding.set_step",
 		"params":   map[string]any{"step": "done"},
 	})
 	if err != nil || !strings.Contains(string(rawStep), `"completed":true`) {
@@ -439,8 +439,8 @@ func TestServerTunnelListenAndDial(t *testing.T) {
 	}
 	defer c.Close()
 
-	// Test com.superlogical.tunnel.dial.
-	raw, err := c.RawCall(ctx, "com.superlogical.tunnel.dial", "", map[string]any{
+	// Test weft.tunnel.dial.
+	raw, err := c.RawCall(ctx, "weft.tunnel.dial", "", map[string]any{
 		"network": "tcp",
 		"address": echoLn.Addr().String(),
 	})
@@ -459,7 +459,7 @@ func TestServerTunnelListenAndDial(t *testing.T) {
 	}
 	defer bs.Close()
 
-	msg := "hello-rex-tunnel"
+	msg := "hello-weft-tunnel"
 	if _, err := bs.Write([]byte(msg)); err != nil {
 		t.Fatalf("write tunnel: %v", err)
 	}

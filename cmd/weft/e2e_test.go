@@ -50,7 +50,7 @@ func TestCLIEndToEndWithRealPTY(t *testing.T) {
 	cfgPath := filepath.Join(tmp, "init.lua")
 	hostsPath := filepath.Join(tmp, "hosts.list")
 
-	if err := os.WriteFile(cfgPath, []byte(`rex.bind("ctrl+a c", "tab.create")`+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(`weft.bind("ctrl+a c", "tab.create")`+"\n"), 0o600); err != nil {
 		t.Fatalf("write init.lua: %v", err)
 	}
 
@@ -73,12 +73,12 @@ func TestCLIEndToEndWithRealPTY(t *testing.T) {
 	})
 
 	env := map[string]string{
-		"REX_SOCKET":     sock,
-		"REX_CONFIG":     cfgPath,
-		"REX_HOSTS_FILE": hostsPath,
-		"REX_SESSION":    "",
-		"REX_WINDOW":     "",
-		"REX_BLOCK":      "",
+		"WEFT_SOCKET":     sock,
+		"WEFT_CONFIG":     cfgPath,
+		"WEFT_HOSTS_FILE": hostsPath,
+		"WEFT_SESSION":    "",
+		"WEFT_WINDOW":     "",
+		"WEFT_BLOCK":      "",
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -88,7 +88,7 @@ func TestCLIEndToEndWithRealPTY(t *testing.T) {
 		full := append([]string{"--socket", sock, "--no-autostart"}, args...)
 		code, out, errOut := runCLI(t, ctx, env, full...)
 		if code != 0 {
-			t.Fatalf("rex %v failed (exit %d): stdout=%q stderr=%q", args, code, out, errOut)
+			t.Fatalf("weft %v failed (exit %d): stdout=%q stderr=%q", args, code, out, errOut)
 		}
 		return out
 	}
@@ -114,7 +114,7 @@ func TestCLIEndToEndWithRealPTY(t *testing.T) {
 	}
 	failCode, _, _ := runCLI(t, ctx, env, "--socket", sock, "--no-autostart", "run", "--wait", "-s", sess.SessionID, "--", "/bin/sh", "-c", "exit 7")
 	if failCode != 7 {
-		t.Fatalf("expected rex run --wait exit code 7, got %d", failCode)
+		t.Fatalf("expected weft run --wait exit code 7, got %d", failCode)
 	}
 
 	// Focus back to first window.
@@ -196,20 +196,20 @@ func TestCLIEndToEndWithRealPTY(t *testing.T) {
 	mustRun("hosts", "add", "localtest", "unix://"+sock)
 
 	localFile := filepath.Join(tmp, "hello.txt")
-	if err := os.WriteFile(localFile, []byte("rex-cp-payload-12345\n"), 0o644); err != nil {
+	if err := os.WriteFile(localFile, []byte("weft-cp-payload-12345\n"), 0o644); err != nil {
 		t.Fatalf("write localFile: %v", err)
 	}
 	remoteFile := filepath.Join(tmp, "remote-hello.txt")
 	mustRun("cp", localFile, "localtest:"+remoteFile)
 	uploadedBytes, err := os.ReadFile(remoteFile)
-	if err != nil || string(uploadedBytes) != "rex-cp-payload-12345\n" {
+	if err != nil || string(uploadedBytes) != "weft-cp-payload-12345\n" {
 		t.Fatalf("uploaded file mismatch: %q err=%v", string(uploadedBytes), err)
 	}
 
 	downloadedFile := filepath.Join(tmp, "downloaded-hello.txt")
 	mustRun("cp", "localtest:"+remoteFile, downloadedFile)
 	dlBytes, err := os.ReadFile(downloadedFile)
-	if err != nil || string(dlBytes) != "rex-cp-payload-12345\n" {
+	if err != nil || string(dlBytes) != "weft-cp-payload-12345\n" {
 		t.Fatalf("downloaded file mismatch: %q err=%v", string(dlBytes), err)
 	}
 
@@ -291,7 +291,7 @@ func TestCLIEndToEndWithRealPTY(t *testing.T) {
 	}
 
 	// 8. config reload + keymap
-	if err := os.WriteFile(cfgPath, []byte(`rex.bind("ctrl+a n", "tab.next")`+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(`weft.bind("ctrl+a n", "tab.next")`+"\n"), 0o600); err != nil {
 		t.Fatalf("update init.lua: %v", err)
 	}
 	reloadOut := mustRun("config", "reload")

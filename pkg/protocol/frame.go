@@ -8,10 +8,10 @@ import (
 	"io"
 )
 
-// Stream subprotocol identifiers for Rex binary streams.
+// Stream subprotocol identifiers for Weft binary streams.
 const (
-	ProtocolTerminalMirrorV1 = "rex.terminal.mirror.v1"
-	ProtocolDataBytesV1      = "rex.data.bytes.v1"
+	ProtocolTerminalMirrorV1 = "weft.terminal.mirror.v1"
+	ProtocolDataBytesV1      = "weft.data.bytes.v1"
 )
 
 // Binary stream frame types.

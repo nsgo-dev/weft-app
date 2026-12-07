@@ -85,7 +85,7 @@ func (b *FSBlock) FillView(view *protocol.BlockView) {
 }
 
 func (b *FSBlock) HandleMethod(_ context.Context, srv *Server, _ string, method string, params map[string]any) (any, error) {
-	m := strings.TrimPrefix(method, "com.superlogical.fs.")
+	m := strings.TrimPrefix(method, "weft.fs.")
 	m = strings.TrimPrefix(m, "fs.")
 	switch m {
 	case "list_dir":
@@ -354,7 +354,7 @@ func (b *TunnelBlock) FillView(view *protocol.BlockView) {
 }
 
 func (b *TunnelBlock) HandleMethod(_ context.Context, srv *Server, clientID, method string, params map[string]any) (any, error) {
-	m := strings.TrimPrefix(method, "com.superlogical.tunnel.")
+	m := strings.TrimPrefix(method, "weft.tunnel.")
 	m = strings.TrimPrefix(m, "tunnel.")
 	switch m {
 	case "dial":
@@ -463,7 +463,7 @@ func (s *Server) handleTunnelListen(clientID, network, address string) (any, err
 				"remote_addr": accepted.RemoteAddr().String(),
 			})
 			s.publishEvent(protocol.Event{
-				Type:     "com.superlogical.tunnel.accept",
+				Type:     "weft.tunnel.accept",
 				ClientID: clientID,
 				Data:     raw,
 			})
@@ -581,7 +581,7 @@ func (b *OnboardingBlock) FillView(view *protocol.BlockView) {
 }
 
 func (b *OnboardingBlock) HandleMethod(_ context.Context, _ *Server, _, method string, params map[string]any) (any, error) {
-	m := strings.TrimPrefix(method, "com.superlogical.onboarding.")
+	m := strings.TrimPrefix(method, "weft.onboarding.")
 	m = strings.TrimPrefix(m, "onboarding.")
 	switch m {
 	case "state":

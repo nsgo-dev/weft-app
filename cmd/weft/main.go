@@ -45,9 +45,9 @@ func logsPath(socket string) string {
 		return filepath.Join(filepath.Dir(socket), "server.log")
 	}
 	if dir, err := os.UserCacheDir(); err == nil && dir != "" {
-		return filepath.Join(dir, "nsgo-rex", "server.log")
+		return filepath.Join(dir, "weft", "server.log")
 	}
-	return filepath.Join(os.TempDir(), "nsgo-rex", "server.log")
+	return filepath.Join(os.TempDir(), "weft", "server.log")
 }
 
 func runForeground(ctx context.Context, opts cli.ServerRunOptions) error {
@@ -89,7 +89,7 @@ func startDaemon(ctx context.Context, opts cli.ServerRunOptions) (cli.ServerStar
 
 	exe, err := os.Executable()
 	if err != nil {
-		return cli.ServerStartInfo{}, fmt.Errorf("locate rex executable: %w", err)
+		return cli.ServerStartInfo{}, fmt.Errorf("locate weft executable: %w", err)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(lp), 0o700); err != nil {
@@ -128,7 +128,7 @@ func startDaemon(ctx context.Context, opts cli.ServerRunOptions) (cli.ServerStar
 	setDetachedProcAttr(cmd)
 
 	if err := cmd.Start(); err != nil {
-		return cli.ServerStartInfo{}, fmt.Errorf("start rex daemon: %w", err)
+		return cli.ServerStartInfo{}, fmt.Errorf("start weft daemon: %w", err)
 	}
 	pid := cmd.Process.Pid
 	_ = cmd.Process.Release()
@@ -151,7 +151,7 @@ func startDaemon(ctx context.Context, opts cli.ServerRunOptions) (cli.ServerStar
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
-		return cli.ServerStartInfo{}, fmt.Errorf("timed out waiting for rex daemon socket %q (check %s)", sock, lp)
+		return cli.ServerStartInfo{}, fmt.Errorf("timed out waiting for weft daemon socket %q (check %s)", sock, lp)
 	}
 
 	return cli.ServerStartInfo{
@@ -167,11 +167,11 @@ func runStdio(ctx context.Context, socket string) error {
 	conn, err := dialer.DialContext(ctx, "unix", socket)
 	if err != nil {
 		if _, startErr := startDaemon(ctx, cli.ServerRunOptions{SocketPath: socket}); startErr != nil {
-			return fmt.Errorf("connect to rex daemon (%s): %v (autostart failed: %w)", socket, err, startErr)
+			return fmt.Errorf("connect to weft daemon (%s): %v (autostart failed: %w)", socket, err, startErr)
 		}
 		conn, err = dialer.DialContext(ctx, "unix", socket)
 		if err != nil {
-			return fmt.Errorf("connect to rex daemon (%s) after autostart: %w", socket, err)
+			return fmt.Errorf("connect to weft daemon (%s) after autostart: %w", socket, err)
 		}
 	}
 	defer conn.Close()

@@ -21,26 +21,17 @@ import (
 	"github.com/nsgo-dev/terminal-app/pkg/protocol"
 )
 
-// IsExternalRexSocket reports whether addr points to an external Rex installation's
-// socket (such as Superlogical's Application Support/rex/server.sock) that nsgo-rex
-// should not collide with via inherited environment variables.
-func IsExternalRexSocket(addr string) bool {
-	lower := strings.ToLower(strings.ReplaceAll(addr, "%20", " "))
-	return strings.Contains(lower, "application support/rex/") || strings.Contains(lower, "com.superlogical.rex")
-}
-
-// DefaultSocketPath returns the default local Unix domain socket path for Rex.
-// It honors REX_SOCKET when set, otherwise uses <UserCacheDir>/nsgo-rex/server.sock
-// so it never collides with other installations.
+// DefaultSocketPath returns the default local Unix domain socket path for Weft.
+// It honors WEFT_SOCKET when set, otherwise uses <UserCacheDir>/weft/server.sock.
 func DefaultSocketPath() string {
-	if sock := strings.TrimSpace(os.Getenv("REX_SOCKET")); sock != "" && !IsExternalRexSocket(sock) {
+	if sock := strings.TrimSpace(os.Getenv("WEFT_SOCKET")); sock != "" {
 		return sock
 	}
 	dir, err := os.UserCacheDir()
 	if err != nil || dir == "" {
 		dir = os.TempDir()
 	}
-	return filepath.Join(dir, "nsgo-rex", "server.sock")
+	return filepath.Join(dir, "weft", "server.sock")
 }
 
 func dialTransport(ctx context.Context, addr string, opts DialOptions) (ControlTransport, func(context.Context, string, string) (DataConn, error), string, error) {
@@ -166,7 +157,7 @@ func dialWebSocket(ctx context.Context, rawURL, token string) (*websocket.Conn, 
 	return conn, nil
 }
 
-// sshStdioConn bridges a Rex stream over `ssh -T [user@]host rex server stdio`
+// sshStdioConn bridges a Weft stream over `ssh -T [user@]host weft server stdio`
 // and guarantees clean process termination and reaping on Close.
 type sshStdioConn struct {
 	cmd       *exec.Cmd
@@ -190,7 +181,7 @@ func dialSSHStdio(ctx context.Context, parsed ParsedAddr) (io.ReadWriteCloser, e
 	if parsed.User != "" {
 		target = parsed.User + "@" + parsed.Host
 	}
-	args = append(args, target, "rex", "server", "stdio")
+	args = append(args, target, "weft", "server", "stdio")
 
 	cmd := exec.Command("ssh", args...)
 	stdin, err := cmd.StdinPipe()

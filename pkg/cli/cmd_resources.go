@@ -13,7 +13,7 @@ import (
 	"github.com/nsgo-dev/terminal-app/pkg/protocol"
 )
 
-// --- rex session ---
+// --- weft session ---
 
 func (s *runState) cmdSession(ctx context.Context, args []string) error {
 	sub, rest, err := s.extractLeadingCommand(args)
@@ -225,7 +225,7 @@ func (s *runState) cmdSessionUndoClose(ctx context.Context, args []string) error
 	return nil
 }
 
-// --- rex window ---
+// --- weft window ---
 
 func (s *runState) cmdWindow(ctx context.Context, args []string) error {
 	sub, rest, err := s.extractLeadingCommand(args)
@@ -642,7 +642,7 @@ func (s *runState) cmdWindowClose(ctx context.Context, args []string) error {
 	return nil
 }
 
-// --- rex block ---
+// --- weft block ---
 
 func (s *runState) cmdBlock(ctx context.Context, args []string) error {
 	sub, rest, err := s.extractLeadingCommand(args)
@@ -1132,7 +1132,7 @@ func (s *runState) cmdBlockClose(ctx context.Context, args []string) error {
 	return nil
 }
 
-// --- rex client ---
+// --- weft client ---
 
 func (s *runState) cmdClient(ctx context.Context, args []string) error {
 	sub, rest, err := s.extractLeadingCommand(args)

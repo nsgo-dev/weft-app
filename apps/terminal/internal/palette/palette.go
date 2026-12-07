@@ -21,7 +21,7 @@ type entry struct {
 	Run      func()
 }
 
-// View renders the Rex Command Palette modal overlay with fuzzy search across
+// View renders the Weft Command Palette modal overlay with fuzzy search across
 // Sessions, Tabs, Panes, Actions, and Ghostty Themes.
 type View struct {
 	Store *state.Store
@@ -102,8 +102,8 @@ func (v View) Render(cx *core.Scope) core.Node {
 			{tr.Settings, "client.settings", "mod+,", nil},
 			{tr.ReloadConfig, "client.config.reload", "", nil},
 			{tr.MenuToggleTheme, "client.appearance.switch_mode", "", nil},
-			{tr.MenuClear, "com.superlogical.terminal.clear", "", nil},
-			{tr.MenuReset, "com.superlogical.terminal.reset", "", nil},
+			{tr.MenuClear, "weft.terminal.clear", "", nil},
+			{tr.MenuReset, "weft.terminal.reset", "", nil},
 			{tr.MenuUndoClose, "session.undo_close", "shift+mod+t", nil},
 			{tr.MenuFontInc, "client.font.increase", "mod+=", nil},
 			{tr.MenuFontDec, "client.font.decrease", "mod+-", nil},

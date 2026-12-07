@@ -271,7 +271,7 @@ func (m *Matcher) ExitAllModes() {
 }
 
 // ApplyModeAction handles built-in `client.mode.enter`, `client.mode.exit`, and
-// `client.mode.exit_all` actions programmatically (e.g. from `rex.client.queue`
+// `client.mode.exit_all` actions programmatically (e.g. from `weft.client.queue`
 // or the command palette). Returns true if action was a built-in mode action.
 func (m *Matcher) ApplyModeAction(action string, args map[string]any) bool {
 	m.mu.Lock()

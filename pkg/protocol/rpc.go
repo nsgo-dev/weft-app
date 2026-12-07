@@ -16,7 +16,7 @@ const (
 	MessageTypeEvent    = "event"
 )
 
-// Standard Rex RPC error codes.
+// Standard Weft RPC error codes.
 const (
 	ErrCodeNotFound         = "not_found"
 	ErrCodeInvalidArgument  = "invalid_argument"
@@ -33,7 +33,7 @@ const MaxMessageSize = MaxFrameSize
 // ErrMessageTooLarge is returned when a JSON-RPC message exceeds MaxMessageSize.
 var ErrMessageTooLarge = errors.New("protocol: message exceeds maximum size")
 
-// Message is the wire envelope for the Rex JSON-RPC control protocol.
+// Message is the wire envelope for the Weft JSON-RPC control protocol.
 // On Unix sockets and TCP streams, messages are framed as newline-delimited JSON.
 // On WebSocket transports, each message occupies a single text frame.
 type Message struct {

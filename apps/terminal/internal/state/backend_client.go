@@ -10,7 +10,7 @@ import (
 	"github.com/nsgo-dev/terminal-app/pkg/protocol"
 )
 
-// ClientBackend connects to a remote or daemon Rex server via pkg/client + MirrorConn.
+// ClientBackend connects to a remote or daemon Weft server via pkg/client + MirrorConn.
 type ClientBackend struct {
 	addr string
 	cli  *client.Client
@@ -22,7 +22,7 @@ func DialClientBackend(ctx context.Context, addr, token string) (*ClientBackend,
 		Timeout: 5 * time.Second,
 		Token:   token,
 		ClientInfo: protocol.ClientInfo{
-			Name:     "Rex",
+			Name:     "Weft",
 			Version:  "1.0.0",
 			Platform: runtime.GOOS + "/" + runtime.GOARCH,
 			Kind:     "gui",

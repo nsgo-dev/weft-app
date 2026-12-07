@@ -416,7 +416,7 @@ func (s *Server) spawnBlock(spec blockSpawnSpec) (*blockEntry, error) {
 	var rt BlockRuntime
 	var err error
 	switch creator {
-	case CreatorTerminal, "terminal":
+	case CreatorTerminal, CreatorTerminalShell, "terminal":
 		creator = CreatorTerminal
 		rt, err = NewTerminalBlock(TerminalBlockOptions{
 			BlockID:    blockID,

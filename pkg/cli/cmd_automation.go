@@ -51,7 +51,7 @@ func (s *runState) cmdEvents(ctx context.Context, args []string) error {
 	defer unsub()
 
 	var filterSessID string
-	if s.global.Session != "" || s.getenv("REX_SESSION") != "" {
+	if s.global.Session != "" || s.getenv("WEFT_SESSION") != "" {
 		filterSessID, err = s.resolveSessionID(ctx, c, "")
 		if err != nil {
 			return err
@@ -161,7 +161,7 @@ func (s *runState) cmdWait(ctx context.Context, args []string) error {
 	} else if s.global.Window != "" || strings.HasPrefix(posTarget, protocol.PrefixWindow) {
 		targetKind = "window"
 	} else if s.global.Session != "" || strings.HasPrefix(posTarget, protocol.PrefixSession) {
-		if posTarget == "" && s.getenv("REX_BLOCK") == "" {
+		if posTarget == "" && s.getenv("WEFT_BLOCK") == "" {
 			targetKind = "session"
 		} else if strings.HasPrefix(posTarget, protocol.PrefixSession) {
 			targetKind = "session"
@@ -390,7 +390,7 @@ func (s *runState) outputWaitResult(res map[string]any) error {
 	return nil
 }
 
-// --- rex api ---
+// --- weft api ---
 
 func (s *runState) cmdAPI(ctx context.Context, args []string) error {
 	sub, rest, err := s.extractLeadingCommand(args)
@@ -410,7 +410,7 @@ func (s *runState) cmdAPI(ctx context.Context, args []string) error {
 	case "call":
 		return s.cmdAPICall(ctx, rest)
 	default:
-		// Support shorthand `rex api session.list '{}'` when sub looks like a dotted RPC method.
+		// Support shorthand `weft api session.list '{}'` when sub looks like a dotted RPC method.
 		if strings.Contains(sub, ".") {
 			return s.cmdAPICall(ctx, append([]string{sub}, rest...))
 		}
@@ -555,7 +555,7 @@ func (s *runState) cmdAPICall(ctx context.Context, args []string) error {
 	defer c.Close()
 
 	var sessID string
-	if s.global.Session != "" || s.getenv("REX_SESSION") != "" {
+	if s.global.Session != "" || s.getenv("WEFT_SESSION") != "" {
 		sessID, err = s.resolveSessionID(ctx, c, "")
 		if err != nil {
 			return err
@@ -569,7 +569,7 @@ func (s *runState) cmdAPICall(ctx context.Context, args []string) error {
 	return s.printRawResult(raw, "ok")
 }
 
-// --- rex actions ---
+// --- weft actions ---
 
 type actionEntry struct {
 	Name        string         `json:"name"`

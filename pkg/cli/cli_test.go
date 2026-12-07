@@ -20,9 +20,9 @@ import (
 	"github.com/nsgo-dev/terminal-app/pkg/protocol"
 )
 
-// fakeRexServer is an in-memory Rex JSON-RPC and binary stream server listening on
+// fakeWeftServer is an in-memory Weft JSON-RPC and binary stream server listening on
 // a temporary Unix socket (or serving over net.Pipe) for deterministic CLI testing.
-type fakeRexServer struct {
+type fakeWeftServer struct {
 	t          *testing.T
 	socketPath string
 	ln         net.Listener
@@ -62,11 +62,11 @@ func (p *fakePeer) send(msg *protocol.Message) error {
 	return protocol.WriteMessage(p.conn, msg)
 }
 
-func newFakeRexServer(t *testing.T) *fakeRexServer {
+func newFakeWeftServer(t *testing.T) *fakeWeftServer {
 	t.Helper()
 
 	// Use short temp dir path so Unix socket path never exceeds sun_path limit on macOS.
-	sockDir, err := os.MkdirTemp("", "rex-cli-test-")
+	sockDir, err := os.MkdirTemp("", "weft-cli-test-")
 	if err != nil {
 		t.Fatalf("mkdtemp: %v", err)
 	}
@@ -78,7 +78,7 @@ func newFakeRexServer(t *testing.T) *fakeRexServer {
 		t.Fatalf("listen unix %s: %v", sockPath, err)
 	}
 
-	srv := &fakeRexServer{
+	srv := &fakeWeftServer{
 		t:          t,
 		socketPath: sockPath,
 		ln:         ln,
@@ -155,11 +155,11 @@ func newFakeRexServer(t *testing.T) *fakeRexServer {
 	return srv
 }
 
-func (s *fakeRexServer) Close() error {
+func (s *fakeWeftServer) Close() error {
 	return s.ln.Close()
 }
 
-func (s *fakeRexServer) acceptLoop() {
+func (s *fakeWeftServer) acceptLoop() {
 	for {
 		conn, err := s.ln.Accept()
 		if err != nil {
@@ -169,7 +169,7 @@ func (s *fakeRexServer) acceptLoop() {
 	}
 }
 
-func (s *fakeRexServer) broadcastEvent(ev protocol.Event) {
+func (s *fakeWeftServer) broadcastEvent(ev protocol.Event) {
 	s.mu.Lock()
 	peers := append([]*fakePeer(nil), s.peers...)
 	s.mu.Unlock()
@@ -186,7 +186,7 @@ type bufferedNetConn struct {
 
 func (b *bufferedNetConn) Read(p []byte) (int, error) { return b.r.Read(p) }
 
-func (s *fakeRexServer) handleConn(conn net.Conn) {
+func (s *fakeWeftServer) handleConn(conn net.Conn) {
 	defer conn.Close()
 	br := bufio.NewReader(conn)
 
@@ -244,7 +244,7 @@ func (s *fakeRexServer) handleConn(conn net.Conn) {
 	}
 }
 
-func (s *fakeRexServer) dispatchMsg(peer *fakePeer, msg *protocol.Message) {
+func (s *fakeWeftServer) dispatchMsg(peer *fakePeer, msg *protocol.Message) {
 	if msg.Type != protocol.MessageTypeRequest {
 		return
 	}
@@ -280,7 +280,7 @@ func (s *fakeRexServer) dispatchMsg(peer *fakePeer, msg *protocol.Message) {
 			SessionID: "session:aaaa1111-0000-0000-0000-000000000001",
 			Principal: &protocol.Principal{ID: "user:alice", Name: "alice"},
 			Info: protocol.ClientInfo{
-				Name:     "rex-cli",
+				Name:     "weft-cli",
 				Metadata: map[string]string{"instance_id": "inst-42", "host_id": "devbox"},
 			},
 		})
@@ -304,7 +304,7 @@ func (s *fakeRexServer) dispatchMsg(peer *fakePeer, msg *protocol.Message) {
 			BlockCount:    blockCount,
 			Version: protocol.ServerVersion{
 				Version:  "0.9.0-test",
-				Protocol: "rex.v1",
+				Protocol: "weft.v1",
 			},
 		})
 
@@ -677,7 +677,7 @@ func (s *fakeRexServer) dispatchMsg(peer *fakePeer, msg *protocol.Message) {
 				Name:        "session.list",
 				Category:    "session",
 				Summary:     "List active sessions",
-				Description: "Returns summaries for all active Rex sessions.",
+				Description: "Returns summaries for all active Weft sessions.",
 			})
 			return
 		}
@@ -692,7 +692,7 @@ func (s *fakeRexServer) dispatchMsg(peer *fakePeer, msg *protocol.Message) {
 		}
 		replyOK(map[string]any{"ticket": ticket})
 
-	case "com.superlogical.fs.download_begin":
+	case "weft.fs.download_begin":
 		ticket := "ticket:dl-1"
 		s.tickets[ticket] = func(conn net.Conn, _ client.DataHandshake) {
 			dc := client.NewFramedDataConn(conn)
@@ -710,7 +710,7 @@ func (s *fakeRexServer) dispatchMsg(peer *fakePeer, msg *protocol.Message) {
 		}
 		replyOK(map[string]any{"ticket": ticket})
 
-	case "com.superlogical.fs.upload_begin":
+	case "weft.fs.upload_begin":
 		ticket := "ticket:ul-1"
 		s.tickets[ticket] = func(conn net.Conn, _ client.DataHandshake) {
 			dc := client.NewFramedDataConn(conn)
@@ -731,7 +731,7 @@ func (s *fakeRexServer) dispatchMsg(peer *fakePeer, msg *protocol.Message) {
 		}
 		replyOK(map[string]any{"ticket": ticket})
 
-	case "com.superlogical.tunnel.dial":
+	case "weft.tunnel.dial":
 		targetAddr, _ := params["address"].(string)
 		ticket := fmt.Sprintf("ticket:tun-%d", time.Now().UnixNano())
 		s.tickets[ticket] = func(conn net.Conn, _ client.DataHandshake) {
@@ -756,18 +756,18 @@ func (s *fakeRexServer) dispatchMsg(peer *fakePeer, msg *protocol.Message) {
 	}
 }
 
-func newTestApp(t *testing.T, srv *fakeRexServer, extraEnv map[string]string) (*App, *bytes.Buffer, *bytes.Buffer) {
+func newTestApp(t *testing.T, srv *fakeWeftServer, extraEnv map[string]string) (*App, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	tmp := t.TempDir()
 	envMap := map[string]string{
-		"REX_SOCKET":     "",
-		"REX_HOSTS_FILE": filepath.Join(tmp, "hosts.list"),
-		"REX_CONFIG":     filepath.Join(tmp, "init.lua"),
-		"REX_SKILL_DIR":  filepath.Join(tmp, "skill"),
+		"WEFT_SOCKET":     "",
+		"WEFT_HOSTS_FILE": filepath.Join(tmp, "hosts.list"),
+		"WEFT_CONFIG":     filepath.Join(tmp, "init.lua"),
+		"WEFT_SKILL_DIR":  filepath.Join(tmp, "skill"),
 	}
 	if srv != nil {
-		envMap["REX_SOCKET"] = srv.socketPath
+		envMap["WEFT_SOCKET"] = srv.socketPath
 	}
 	for k, v := range extraEnv {
 		envMap[k] = v
@@ -792,7 +792,7 @@ func TestVersionAndHelp(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("version exit = %d, stderr=%s", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "rex 1.2.3") || !strings.Contains(stdout.String(), APIRevision) {
+	if !strings.Contains(stdout.String(), "weft 1.2.3") || !strings.Contains(stdout.String(), APIRevision) {
 		t.Fatalf("unexpected version output: %q", stdout.String())
 	}
 
@@ -817,13 +817,13 @@ func TestVersionAndHelp(t *testing.T) {
 
 	stdout.Reset()
 	code = app.Run(context.Background(), []string{"split", "--help"})
-	if code != ExitOK || !strings.Contains(stdout.String(), "Usage: rex split") {
+	if code != ExitOK || !strings.Contains(stdout.String(), "Usage: weft split") {
 		t.Fatalf("split --help unexpected (code=%d): %s", code, stdout.String())
 	}
 }
 
 func TestErrorExitCodesAndJSONErrors(t *testing.T) {
-	srv := newFakeRexServer(t)
+	srv := newFakeWeftServer(t)
 	app, stdout, stderr := newTestApp(t, srv, nil)
 
 	if code := app.Run(context.Background(), []string{"nonexistent-cmd"}); code != ExitUsage {
@@ -851,9 +851,9 @@ func TestErrorExitCodesAndJSONErrors(t *testing.T) {
 }
 
 func TestWhoAmIAndSessionLifecycle(t *testing.T) {
-	srv := newFakeRexServer(t)
+	srv := newFakeWeftServer(t)
 	app, stdout, stderr := newTestApp(t, srv, map[string]string{
-		"REX_BLOCK": "block:11111111-aaaa-bbbb-cccc-000000000001",
+		"WEFT_BLOCK": "block:11111111-aaaa-bbbb-cccc-000000000001",
 	})
 
 	// whoami --json
@@ -878,7 +878,7 @@ func TestWhoAmIAndSessionLifecycle(t *testing.T) {
 		t.Fatalf("unexpected ls json: %s (err=%v)", stdout.String(), err)
 	}
 
-	// new session with command after "--" (flag after "--" must NOT be eaten by rex)
+	// new session with command after "--" (flag after "--" must NOT be eaten by weft)
 	stdout.Reset()
 	if code := app.Run(context.Background(), []string{"new", "api", "--dir", "/tmp", "--json", "--", "go", "test", "-v"}); code != ExitOK {
 		t.Fatalf("new exit=%d stderr=%s", code, stderr.String())
@@ -905,7 +905,7 @@ func TestWhoAmIAndSessionLifecycle(t *testing.T) {
 }
 
 func TestTerminalCommandsAndSplitLayout(t *testing.T) {
-	srv := newFakeRexServer(t)
+	srv := newFakeWeftServer(t)
 	app, stdout, stderr := newTestApp(t, srv, nil)
 
 	// split
@@ -1003,7 +1003,7 @@ func TestTerminalCommandsAndSplitLayout(t *testing.T) {
 }
 
 func TestRunWaitAndDoLua(t *testing.T) {
-	srv := newFakeRexServer(t)
+	srv := newFakeWeftServer(t)
 	app, stdout, stderr := newTestApp(t, srv, nil)
 
 	// run --wait with exit code 0
@@ -1022,12 +1022,12 @@ func TestRunWaitAndDoLua(t *testing.T) {
 		t.Fatalf("run --wait exit-7 code = %d, want 7 (stderr=%s)", code, stderr.String())
 	}
 
-	// do --lua calling rex.call and rex.client.queue
+	// do --lua calling weft.call and weft.client.queue
 	stdout.Reset()
 	stderr.Reset()
 	code := app.Run(context.Background(), []string{
 		"do", "--lua",
-		`local s = rex.call("session.list"); rex.client.queue("ui.sidebar.toggle", {open = true})`,
+		`local s = weft.call("session.list"); weft.client.queue("ui.sidebar.toggle", {open = true})`,
 		"--json",
 	})
 	if code != ExitOK {
@@ -1040,15 +1040,15 @@ func TestRunWaitAndDoLua(t *testing.T) {
 }
 
 func TestConfigKeymapActionsAPIAndHosts(t *testing.T) {
-	srv := newFakeRexServer(t)
+	srv := newFakeWeftServer(t)
 	app, stdout, stderr := newTestApp(t, srv, nil)
 
-	cfgPath := app.Env("REX_CONFIG")
+	cfgPath := app.Env("WEFT_CONFIG")
 	luaCfg := `
-rex.mode("repeat", { exclusive = true, blocked = { "escape" } })
-rex.bind("ctrl+a r", "mode.enter", { mode = "repeat" })
-rex.bind("repeat/h", "pane.resize", { direction = "left" })
-rex.action({
+weft.mode("repeat", { exclusive = true, blocked = { "escape" } })
+weft.bind("ctrl+a r", "mode.enter", { mode = "repeat" })
+weft.bind("repeat/h", "pane.resize", { direction = "left" })
+weft.action({
   name = "custom.greet",
   description = "Say hello",
   run = function(ctx, args) end
@@ -1068,7 +1068,7 @@ rex.action({
 
 	// config check invalid lua -> exit 1
 	badCfg := filepath.Join(t.TempDir(), "bad.lua")
-	_ = os.WriteFile(badCfg, []byte("rex.bind("), 0o644)
+	_ = os.WriteFile(badCfg, []byte("weft.bind("), 0o644)
 	if code := app.Run(context.Background(), []string{"config", "check", badCfg}); code != ExitError {
 		t.Fatalf("bad config check exit = %d, want %d", code, ExitError)
 	}
@@ -1122,11 +1122,11 @@ rex.action({
 	}
 
 	stdout.Reset()
-	if code := app.Run(context.Background(), []string{"api", "call", "custom.echo", "count=42", "ok=true", "name=rex", "--json"}); code != ExitOK {
+	if code := app.Run(context.Background(), []string{"api", "call", "custom.echo", "count=42", "ok=true", "name=weft", "--json"}); code != ExitOK {
 		t.Fatalf("api call exit=%d stderr=%s", code, stderr.String())
 	}
 	var echoed map[string]any
-	if err := json.Unmarshal(stdout.Bytes(), &echoed); err != nil || echoed["count"] != float64(42) || echoed["ok"] != true || echoed["name"] != "rex" {
+	if err := json.Unmarshal(stdout.Bytes(), &echoed); err != nil || echoed["count"] != float64(42) || echoed["ok"] != true || echoed["name"] != "weft" {
 		t.Fatalf("unexpected api call result: %s", stdout.String())
 	}
 
@@ -1154,7 +1154,7 @@ rex.action({
 }
 
 func TestCompletionSkillTerminfoAndServerHooks(t *testing.T) {
-	srv := newFakeRexServer(t)
+	srv := newFakeWeftServer(t)
 	app, stdout, stderr := newTestApp(t, srv, nil)
 
 	// completion bash/zsh/fish
@@ -1170,18 +1170,18 @@ func TestCompletionSkillTerminfoAndServerHooks(t *testing.T) {
 
 	// skill show, __internal skill, skill setup, skill remove
 	stdout.Reset()
-	if code := app.Run(context.Background(), []string{"skill", "show"}); code != ExitOK || !strings.Contains(stdout.String(), "Rex CLI Guide") {
+	if code := app.Run(context.Background(), []string{"skill", "show"}); code != ExitOK || !strings.Contains(stdout.String(), "Weft CLI Guide") {
 		t.Fatalf("skill show unexpected (code=%d): %s", code, stdout.String())
 	}
 	stdout.Reset()
-	if code := app.Run(context.Background(), []string{"__internal", "skill"}); code != ExitOK || !strings.Contains(stdout.String(), "Rex CLI Guide") {
+	if code := app.Run(context.Background(), []string{"__internal", "skill"}); code != ExitOK || !strings.Contains(stdout.String(), "Weft CLI Guide") {
 		t.Fatalf("__internal skill unexpected (code=%d)", code)
 	}
 	stdout.Reset()
 	if code := app.Run(context.Background(), []string{"skill", "setup", "--json"}); code != ExitOK {
 		t.Fatalf("skill setup exit=%d stderr=%s", code, stderr.String())
 	}
-	skillPath := filepath.Join(app.Env("REX_SKILL_DIR"), "SKILL.md")
+	skillPath := filepath.Join(app.Env("WEFT_SKILL_DIR"), "SKILL.md")
 	if _, err := os.Stat(skillPath); err != nil {
 		t.Fatalf("expected skill file at %s: %v", skillPath, err)
 	}
@@ -1223,11 +1223,11 @@ func TestCompletionSkillTerminfoAndServerHooks(t *testing.T) {
 }
 
 func TestAutostartHookOnMissingSocket(t *testing.T) {
-	srv := newFakeRexServer(t)
+	srv := newFakeWeftServer(t)
 	missingSock := filepath.Join(filepath.Dir(srv.socketPath), "autostart.sock")
 
 	app, stdout, stderr := newTestApp(t, nil, map[string]string{
-		"REX_SOCKET": missingSock,
+		"WEFT_SOCKET": missingSock,
 	})
 
 	startCalled := false
@@ -1252,7 +1252,7 @@ func TestAutostartHookOnMissingSocket(t *testing.T) {
 }
 
 func TestCopyAndForwardAndEvents(t *testing.T) {
-	srv := newFakeRexServer(t)
+	srv := newFakeWeftServer(t)
 	app, stdout, stderr := newTestApp(t, srv, nil)
 
 	// Register host alias for cp
@@ -1342,7 +1342,7 @@ func TestCopyAndForwardAndEvents(t *testing.T) {
 		fwdCancel()
 		t.Fatalf("failed to connect to forwarded port %s: %v (stderr=%s)", localAddr, err, stderr.String())
 	}
-	_, _ = fwdConn.Write([]byte("ping-through-rex"))
+	_, _ = fwdConn.Write([]byte("ping-through-weft"))
 	if tc, ok := fwdConn.(*net.TCPConn); ok {
 		_ = tc.CloseWrite()
 	}
@@ -1352,8 +1352,8 @@ func TestCopyAndForwardAndEvents(t *testing.T) {
 	if code := <-fwdDone; code != ExitOK {
 		t.Fatalf("forward exit = %d, stderr=%s", code, stderr.String())
 	}
-	if string(echoed) != "ping-through-rex" {
-		t.Fatalf("forward echoed %q, want %q", string(echoed), "ping-through-rex")
+	if string(echoed) != "ping-through-weft" {
+		t.Fatalf("forward echoed %q, want %q", string(echoed), "ping-through-weft")
 	}
 
 	// events --json with --type filter
@@ -1418,7 +1418,7 @@ func TestDialFuncOverNetPipe(t *testing.T) {
 }
 
 func TestResourceSubcommands(t *testing.T) {
-	srv := newFakeRexServer(t)
+	srv := newFakeWeftServer(t)
 	app, stdout, stderr := newTestApp(t, srv, nil)
 
 	cmds := [][]string{
@@ -1481,7 +1481,7 @@ func TestParseCopyEndpointWindowsSafety(t *testing.T) {
 }
 
 func TestWaitCommand(t *testing.T) {
-	srv := newFakeRexServer(t)
+	srv := newFakeWeftServer(t)
 	app, stdout, stderr := newTestApp(t, srv, nil)
 
 	done := make(chan int, 1)

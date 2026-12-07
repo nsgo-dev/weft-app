@@ -19,7 +19,7 @@ import (
 )
 
 func TestGUIConnectedToLivePersistentServerE2E(t *testing.T) {
-	dir, err := os.MkdirTemp("", "rexe2e-")
+	dir, err := os.MkdirTemp("", "wefte2e-")
 	if err != nil {
 		t.Fatalf("MkdirTemp: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestGUIConnectedToLivePersistentServerE2E(t *testing.T) {
 	if store == nil {
 		t.Fatal("store was not initialized")
 	}
-	a.Find("id:rex-root")
+	a.Find("id:weft-root")
 	a.Find("id:terminal-active")
 
 	// Connect an independent CLI client to the exact same persistent server

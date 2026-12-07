@@ -1,26 +1,26 @@
 ---
 title: Architecture & Mirroring
-description: Deep dive into Rex's server-client architecture, base/terminal.Mirror, multi-transport networking, binary split trees, and pure-Go zero-cgo design.
+description: Deep dive into Weft's server-client architecture, base/terminal.Mirror, multi-transport networking, binary split trees, and pure-Go zero-cgo design.
 ---
 
-Rex is engineered as a clean monorepo of composable Go packages with **zero cgo** across every desktop, mobile, and Web/WASM target.
+Weft is engineered as a clean monorepo of composable Go packages with **zero cgo** across every desktop, mobile, and Web/WASM target.
 
 ## Monorepo Package Layout
 
 | Package | Responsibility |
 | --- | --- |
-| `pkg/protocol` | JSON-RPC 2.0 control messages, framed binary data & mirror streams, and Rex schema types |
+| `pkg/protocol` | JSON-RPC 2.0 control messages, framed binary streams (`weft.terminal.mirror.v1`, `weft.data.bytes.v1`), and Weft schema types |
 | `pkg/layout` | Binary split-tree layout engine, floating overlay layer, zoom state, and geometry math |
 | `pkg/osc` | Streaming parser for OSC 7501 (Program Status), OSC 7577 (Resume Records), OSC 9/777 (Notifications), OSC 7 (CWD), and OSC 0/2 (Title) |
 | `pkg/config` | Embedded Lua 5.1 configuration engine (`init.lua`, chord trie, exclusive modes, Ghostty theme loader) |
-| `pkg/server` | Persistent Rex daemon: PTY lifecycle, `base/terminal.Mirror` hub, block creators, pub/sub event bus, port tunnels, file transfer, undo-close, and focus history |
+| `pkg/server` | Persistent Weft daemon: PTY lifecycle, `base/terminal.Mirror` hub, block creators (`weft.terminal.shell`, `weft.fs`, `weft.tunnel.dial`, `weft.tunnel.listen`, `weft.onboarding`), pub/sub event bus, port tunnels, file transfer, undo-close, and focus history |
 | `pkg/client` | Multi-transport client (Unix, TCP, WebSocket, SSH) and `MirrorConn` adapter for `base/terminal.Options.Conn` |
-| `pkg/cli` & `cmd/rex` | Unified CLI and headless server binary |
+| `pkg/cli` & `cmd/weft` | Unified CLI and headless server binary |
 | `apps/terminal` | Native cross-platform NSGo GUI client (macOS, Linux, Windows, iOS, Android, Web/WASM) |
 
 ## Server-Client Terminal Mirroring
 
-Instead of forwarding raw escape sequences through a nested multiplexer layer like `screen` or `tmux`, Rex runs **`libghostty-vt` terminal state mirroring** cleanly between server and client using NSGo's `base/terminal.Mirror`:
+Instead of forwarding raw escape sequences through a nested multiplexer layer like `screen` or `tmux`, Weft runs **`libghostty-vt` terminal state mirroring** cleanly between server and client using NSGo's `base/terminal.Mirror`:
 
 1. **Server-Side PTY & Mirror**: Each block owns an OS PTY paired with a `base/terminal.Mirror` instance inside `pkg/server`. Every byte read from the PTY is fed simultaneously into:
    - the `pkg/osc` streaming parser (extracting live OSC 7501/7577/7/9/777 metadata), and
@@ -32,7 +32,7 @@ Instead of forwarding raw escape sequences through a nested multiplexer layer li
 
 ```text
 ┌────────────────────────────────────────────────────────────────┐
-│                     Persistent Rex Server                      │
+│                     Persistent Weft Server                     │
 │  PTY ──▶ pkg/osc (7501/7577/7/9) ──▶ Event Bus (Pub/Sub)       │
 │   │                                                            │
 │   └──▶ base/terminal.Mirror ──▶ Layout Tree & Floating Layer   │
@@ -54,7 +54,7 @@ Instead of forwarding raw escape sequences through a nested multiplexer layer li
 - **Unix Domain Sockets**: Default on macOS and Linux for sub-millisecond local IPC with filesystem permission isolation.
 - **TCP**: Direct LAN or VPN attachment (e.g., over Tailscale or WireGuard).
 - **WebSocket (`ws://` / `wss://`)**: Enables browser-based Web/WASM clients and traversal through HTTPS reverse proxies.
-- **SSH (`ssh://user@host`)**: Uses pure-Go `golang.org/x/crypto/ssh` to connect to a remote host, automatically start or locate the remote `rex server`, and tunnel the framed protocol over an SSH channel—also carrying `rex cp` file transfers and `rex forward` tunnels over the same authenticated connection.
+- **SSH (`ssh://user@host`)**: Uses pure-Go `golang.org/x/crypto/ssh` to connect to a remote host, automatically start or locate the remote `weft server`, and tunnel the framed protocol over an SSH channel—also carrying `weft cp` file transfers and `weft forward` tunnels over the same authenticated connection.
 
 ## Binary Split Trees & Floating Layers
 
@@ -62,7 +62,7 @@ Layout management lives in `pkg/layout` as pure, deterministic data structures:
 
 - **Binary Split Tree**: Every tiled window is a tree where internal nodes store a split axis (`horizontal` or `vertical`) and normalized ratio `(0.0, 1.0)`, and leaf nodes reference a `BlockID`. Operations like `split`, `move`, `swap`, `resize`, and `kill` mutate the tree atomically and recalculate pixel/cell rectangles in O(N).
 - **Floating Layer**: Each window also carries an ordered list of floating overlay blocks with relative geometry `(x, y, width, height)` so scratchpads, git TUIs, or agent monitors can float above tiled panes.
-- **Zoom, Focus History & Undo Close**: Zooming a block marks a window-level override without mutating the underlying split tree. Focus transitions are pushed onto a bounded history stack (`rex focus --back`), and closed panes/windows are retained in an undo ring so `undo_close` restores layout geometry cleanly.
+- **Zoom, Focus History & Undo Close**: Zooming a block marks a window-level override without mutating the underlying split tree. Focus transitions are pushed onto a bounded history stack (`weft focus --back`), and closed panes/windows are retained in an undo ring so `undo_close` restores layout geometry cleanly.
 
 ## Pure Go, Zero cgo
 

@@ -318,7 +318,7 @@ func parseProgressValue(raw string) (*float64, bool) {
 	return &v, true
 }
 
-// handleOSC7501 parses Rex Program Status reports in JSON, key-value (semicolon or comma),
+// handleOSC7501 parses Weft Program Status reports in JSON, key-value (semicolon or comma),
 // or shorthand state-first format.
 func (p *Parser) handleOSC7501(body string) {
 	if p.cb.OnStatus == nil {
@@ -437,7 +437,7 @@ func applyStatusKV(status *protocol.ProgramStatus, s string, sep byte) bool {
 	return matched > 0
 }
 
-// handleOSC7577 parses Rex Resume Records in JSON or key-value format.
+// handleOSC7577 parses Weft Resume Records in JSON or key-value format.
 func (p *Parser) handleOSC7577(body string) {
 	if p.cb.OnResume == nil {
 		return

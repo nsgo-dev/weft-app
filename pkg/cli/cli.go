@@ -19,8 +19,8 @@ import (
 	"github.com/nsgo-dev/terminal-app/pkg/protocol"
 )
 
-// APIRevision identifies the Rex control protocol revision spoken by this CLI.
-const APIRevision = "rex.v1"
+// APIRevision identifies the Weft control protocol revision spoken by this CLI.
+const APIRevision = "weft.v1"
 
 // Exit codes returned by App.Run.
 const (
@@ -29,7 +29,7 @@ const (
 	ExitUsage = 2
 )
 
-// ServerRunOptions configures foreground or background Rex daemon execution.
+// ServerRunOptions configures foreground or background Weft daemon execution.
 type ServerRunOptions struct {
 	SocketPath string
 	TCPAddr    string
@@ -56,7 +56,7 @@ type ServerHooks struct {
 	LogsPath      func(socket string) string
 }
 
-// App is the top-level Rex CLI application.
+// App is the top-level Weft CLI application.
 type App struct {
 	Stdin       io.Reader
 	Stdout      io.Writer
@@ -154,20 +154,20 @@ func (s *runState) defaultSocketPath() string {
 	if s.global.Socket != "" {
 		return s.global.Socket
 	}
-	if envSock := s.getenv("REX_SOCKET"); envSock != "" {
+	if envSock := s.getenv("WEFT_SOCKET"); envSock != "" {
 		return envSock
 	}
 	if dir, err := os.UserCacheDir(); err == nil && dir != "" {
-		return filepath.Join(dir, "nsgo-rex", "server.sock")
+		return filepath.Join(dir, "weft", "server.sock")
 	}
-	return filepath.Join(os.TempDir(), "nsgo-rex", "server.sock")
+	return filepath.Join(os.TempDir(), "weft", "server.sock")
 }
 
 func (s *runState) token() string {
 	if s.global.Token != "" {
 		return s.global.Token
 	}
-	return s.getenv("REX_TOKEN")
+	return s.getenv("WEFT_TOKEN")
 }
 
 // resolveDialTarget determines the address to dial and whether it targets a local Unix socket.
@@ -178,14 +178,10 @@ func (s *runState) resolveDialTarget() (addr string, socketPath string, isLocalU
 
 	serverSpec := s.global.Server
 	if serverSpec == "" {
-		if envSrv := s.getenv("NSGO_REX_SERVER"); envSrv != "" {
-			serverSpec = envSrv
-		} else if envSrv := s.getenv("REX_SERVER"); envSrv != "" && !client.IsExternalRexSocket(envSrv) {
-			serverSpec = envSrv
-		}
+		serverSpec = s.getenv("WEFT_SERVER")
 	}
 	if serverSpec == "" {
-		serverSpec = s.getenv("REX_HOST")
+		serverSpec = s.getenv("WEFT_HOST")
 	}
 
 	if serverSpec != "" {
@@ -207,7 +203,7 @@ func (s *runState) resolveDialTarget() (addr string, socketPath string, isLocalU
 	return "unix://" + sock, sock, true, nil
 }
 
-// dial connects to the configured Rex server, auto-starting the local daemon if enabled.
+// dial connects to the configured Weft server, auto-starting the local daemon if enabled.
 func (s *runState) dial(ctx context.Context) (*client.Client, error) {
 	return s.dialWithAutostart(ctx, s.global.Autostart)
 }
@@ -237,7 +233,7 @@ func (s *runState) dialAddr(ctx context.Context, addr, sockPath string, isLocalU
 
 	opts := client.DialOptions{
 		ClientInfo: protocol.ClientInfo{
-			Name:     "rex-cli",
+			Name:     "weft-cli",
 			Version:  s.version(),
 			Platform: runtime.GOOS + "/" + runtime.GOARCH,
 			Kind:     "cli",
@@ -252,18 +248,18 @@ func (s *runState) dialAddr(ctx context.Context, addr, sockPath string, isLocalU
 	}
 
 	if !autostart || !isLocalUnix || s.app.ServerHooks.StartDaemon == nil {
-		return nil, fmt.Errorf("connect to rex server (%s): %w", addr, err)
+		return nil, fmt.Errorf("connect to weft server (%s): %w", addr, err)
 	}
 
 	if s.global.Verbose {
-		fmt.Fprintf(s.stderr, "rex: starting local server at %s...\n", sockPath)
+		fmt.Fprintf(s.stderr, "weft: starting local server at %s...\n", sockPath)
 	}
 
 	if _, startErr := s.app.ServerHooks.StartDaemon(ctx, ServerRunOptions{
 		SocketPath: sockPath,
 		Verbose:    s.global.Verbose,
 	}); startErr != nil {
-		return nil, fmt.Errorf("connect to rex server (%s): %v (autostart failed: %w)", addr, err, startErr)
+		return nil, fmt.Errorf("connect to weft server (%s): %v (autostart failed: %w)", addr, err, startErr)
 	}
 
 	// Retry dialing briefly while the newly started daemon binds its Unix socket.
@@ -290,7 +286,7 @@ func (s *runState) dialAddr(ctx context.Context, addr, sockPath string, isLocalU
 	if lastErr == nil {
 		lastErr = err
 	}
-	return nil, fmt.Errorf("connect to rex server (%s) after autostart: %w", addr, lastErr)
+	return nil, fmt.Errorf("connect to weft server (%s) after autostart: %w", addr, lastErr)
 }
 
 func minDuration(a, b time.Duration) time.Duration {
@@ -388,7 +384,7 @@ func (s *runState) writeError(err error) {
 		fmt.Fprintln(s.stderr, string(raw))
 		return
 	}
-	fmt.Fprintf(s.stderr, "rex: %v\n", err)
+	fmt.Fprintf(s.stderr, "weft: %v\n", err)
 }
 
 // --- Flag & Argument Parsing ---
@@ -714,7 +710,7 @@ func (s *runState) extractLeadingCommand(args []string) (cmd string, rest []stri
 	return "", nil, nil
 }
 
-// Run executes the Rex CLI with the provided arguments and returns a process exit code.
+// Run executes the Weft CLI with the provided arguments and returns a process exit code.
 // It never calls os.Exit directly.
 func (a *App) Run(ctx context.Context, args []string) int {
 	if ctx == nil {
@@ -877,7 +873,7 @@ func (s *runState) dispatch(ctx context.Context, cmd string, args []string) erro
 	case "help":
 		return s.cmdHelp(args)
 	default:
-		return errUsage("unknown command %q (run 'rex help' for usage)", cmd)
+		return errUsage("unknown command %q (run 'weft help' for usage)", cmd)
 	}
 }
 
@@ -891,10 +887,10 @@ func (s *runState) cmdHelp(args []string) error {
 }
 
 func (s *runState) printRootHelp() {
-	fmt.Fprint(s.stdout, `rex — terminal multiplexer and persistent workspace CLI
+	fmt.Fprint(s.stdout, `weft — terminal multiplexer and persistent workspace CLI
 
 Usage:
-  rex [global flags] <command> [args...]
+  weft [global flags] <command> [args...]
 
 Common Commands:
   new [NAME] [-- CMD...]        Create a new session
@@ -907,8 +903,8 @@ Common Commands:
   capture [--lines N]           Capture terminal screen or scrollback
   kill SESSION...               Destroy one or more sessions
   open TARGET...                Open a URL or file on a client
-  cp [-r] SRC DST               Copy files to/from a remote Rex server
-  forward, fwd -L/-R SPEC       Forward TCP or Unix ports through Rex
+  cp [-r] SRC DST               Copy files to/from a remote Weft server
+  forward, fwd -L/-R SPEC       Forward TCP or Unix ports through Weft
 
 Layout Commands:
   focus [TARGET | --direction]  Focus a block, window, or direction
@@ -926,11 +922,11 @@ Resource Commands:
 Automation Commands:
   events [--type TYPE]          Stream live server events (NDJSON with --json)
   wait [-b|-w|-s TARGET]        Wait until a block, window, or session ends
-  api <list|describe|call>      Inspect and invoke raw Rex JSON-RPC methods
+  api <list|describe|call>      Inspect and invoke raw Weft JSON-RPC methods
   actions [-C CLIENT]           List server, Lua, block, and client actions
 
 Server, Config & Utility Commands:
-  server <subcommand>           Manage Rex daemon (run, start, status, logs, stop, stdio)
+  server <subcommand>           Manage Weft daemon (run, start, status, logs, stop, stdio)
   config <check|reload|path>    Validate or reload Lua configuration
   keymap                        Show active keybindings, modes, and config hash
   hosts <ls|add|remove>         Manage remote host shortcuts
@@ -943,10 +939,10 @@ Server, Config & Utility Commands:
 
 Global Flags:
   -S, --server SERVER           Host label or address (unix://, tcp://, ws://, ssh://)
-      --socket PATH             Explicit Unix socket path (overrides REX_SOCKET)
+      --socket PATH             Explicit Unix socket path (overrides WEFT_SOCKET)
   -C, --client CLIENT           Target client ID or label
   -s, --session SESSION         Target session ID, label, or 1-based index
-  -b, --block BLOCK             Target block ID, label, or 1-based index (default: $REX_BLOCK)
+  -b, --block BLOCK             Target block ID, label, or 1-based index (default: $WEFT_BLOCK)
   -w, --window WINDOW           Target window ID, label, or 1-based index
       --json                    Emit structured JSON output
       --autostart               Auto-start local daemon if needed (default true; --no-autostart)
@@ -958,9 +954,9 @@ Global Flags:
 }
 
 var commandHelpText = map[string]string{
-	"new": `Usage: rex new [NAME] [--dir DIR] [--host HOST] [-- COMMAND...]
+	"new": `Usage: weft new [NAME] [--dir DIR] [--host HOST] [-- COMMAND...]
 
-Create a new Rex session (alias of 'rex session new').
+Create a new Weft session (alias of 'weft session new').
 
 Flags:
   --label, --name NAME   Session label
@@ -970,15 +966,15 @@ Flags:
   --cols N               Initial terminal columns
   --rows N               Initial terminal rows
 `,
-	"ls": `Usage: rex ls [flags]
+	"ls": `Usage: weft ls [flags]
 
-List active Rex sessions (alias: list).
+List active Weft sessions (alias: list).
 `,
-	"list": `Usage: rex list [flags]
+	"list": `Usage: weft list [flags]
 
-List active Rex sessions (alias: ls).
+List active Weft sessions (alias: ls).
 `,
-	"run": `Usage: rex run [--wait] [--dir DIR] [--label NAME] -- COMMAND...
+	"run": `Usage: weft run [--wait] [--dir DIR] [--label NAME] -- COMMAND...
 
 Run a command in a new window/block. With --wait, waits until the process exits
 and returns its exit status (or JSON summary with --json).
@@ -990,7 +986,7 @@ Flags:
   --host HOST            Target host ID
   --creator NAME         Block creator name
 `,
-	"split": `Usage: rex split [--split=right|left|above|below|auto] [-b BLOCK] [--dir DIR] [-- COMMAND...]
+	"split": `Usage: weft split [--split=right|left|above|below|auto] [-b BLOCK] [--dir DIR] [-- COMMAND...]
 
 Split the target or focused block.
 
@@ -1003,15 +999,15 @@ Flags:
   --creator NAME         Block creator name
   --float                Create as a floating layer instead of a tiled split
 `,
-	"do": `Usage: rex do ACTION [key=val ...]
-       rex do --lua SCRIPT [key=val ...]
+	"do": `Usage: weft do ACTION [key=val ...]
+       weft do --lua SCRIPT [key=val ...]
 
 Perform an action on the server, on a connected client (-C), or run a sandboxed Lua snippet.
 
 Flags:
-  --lua SCRIPT           Execute a Lua snippet with rex.call / rex.client.queue
+  --lua SCRIPT           Execute a Lua snippet with weft.call / weft.client.queue
 `,
-	"send": `Usage: rex send [-b BLOCK] [--newline] [--paste] TEXT...
+	"send": `Usage: weft send [-b BLOCK] [--newline] [--paste] TEXT...
 
 Write text or bracketed paste input to a terminal block. Reads stdin if no text is provided.
 
@@ -1020,11 +1016,11 @@ Flags:
   --enter                Append carriage return (\r) after text
   --paste                Wrap text in bracketed paste escape sequences
 `,
-	"send-key": `Usage: rex send-key [-b BLOCK] KEY...
+	"send-key": `Usage: weft send-key [-b BLOCK] KEY...
 
 Send one or more named keys (e.g. ctrl+c, enter, escape, up, ctrl+a) to a terminal block.
 `,
-	"capture": `Usage: rex capture [-b BLOCK] [--trim] [--format text|ansi|html] [--scrollback] [--lines N]
+	"capture": `Usage: weft capture [-b BLOCK] [--trim] [--format text|ansi|html] [--scrollback] [--lines N]
 
 Capture terminal screen or scrollback output from a block.
 
@@ -1035,38 +1031,38 @@ Flags:
   --lines N              Maximum number of lines to capture
   --trim                 Trim trailing empty lines and whitespace
 `,
-	"kill": `Usage: rex kill SESSION...
+	"kill": `Usage: weft kill SESSION...
 
-Destroy one or more Rex sessions.
+Destroy one or more Weft sessions.
 `,
-	"open": `Usage: rex open TARGET...
+	"open": `Usage: weft open TARGET...
 
-Open one or more URLs or file paths via a connected Rex client (or locally with --local).
+Open one or more URLs or file paths via a connected Weft client (or locally with --local).
 
 Flags:
   --local                Open directly on the local machine instead of via a connected client
 `,
-	"cp": `Usage: rex cp [-r] SRC DST
+	"cp": `Usage: weft cp [-r] SRC DST
 
-Copy files or directories between the local machine and a remote Rex server.
+Copy files or directories between the local machine and a remote Weft server.
 Remote paths use HOST:PATH (where HOST is a configured host label or server address).
 
 Flags:
   -r, --recursive        Copy directories recursively
 `,
-	"forward": `Usage: rex forward (-L [bind:]port:target | -R [bind:]port:target)...
+	"forward": `Usage: weft forward (-L [bind:]port:target | -R [bind:]port:target)...
 
-Forward local (-L) or remote (-R) TCP/Unix ports over a Rex connection (alias: fwd).
+Forward local (-L) or remote (-R) TCP/Unix ports over a Weft connection (alias: fwd).
 
 Flags:
   -L SPEC                Local forward: [bind_host:]local_port:remote_host:remote_port
   -R SPEC                Remote forward: [bind_host:]remote_port:local_host:local_port
 `,
-	"fwd": `Usage: rex fwd (-L [bind:]port:target | -R [bind:]port:target)...
+	"fwd": `Usage: weft fwd (-L [bind:]port:target | -R [bind:]port:target)...
 
-Alias of 'rex forward'.
+Alias of 'weft forward'.
 `,
-	"focus": `Usage: rex focus [TARGET | --direction left|right|up|down|next|prev | --back]
+	"focus": `Usage: weft focus [TARGET | --direction left|right|up|down|next|prev | --back]
 
 Focus a specific block or window, move focus in a direction, or step back in focus history.
 
@@ -1074,7 +1070,7 @@ Flags:
   --direction, -d DIR    Directional focus: left, right, up, down, next, prev
   --back                 Focus previous entry in focus history
 `,
-	"zoom": `Usage: rex zoom [BLOCK] [--on | --off | --toggle]
+	"zoom": `Usage: weft zoom [BLOCK] [--on | --off | --toggle]
 
 Toggle or explicitly enable/disable zoom on a block.
 
@@ -1083,7 +1079,7 @@ Flags:
   --off                  Ensure block is unzoomed
   --toggle               Toggle zoom state (default)
 `,
-	"move": `Usage: rex move BLOCK --beside TARGET --split=right|left|above|below
+	"move": `Usage: weft move BLOCK --beside TARGET --split=right|left|above|below
 
 Move a block beside another block, to another window, or to a floating layer.
 
@@ -1093,11 +1089,11 @@ Flags:
   --window WINDOW        Target window ID or label
   --float                Convert block to a floating layer
 `,
-	"swap": `Usage: rex swap BLOCK_A BLOCK_B
+	"swap": `Usage: weft swap BLOCK_A BLOCK_B
 
 Swap the layout positions of two blocks.
 `,
-	"resize": `Usage: rex resize [-b BLOCK] --direction left|right|up|down [--amount N | --delta F | --ratio F]
+	"resize": `Usage: weft resize [-b BLOCK] --direction left|right|up|down [--amount N | --delta F | --ratio F]
 
 Resize a pane in the split tree.
 
@@ -1107,7 +1103,7 @@ Flags:
   --delta FLOAT          Explicit normalized delta (-0.5 to 0.5)
   --ratio FLOAT          Explicit split ratio (0.1 to 0.9)
 `,
-	"session": `Usage: rex session <subcommand> [args...]
+	"session": `Usage: weft session <subcommand> [args...]
 
 Subcommands:
   new [NAME] [-- CMD...]   Create a new session
@@ -1118,7 +1114,7 @@ Subcommands:
   kill SESSION...          Destroy one or more sessions
   undo-close               Undo the last closed block/window in the session
 `,
-	"window": `Usage: rex window <subcommand> [args...]
+	"window": `Usage: weft window <subcommand> [args...]
 
 Subcommands:
   new [NAME] [-- CMD...]   Create a new window in the session
@@ -1129,7 +1125,7 @@ Subcommands:
   rename [WINDOW] LABEL    Rename a window
   close [WINDOW]           Close a window
 `,
-	"block": `Usage: rex block <subcommand> [args...]
+	"block": `Usage: weft block <subcommand> [args...]
 
 Subcommands:
   new [--creator TYPE]     Create a new block
@@ -1148,87 +1144,87 @@ Subcommands:
   rename [BLOCK] LABEL     Rename a block
   close [BLOCK]            Close a block
 `,
-	"client": `Usage: rex client <subcommand> [args...]
+	"client": `Usage: weft client <subcommand> [args...]
 
 Subcommands:
   ls, list                 List connected clients
   inspect [CLIENT]         Inspect a connected client
   rename [CLIENT] LABEL    Set a client's label
 `,
-	"events": `Usage: rex events [-s SESSION] [--type TYPE] [--json]
+	"events": `Usage: weft events [-s SESSION] [--type TYPE] [--json]
 
 Stream live server events. Emits NDJSON lines when --json is set.
 
 Flags:
   --type, --filter TYPE    Filter events by type (repeatable or comma-separated)
 `,
-	"wait": `Usage: rex wait [-b BLOCK | -w WINDOW | -s SESSION] [--status STATE] [--timeout DUR]
+	"wait": `Usage: weft wait [-b BLOCK | -w WINDOW | -s SESSION] [--status STATE] [--timeout DUR]
 
 Wait until a target block exits, a window/session closes, or a block reaches a program status.
 
 Flags:
   --status STATE           Wait for OSC 7501 status (e.g. done,blocked,error,idle)
 `,
-	"api": `Usage: rex api <subcommand> [args...]
+	"api": `Usage: weft api <subcommand> [args...]
 
 Subcommands:
   list, ls                                 List server JSON-RPC methods
   describe METHOD                          Describe a JSON-RPC method and its schemas
   call [-s SESSION] METHOD [k=v... | JSON] Invoke a raw JSON-RPC method
 `,
-	"actions": `Usage: rex actions [-C CLIENT]
+	"actions": `Usage: weft actions [-C CLIENT]
 
 List server, Lua config, block, and client actions.
 `,
-	"server": `Usage: rex server <subcommand> [args...]
+	"server": `Usage: weft server <subcommand> [args...]
 
 Subcommands:
-  run [flags]              Run the Rex server in the foreground
-  start [flags]            Start the Rex server daemon in the background
+  run [flags]              Run the Weft server in the foreground
+  start [flags]            Start the Weft server daemon in the background
   status                   Check server health and counters
   logs [-n N]              Display recent server log lines
-  stop [--if-idle]         Stop the running Rex server
+  stop [--if-idle]         Stop the running Weft server
   stdio                    Bridge control/data traffic over stdin/stdout
 `,
-	"config": `Usage: rex config <subcommand> [args...]
+	"config": `Usage: weft config <subcommand> [args...]
 
 Subcommands:
   check [PATH]             Validate Lua configuration file (alias: validate)
-  reload                   Reload configuration on the running Rex server
+  reload                   Reload configuration on the running Weft server
   path                     Print the active configuration file path
 `,
-	"keymap": `Usage: rex keymap [--config PATH] [--mode MODE]
+	"keymap": `Usage: weft keymap [--config PATH] [--mode MODE]
 
 Display active keybindings, modes, config path, existence, generation, and SHA-256 hash.
 
 Flags:
-  --config PATH            Path to init.lua (default: standard Rex config path)
+  --config PATH            Path to init.lua (default: standard Weft config path)
   --mode MODE              Filter bindings to a specific mode
 `,
-	"hosts": `Usage: rex hosts <subcommand> [args...]
+	"hosts": `Usage: weft hosts <subcommand> [args...]
 
 Subcommands:
   ls, list                 List saved remote hosts
   add LABEL ADDRESS        Add or update a host shortcut in hosts.list
   remove LABEL_OR_ID       Remove a host shortcut from hosts.list
 `,
-	"whoami": `Usage: rex whoami [flags]
+	"whoami": `Usage: weft whoami [flags]
 
 Display caller identity, server endpoint, PID, version, and current session/window/block context.
 `,
-	"terminfo": `Usage: rex terminfo <show|install>
+	"terminfo": `Usage: weft terminfo <show|install>
 
-Inspect or install the Rex terminal type definition (xterm-256color).
+Inspect or install the Weft terminal type definition (xterm-256color).
 `,
-	"completion": `Usage: rex completion <bash|zsh|fish>
+	"completion": `Usage: weft completion <bash|zsh|fish>
 
 Generate shell completion scripts for bash, zsh, or fish.
 `,
-	"skill": `Usage: rex skill <show|setup|remove>
+	"skill": `Usage: weft skill <show|setup|remove>
 
-Display, install, or remove the built-in AI coding agent guide for Rex CLI.
+Display, install, or remove the built-in AI coding agent guide for Weft CLI.
 `,
-	"version": `Usage: rex version [flags]
+	"version": `Usage: weft version [flags]
 
 Print CLI version, commit, build timestamp, API revision, and Go runtime version.
 `,

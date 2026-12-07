@@ -24,7 +24,7 @@ import (
 	"github.com/nsgo-dev/terminal-app/pkg/protocol"
 )
 
-// Options configures a Rex Server daemon instance.
+// Options configures a Weft Server daemon instance.
 type Options struct {
 	SocketPath string
 	TCPAddr    string
@@ -38,7 +38,7 @@ type Options struct {
 	BuiltAt    string
 }
 
-// Server is the persistent multi-transport Rex terminal multiplexer daemon.
+// Server is the persistent multi-transport Weft terminal multiplexer daemon.
 type Server struct {
 	opts      Options
 	stateDir  string
@@ -76,7 +76,7 @@ type Server struct {
 	pendingReplies map[string]*pendingClientReply
 }
 
-// New constructs a Rex Server with the provided options. Call Start or Serve to listen.
+// New constructs a Weft Server with the provided options. Call Start or Serve to listen.
 func New(opts Options) (*Server, error) {
 	if opts.Version == "" {
 		opts.Version = "dev"
@@ -312,7 +312,7 @@ func (s *Server) serverVersion() protocol.ServerVersion {
 		Version:   s.opts.Version,
 		Commit:    s.opts.Commit,
 		BuildDate: s.opts.BuiltAt,
-		Protocol:  "rex.v1",
+		Protocol:  "weft.v1",
 		GoVersion: runtime.Version(),
 	}
 }
@@ -358,7 +358,7 @@ func (s *Server) Status() protocol.ServerStatus {
 	}
 }
 
-// ServeStdio serves a single Rex control or data stream over r and w (used for ssh:// stdio).
+// ServeStdio serves a single Weft control or data stream over r and w (used for ssh:// stdio).
 func (s *Server) ServeStdio(ctx context.Context, r io.Reader, w io.Writer) error {
 	if ctx == nil {
 		ctx = s.ctx

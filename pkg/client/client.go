@@ -16,7 +16,7 @@ import (
 	"github.com/nsgo-dev/terminal-app/pkg/protocol"
 )
 
-// Rex JSON-RPC method names shared between pkg/client and pkg/server.
+// Weft JSON-RPC method names shared between pkg/client and pkg/server.
 const (
 	MethodWhoAmI        = "whoami"
 	MethodServerStatus  = "server.status"
@@ -105,7 +105,7 @@ const (
 	MethodAPIDescribe = "api.describe"
 )
 
-// DialOptions configures how Client connects to a Rex server.
+// DialOptions configures how Client connects to a Weft server.
 type DialOptions struct {
 	// ClientInfo identifies this client to the server.
 	ClientInfo protocol.ClientInfo
@@ -131,7 +131,7 @@ type ClientPerformRequest struct {
 }
 
 // Client is a concurrency-safe, multi-transport JSON-RPC and data stream client
-// for the Rex server daemon.
+// for the Weft server daemon.
 type Client struct {
 	transport  ControlTransport
 	dataDialer func(ctx context.Context, ticket, proto string) (DataConn, error)
@@ -160,7 +160,7 @@ type Client struct {
 	readDone  chan struct{}
 }
 
-// Dial connects to a Rex server at addr using the appropriate transport
+// Dial connects to a Weft server at addr using the appropriate transport
 // (unix://, /path, tcp://, host:port, ws://, wss://, ssh://).
 // If addr is empty on native platforms, DefaultSocketPath() is used.
 func Dial(ctx context.Context, addr string, opts DialOptions) (*Client, error) {
@@ -439,7 +439,7 @@ func (c *Client) handleClientPerformRequest(msg *protocol.Message) {
 	}()
 }
 
-// RawCall invokes any Rex RPC method and returns its raw JSON result payload.
+// RawCall invokes any Weft RPC method and returns its raw JSON result payload.
 // If the server returns a structured protocol error, the returned error is a
 // *protocol.RPCError.
 func (c *Client) RawCall(ctx context.Context, method, sessionID string, params any) (json.RawMessage, error) {

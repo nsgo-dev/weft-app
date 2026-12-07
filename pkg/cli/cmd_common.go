@@ -164,7 +164,7 @@ func (s *runState) cmdRun(ctx context.Context, args []string) error {
 		command = parsed.positionals
 	}
 	if len(command) == 0 {
-		return errUsage("run requires a command (e.g. 'rex run -- echo hello')")
+		return errUsage("run requires a command (e.g. 'weft run -- echo hello')")
 	}
 
 	c, err := s.dial(ctx)
@@ -183,7 +183,7 @@ func (s *runState) cmdRun(ctx context.Context, args []string) error {
 	sessID, err := s.resolveSessionID(ctx, c, "")
 	if err != nil {
 		// If no session exists yet and user didn't specify a missing one, create one.
-		if s.global.Session == "" && s.getenv("REX_SESSION") == "" && strings.Contains(err.Error(), "no sessions found") {
+		if s.global.Session == "" && s.getenv("WEFT_SESSION") == "" && strings.Contains(err.Error(), "no sessions found") {
 			view, createErr := c.CreateSession(ctx, client.CreateSessionParams{
 				Label:   label,
 				Command: command,
@@ -531,11 +531,11 @@ func (s *runState) runLuaSnippet(ctx context.Context, script string, actionArgs 
 	}
 	if s.global.Block != "" {
 		blkID = s.global.Block
-	} else if envBlk := s.getenv("REX_BLOCK"); envBlk != "" {
+	} else if envBlk := s.getenv("WEFT_BLOCK"); envBlk != "" {
 		blkID = envBlk
 	}
 
-	wrapped := "rex.action({ name = \"__cli_eval\", run = function(ctx, args)\n" + script + "\nend })\n"
+	wrapped := "weft.action({ name = \"__cli_eval\", run = function(ctx, args)\n" + script + "\nend })\n"
 	mgr, _, err := config.LoadString(wrapped, "<cli>", config.WithDefaults(false), config.WithEvalTimeout(s.global.Timeout))
 	if err != nil {
 		return fmt.Errorf("lua compile error: %w", err)
@@ -945,7 +945,7 @@ func openLocalTarget(ctx context.Context, target string) error {
 	return nil
 }
 
-// --- rex cp ---
+// --- weft cp ---
 
 type copyEndpoint struct {
 	isRemote bool
@@ -1005,7 +1005,7 @@ func (s *runState) cmdCopy(ctx context.Context, args []string) error {
 		return nil
 	}
 	if len(parsed.positionals) != 2 {
-		return errUsage("cp requires SRC and DST arguments (e.g. 'rex cp host:/path ./local')")
+		return errUsage("cp requires SRC and DST arguments (e.g. 'weft cp host:/path ./local')")
 	}
 
 	src := parseCopyEndpoint(parsed.positionals[0])
@@ -1086,7 +1086,7 @@ func extractTicket(raw json.RawMessage) (string, error) {
 }
 
 func downloadTar(ctx context.Context, c *client.Client, remotePath, localDst string, recursive bool) (int, int64, error) {
-	raw, err := c.RawCall(ctx, "com.superlogical.fs.download_begin", "", map[string]any{
+	raw, err := c.RawCall(ctx, "weft.fs.download_begin", "", map[string]any{
 		"path":      remotePath,
 		"recursive": recursive,
 	})
@@ -1180,7 +1180,7 @@ func uploadTar(ctx context.Context, c *client.Client, localSrc, remotePath strin
 		return 0, 0, fmt.Errorf("%q is a directory (use -r to copy recursively)", localSrc)
 	}
 
-	raw, err := c.RawCall(ctx, "com.superlogical.fs.upload_begin", "", map[string]any{
+	raw, err := c.RawCall(ctx, "weft.fs.upload_begin", "", map[string]any{
 		"path":      remotePath,
 		"recursive": recursive,
 	})
@@ -1268,7 +1268,7 @@ func uploadTar(ctx context.Context, c *client.Client, localSrc, remotePath strin
 	return files, totalBytes, nil
 }
 
-// --- rex forward / fwd ---
+// --- weft forward / fwd ---
 
 type forwardSpec struct {
 	BindNetwork   string `json:"bind_network"`
@@ -1448,7 +1448,7 @@ func (s *runState) cmdForward(ctx context.Context, args []string) error {
 
 		remoteByID := make(map[string]forwardSpec)
 		for _, spec := range parsedRemotes {
-			raw, err := c.RawCall(fwdCtx, "com.superlogical.tunnel.listen", "", map[string]any{
+			raw, err := c.RawCall(fwdCtx, "weft.tunnel.listen", "", map[string]any{
 				"network": spec.BindNetwork,
 				"address": spec.BindAddress,
 			})
@@ -1486,7 +1486,7 @@ func (s *runState) cmdForward(ctx context.Context, args []string) error {
 					if !ok {
 						return
 					}
-					if ev.Type != "com.superlogical.tunnel.accept" && ev.Type != "tunnel.accept" {
+					if ev.Type != "weft.tunnel.accept" && ev.Type != "tunnel.accept" {
 						continue
 					}
 					var acceptPayload struct {
@@ -1534,7 +1534,7 @@ func (s *runState) cmdForward(ctx context.Context, args []string) error {
 
 func bridgeLocalForward(ctx context.Context, c *client.Client, localConn net.Conn, spec forwardSpec) {
 	defer localConn.Close()
-	raw, err := c.RawCall(ctx, "com.superlogical.tunnel.dial", "", map[string]any{
+	raw, err := c.RawCall(ctx, "weft.tunnel.dial", "", map[string]any{
 		"network": spec.TargetNetwork,
 		"address": spec.TargetAddress,
 	})

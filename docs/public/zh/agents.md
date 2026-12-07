@@ -1,13 +1,13 @@
 ---
 title: AI Agent 集成与 OSC 7501
-description: 通过 OSC 7501 程序状态协议、OSC 7577 续跑记录与 rex CLI，在 Rex 中运行、观测与编排 AI 编程 Agent。
+description: 通过 OSC 7501 程序状态协议、OSC 7577 续跑记录与 weft CLI，在 Weft 中运行、观测与编排 AI 编程 Agent。
 ---
 
-现代开发工作流经常会在多个并行窗格中同时运行多个 AI 编程 Agent（如 Claude Code、Codex 或自定义自动化执行器）。Rex 将 Agent 可观测性与程序化控制作为一等公民设计，而非事后拼接的屏幕抓取脚本。
+现代开发工作流经常会在多个并行窗格中同时运行多个 AI 编程 Agent（如 Claude Code、Codex 或自定义自动化执行器）。Weft 将 Agent 可观测性与程序化控制作为一等公民设计，而非事后拼接的屏幕抓取脚本。
 
 ## OSC 7501：程序状态协议
 
-Rex 内置流式 OSC 解析器（`pkg/osc`），实时拦截窗格内任意程序发出的 **OSC 7501** 序列。服务端为每个窗格记录最新状态，在 GUI 侧边栏与标签栏渲染状态指示点，并通过 `rex events` 向订阅者广播变化。
+Weft 内置流式 OSC 解析器（`pkg/osc`），实时拦截窗格内任意程序发出的 **OSC 7501** 序列。服务端为每个窗格记录最新状态，在 GUI 侧边栏与标签栏渲染状态指示点，并通过 `weft events` 向订阅者广播变化。
 
 ### 标准状态值
 
@@ -49,45 +49,45 @@ printf '\033]7501;state=idle\007'
 printf '\033]7577;tool=claude;session_id=ses_01j9abc;cwd=/Users/dev/project\007'
 ```
 
-即使窗格关闭或远程主机重连，`rex block info <id> --json` 与 GUI 仍会保留最近一条续跑记录，方便你或编排脚本一键恢复对应的 Agent 会话。
+即使窗格关闭或远程主机重连，`weft block info <id> --json` 与 GUI 仍会保留最近一条续跑记录，方便你或编排脚本一键恢复对应的 Agent 会话。
 
 ## 使用 CLI 编排多 Agent 任务
 
-每个 Rex 窗格都会向子进程环境自动注入 `REX_SESSION`、`REX_WINDOW`、`REX_BLOCK` 与 `REX_SOCKET`，Agent 和脚本可通过 `rex whoami --json` 精确感知自身所处上下文。
+每个 Weft 窗格都会向子进程环境自动注入 `WEFT_SESSION`、`WEFT_WINDOW`、`WEFT_BLOCK`、`WEFT_SOCKET` 与 `WEFT_SERVER`，Agent 和脚本可通过 `weft whoami --json` 精确感知自身所处上下文。
 
-### 确定性执行与等待（`rex run --wait`）
+### 确定性执行与等待（`weft run --wait`）
 
 告别不稳定的 `sleep` 轮询，直接在窗格中执行命令并阻塞等待退出：
 
 ```bash
-PANE=$(rex split --split=right --cwd ~/project)
-rex run --block "$PANE" --wait -- go test -race ./pkg/...
+PANE=$(weft split --split=right --cwd ~/project)
+weft run --block "$PANE" --wait -- go test -race ./pkg/...
 ```
 
 也可以针对已有 Agent 窗格专门等待 OSC 7501 状态跃迁：
 
 ```bash
-rex wait "$PANE" --status done,blocked,error --timeout 10m
+weft wait "$PANE" --status done,blocked,error --timeout 10m
 ```
 
-### 抓取干净的终端画面（`rex capture`）
+### 抓取干净的终端画面（`weft capture`）
 
 直接从服务端的 `libghostty-vt` 状态镜像读取渲染后的纯文本，默认不夹杂原始 ANSI 转义噪音（如需保留颜色可传 `--ansi`）：
 
 ```bash
 # 读取最近 80 行可见输出
-rex capture blk_01j9 --lines 80
+weft capture blk_01j9 --lines 80
 
 # 以 JSON 结构化方式导出含回滚缓冲区的数据
-rex capture blk_01j9 --scrollback --json
+weft capture blk_01j9 --scrollback --json
 ```
 
-### 订阅实时状态事件（`rex events`）
+### 订阅实时状态事件（`weft events`）
 
 通过 NDJSON 事件流构建多 Agent 监控面板、通知中继或编排器：
 
 ```bash
-rex events --filter program_status,resume_record,notification --json
+weft events --filter program_status,resume_record,notification --json
 ```
 
 示例事件负载：
@@ -104,19 +104,19 @@ rex events --filter program_status,resume_record,notification --json
 }
 ```
 
-## 一键安装 Agent Skill（`rex skill`）
+## 一键安装 Agent Skill（`weft skill`）
 
-Rex 内置了面向 AI 编程 Agent 的 Skill 指南，教会 Agent 安全地发现会话、切分窗格、读取缓冲区与控制已连接的 Rex 客户端：
+Weft 内置了面向 AI 编程 Agent 的 Skill 指南，教会 Agent 安全地发现会话、切分窗格、读取缓冲区与控制已连接的 Weft 客户端：
 
 ```bash
-# 为本地 AI 编程 Agent 安装 Rex Skill
-rex skill setup
+# 为本地 AI 编程 Agent 安装 Weft Skill
+weft skill setup
 
 # 查看输出给 Agent 的指南内容
-rex skill show
+weft skill show
 
 # 移除已安装的 Skill
-rex skill remove
+weft skill remove
 ```
 
-安装后，Agent 会自动调用 `rex whoami --json` 定位当前工作区，并通过 `rex ls`、`rex split`、`rex capture` 与 `rex wait` 高效协作，不会误触其他无关用户会话。
+安装后，Agent 会自动调用 `weft whoami --json` 定位当前工作区，并通过 `weft ls`、`weft split`、`weft capture` 与 `weft wait` 高效协作，不会误触其他无关用户会话。

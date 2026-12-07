@@ -22,7 +22,7 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 		if winOpts.OnNewWindow == nil {
 			winOpts.OnNewWindow = func() {
 				desktop.OpenWindow(cx, desktop.WindowOptions{
-					Title:  "Rex",
+					Title:  "Weft",
 					Width:  1200,
 					Height: 780,
 				}, NewRoot(opts, nil))
@@ -36,7 +36,7 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 
 		// Sync initial appearance & desktop window title / menu bar.
 		if desktop.IsAvailable(cx) {
-			desktop.SetTitle(cx, "Rex")
+			desktop.SetTitle(cx, "Weft")
 			installMenuBar(cx, store)
 		}
 
@@ -45,9 +45,9 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 			if !desktop.IsAvailable(cx) {
 				return
 			}
-			title := "Rex"
+			title := "Weft"
 			if sess := store.ActiveSession(); sess != nil {
-				title = "Rex — " + sess.Label
+				title = "Weft — " + sess.Label
 				if w := store.ActiveWindow(); w != nil {
 					title += " · " + w.Label
 				}
@@ -69,7 +69,7 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 		}
 
 		return core.View{
-			TestID: "rex-root",
+			TestID: "weft-root",
 			StyleFunc: func() core.Style {
 				sa := cx.Env().SafeArea()
 				return core.Style{
@@ -151,7 +151,7 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 					When: func() bool { return store.ToastMessage.Get() != "" },
 					Then: func(cx *core.Scope) core.Node {
 						return core.View{
-							TestID: "rex-toast",
+							TestID: "weft-toast",
 							StyleFunc: func() core.Style {
 								p := store.Palette()
 								return core.Style{
@@ -219,8 +219,8 @@ func installMenuBar(cx *core.Scope, store *state.Store) {
 				{Label: tr.MenuFind, Shortcut: "mod+f", OnSelect: func() { store.Dispatch("client.find.open", nil) }},
 				{Label: tr.CopyMode, OnSelect: func() { store.Dispatch("pane.copy_mode.enter", nil) }},
 				{Separator: true},
-				{Label: tr.MenuClear, OnSelect: func() { store.Dispatch("com.superlogical.terminal.clear", nil) }},
-				{Label: tr.MenuReset, OnSelect: func() { store.Dispatch("com.superlogical.terminal.reset", nil) }},
+				{Label: tr.MenuClear, OnSelect: func() { store.Dispatch("weft.terminal.clear", nil) }},
+				{Label: tr.MenuReset, OnSelect: func() { store.Dispatch("weft.terminal.reset", nil) }},
 			},
 		},
 		{

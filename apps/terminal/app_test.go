@@ -41,7 +41,7 @@ func startDesktopTestApp(t *testing.T) (*nsgotest.App, *state.Store) {
 
 func TestBootAndInitialRender(t *testing.T) {
 	a, store := startDesktopTestApp(t)
-	a.Find("id:rex-root")
+	a.Find("id:weft-root")
 	a.Find("id:sidebar")
 	a.Find("id:tabbar")
 	a.Find("id:workspace")
@@ -147,15 +147,15 @@ func TestSplitsFocusZoomAndBalance(t *testing.T) {
 func TestFindBar(t *testing.T) {
 	a, store := startDesktopTestApp(t)
 	blk := store.ActiveBlock()
-	blk.Terminal.Feed([]byte("hello rex searchable token\r\nsecond rex token\r\n"))
+	blk.Terminal.Feed([]byte("hello weft searchable token\r\nsecond weft token\r\n"))
 
 	scopeRun(a, store, func() {
 		store.Dispatch("client.find.open", nil)
 	})
 	a.Find("id:find-bar")
-	a.Type("id:find-input", "rex")
-	if blk.FindQuery != "rex" {
-		t.Fatalf("expected find query 'rex', got %q", blk.FindQuery)
+	a.Type("id:find-input", "weft")
+	if blk.FindQuery != "weft" {
+		t.Fatalf("expected find query 'weft', got %q", blk.FindQuery)
 	}
 
 	a.Press("id:find-next")
@@ -303,7 +303,7 @@ func TestNarrowMobileViewportLayout(t *testing.T) {
 		nsgotest.Size(390, 844),
 		nsgotest.Locale("en-US"),
 	)
-	a.Find("id:rex-root")
+	a.Find("id:weft-root")
 	a.Find("id:tabbar")
 	a.Find("id:workspace")
 	if store.SidebarOpen.Get() {
@@ -321,7 +321,7 @@ func TestVisualAcceptanceDesktop(t *testing.T) {
 	// Trigger CapturePNG early: skips automatically under headless runs, runs on `nsgo test -target macos`.
 	_ = a.CapturePNG()
 
-	outDir := os.Getenv("REX_VISUAL_OUT")
+	outDir := os.Getenv("WEFT_VISUAL_OUT")
 	if outDir == "" {
 		outDir = filepath.Join("testdata", "visual")
 	}
@@ -343,7 +343,7 @@ func TestVisualAcceptanceDesktop(t *testing.T) {
 	blocks := win.Layout.Tiled.Tree.BlockOrder()
 	prog := 0.72
 	scopeRun(a, store, func() {
-		store.Blocks[blocks[0]].Terminal.Feed([]byte("\x1b[1;34m~/workspace/rex\x1b[0m $ go test ./...\r\nok  \tgithub.com/nsgo-dev/terminal-app/pkg/protocol\t0.12s\r\nok  \tgithub.com/nsgo-dev/terminal-app/pkg/layout\t0.04s\r\n"))
+		store.Blocks[blocks[0]].Terminal.Feed([]byte("\x1b[1;34m~/workspace/weft\x1b[0m $ go test ./...\r\nok  \tgithub.com/nsgo-dev/terminal-app/pkg/protocol\t0.12s\r\nok  \tgithub.com/nsgo-dev/terminal-app/pkg/layout\t0.04s\r\n"))
 		store.UpdateBlockStatus(blocks[0], protocol.ProgramStatus{State: protocol.ProgramStateDone, Message: "All tests passed"})
 		store.Blocks[blocks[1]].Terminal.Feed([]byte("\x1b[1;36magent\x1b[0m refactoring split layout renderer...\r\n[72%] updating workspace.go\r\n"))
 		store.UpdateBlockStatus(blocks[1], protocol.ProgramStatus{State: protocol.ProgramStateWorking, Message: "Refactoring UI", Progress: &prog})

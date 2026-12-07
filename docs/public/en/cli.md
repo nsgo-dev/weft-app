@@ -1,290 +1,292 @@
 ---
 title: CLI Reference
-description: Complete reference for every Rex CLI subcommand, global connection flag, and JSON automation interface.
+description: Complete reference for every Weft CLI subcommand, global connection flag, and JSON automation interface.
 ---
 
-The `rex` CLI controls local and remote Rex servers over the JSON-RPC control protocol. Every command supports structured `--json` output for scripting and AI coding agents.
+The `weft` CLI controls local and remote Weft servers over the JSON-RPC control protocol. Every command supports structured `--json` output for scripting and AI coding agents.
 
 ## Global Flags
 
 | Flag | Environment | Description |
 | --- | --- | --- |
-| `--socket <path>` | `REX_SOCKET` | Connect to a specific Unix domain socket |
-| `--host <uri>` | `REX_HOST` | Connect to a named host or URI (`unix://`, `tcp://`, `ws://`, `wss://`, `ssh://`) |
-| `--session <id\|name>` | `REX_SESSION` | Target session ID or name |
-| `--window <id>` | `REX_WINDOW` | Target window (tab) ID |
-| `--block <id>` | `REX_BLOCK` | Target block (pane) ID |
+| `--socket <path>` | `WEFT_SOCKET` | Connect to a specific Unix domain socket |
+| `-S, --server <uri>` | `WEFT_SERVER` | Connect to a named host or URI (`unix://`, `tcp://`, `ws://`, `wss://`, `ssh://`) |
+| `--token <secret>` | `WEFT_TOKEN` | Bearer token for authenticated remote servers |
+| `--session <id\|name>` | `WEFT_SESSION` | Target session ID or name |
+| `--window <id>` | `WEFT_WINDOW` | Target window (tab) ID |
+| `-b, --block <id>` | `WEFT_BLOCK` | Target block (pane) ID |
+| `--config <path>` | `WEFT_CONFIG` | Path to `init.lua` configuration file |
 | `--json` | — | Emit machine-readable JSON output |
 | `--timeout <dur>` | — | RPC request timeout (e.g. `10s`) |
 
 ## Workspace & Execution
 
-### `rex new`
+### `weft new`
 Create a new session (or window inside an existing session) and optionally run an initial command.
 
 ```bash
-rex new --name backend --cwd ~/api -- go run ./cmd/server
+weft new --name backend --cwd ~/api -- go run ./cmd/server
 ```
 
-### `rex ls`
+### `weft ls`
 List active sessions, windows, blocks, working directories, titles, and OSC 7501 program statuses.
 
 ```bash
-rex ls
-rex ls --json
+weft ls
+weft ls --json
 ```
 
-### `rex run`
+### `weft run`
 Execute a command in a new or existing block. Pass `--wait` to block until the command finishes and return its exit status.
 
 ```bash
-rex run --block blk_01j9 --wait -- go test -race ./...
+weft run --block blk_01j9 --wait -- go test -race ./...
 ```
 
-### `rex split`
+### `weft split`
 Split the focused or target block into a binary split tree node (`--split=right|left|up|down`, `--ratio`, `--cwd`, `--float`).
 
 ```bash
-rex split --split=right --ratio 0.45 --cwd ~/project
+weft split --split=right --ratio 0.45 --cwd ~/project
 ```
 
-### `rex do`
+### `weft do`
 Dispatch a named built-in or Lua-defined action directly on the server or focused client.
 
 ```bash
-rex do toggle_zoom
-rex do undo_close
+weft do toggle_zoom
+weft do undo_close
 ```
 
-### `rex send`
+### `weft send`
 Write raw or UTF-8 text into a block's PTY input stream. Add `--enter` to append a carriage return.
 
 ```bash
-rex send blk_01j9 "git status" --enter
+weft send blk_01j9 "git status" --enter
 ```
 
-### `rex send-key`
+### `weft send-key`
 Send structured keyboard events (including modifiers, function keys, and Kitty keyboard protocol encodings) to a block.
 
 ```bash
-rex send-key blk_01j9 ctrl+c
-rex send-key blk_01j9 escape
+weft send-key blk_01j9 ctrl+c
+weft send-key blk_01j9 escape
 ```
 
-### `rex capture`
+### `weft capture`
 Capture the visible screen or scrollback buffer of a block as plain text, ANSI, or JSON lines.
 
 ```bash
-rex capture blk_01j9 --lines 120
-rex capture blk_01j9 --scrollback --ansi
+weft capture blk_01j9 --lines 120
+weft capture blk_01j9 --scrollback --ansi
 ```
 
-### `rex kill`
+### `weft kill`
 Terminate a block, window, or entire session cleanly (with optional `--force` / `--signal`).
 
 ```bash
-rex kill blk_01j9
-rex kill --session dev
+weft kill blk_01j9
+weft kill --session dev
 ```
 
-### `rex open`
+### `weft open`
 Open a URL, local file path, or remote resource through the attached client's native OS handler.
 
 ```bash
-rex open https://localhost:5173
-rex open ./coverage.html
+weft open https://localhost:5173
+weft open ./coverage.html
 ```
 
 ## File Transfer & Tunnels
 
-### `rex cp`
-Copy files or directories between the local machine and a remote Rex server over the framed binary stream—no separate `scp` or `sftp` channel required.
+### `weft cp`
+Copy files or directories between the local machine and a remote Weft server over the framed binary stream—no separate `scp` or `sftp` channel required.
 
 ```bash
-rex cp ssh://ops@prod:/var/log/app.log ./app.log
-rex cp ./build.tar.gz ssh://ops@prod:/tmp/
+weft cp ssh://ops@prod:/var/log/app.log ./app.log
+weft cp ./build.tar.gz ssh://ops@prod:/tmp/
 ```
 
-### `rex forward`
-Create and manage local or remote TCP/Unix port forwards multiplexed through the active Rex connection.
+### `weft forward`
+Create and manage local or remote TCP/Unix port forwards multiplexed through the active Weft connection.
 
 ```bash
-rex forward 8080:127.0.0.1:8080
-rex forward ls
-rex forward rm fwd_01
+weft forward 8080:127.0.0.1:8080
+weft forward ls
+weft forward rm fwd_01
 ```
 
 ## Layout & Navigation
 
-### `rex focus`
+### `weft focus`
 Move focus to a specific block ID, direction (`left`, `right`, `up`, `down`), or step through focus history (`--back`, `--forward`).
 
 ```bash
-rex focus left
-rex focus blk_01ja
-rex focus --back
+weft focus left
+weft focus blk_01ja
+weft focus --back
 ```
 
-### `rex zoom`
+### `weft zoom`
 Toggle zoom on the active or specified block so it temporarily fills the entire window viewport.
 
 ```bash
-rex zoom
-rex zoom --block blk_01j9 --state on
+weft zoom
+weft zoom --block blk_01j9 --state on
 ```
 
-### `rex move`
+### `weft move`
 Move a block to another position in the binary split tree, another window, or convert between tiled and floating layers.
 
 ```bash
-rex move blk_01j9 --to right
-rex move blk_01j9 --float
+weft move blk_01j9 --to right
+weft move blk_01j9 --float
 ```
 
-### `rex swap`
+### `weft swap`
 Swap the positions of two blocks in the split tree without restarting their processes.
 
 ```bash
-rex swap blk_01j9 blk_01ja
+weft swap blk_01j9 blk_01ja
 ```
 
-### `rex resize`
+### `weft resize`
 Adjust split ratios along a direction (`left`, `right`, `up`, `down`) or set an explicit floating geometry.
 
 ```bash
-rex resize right --amount 8
-rex resize --block blk_01j9 --ratio 0.6
+weft resize right --amount 8
+weft resize --block blk_01j9 --ratio 0.6
 ```
 
 ## Resource Management
 
-### `rex session`
+### `weft session`
 Inspect, rename, attach, detach, or clean up sessions (`ls`, `new`, `rename`, `kill`, `attach`, `undo-close`).
 
 ```bash
-rex session rename dev api-refactor
-rex session undo-close
+weft session rename dev api-refactor
+weft session undo-close
 ```
 
-### `rex window`
+### `weft window`
 Manage window tabs inside a session (`ls`, `new`, `rename`, `focus`, `kill`, `next`, `prev`).
 
 ```bash
-rex window new --name logs
-rex window rename win_02 tests
+weft window new --name logs
+weft window rename win_02 tests
 ```
 
-### `rex block`
+### `weft block`
 Low-level block inspection and lifecycle commands (`ls`, `info`, `title`, `cwd`, `status`, `clear`, `kill`).
 
 ```bash
-rex block info blk_01j9 --json
+weft block info blk_01j9 --json
 ```
 
-### `rex client`
+### `weft client`
 List connected GUI/CLI clients, inspect viewport dimensions, or dispatch client-side UI actions (`ls`, `info`, `focus`, `notify`).
 
 ```bash
-rex client ls --json
+weft client ls --json
 ```
 
 ## Events, Waiting & Raw Protocol
 
-### `rex events`
+### `weft events`
 Stream real-time server pub/sub events as NDJSON—covering layout updates, block lifecycle, OSC 7501 program status, OSC 7577 resume records, and notifications.
 
 ```bash
-rex events --filter program_status,notification --json
+weft events --filter program_status,notification --json
 ```
 
-### `rex wait`
+### `weft wait`
 Block until a condition is met: a block exits, reaches an OSC 7501 status (`done`, `blocked`, `error`, `idle`), or matches an output pattern.
 
 ```bash
-rex wait blk_01j9 --status done,blocked --timeout 5m
+weft wait blk_01j9 --status done,blocked --timeout 5m
 ```
 
-### `rex api`
+### `weft api`
 Invoke any raw JSON-RPC 2.0 method exposed by `pkg/server` directly from the shell.
 
 ```bash
-rex api session.list '{}'
-rex api block.split '{"direction":"right"}'
+weft api session.list '{}'
+weft api block.split '{"direction":"right"}'
 ```
 
-### `rex actions`
+### `weft actions`
 List every registered built-in and Lua-defined action along with its description and parameter schema.
 
 ```bash
-rex actions --json
+weft actions --json
 ```
 
 ## Daemon, Config & Environment
 
-### `rex server`
-Manage the persistent Rex daemon (`start`, `stop`, `restart`, `run`, `status`, `logs`).
+### `weft server`
+Manage the persistent Weft daemon (`start`, `stop`, `restart`, `run`, `status`, `logs`).
 
 ```bash
-rex server start
-rex server status --json
-rex server stop
+weft server start
+weft server status --json
+weft server stop
 ```
 
-### `rex config`
-Initialize, inspect, reload, or validate `~/.config/rex/init.lua` (`init`, `path`, `validate`, `reload`, `get`).
+### `weft config`
+Initialize, inspect, reload, or validate `~/.config/weft/init.lua` (`init`, `path`, `validate`, `reload`, `get`).
 
 ```bash
-rex config validate
-rex config reload
+weft config validate
+weft config reload
 ```
 
-### `rex keymap`
+### `weft keymap`
 Display active key bindings, chord prefixes, and exclusive modes resolved from Lua config.
 
 ```bash
-rex keymap
-rex keymap --mode repeat
+weft keymap
+weft keymap --mode repeat
 ```
 
-### `rex hosts`
+### `weft hosts`
 List, add, test, or remove saved remote hosts (SSH, TCP, WebSocket) for quick attachment.
 
 ```bash
-rex hosts ls
-rex hosts add prod ssh://ops@10.0.4.12
+weft hosts ls
+weft hosts add prod ssh://ops@10.0.4.12
 ```
 
-### `rex whoami`
-Print the current Rex context injected into child PTYs (`REX_SESSION`, `REX_WINDOW`, `REX_BLOCK`, `REX_SOCKET`, and server identity).
+### `weft whoami`
+Print the current Weft context injected into child PTYs (`WEFT_SESSION`, `WEFT_WINDOW`, `WEFT_BLOCK`, `WEFT_SOCKET`, `WEFT_SERVER`, and server identity).
 
 ```bash
-rex whoami --json
+weft whoami --json
 ```
 
-### `rex terminfo`
-Print or install the `rex` terminfo definition (`show`, `install`).
+### `weft terminfo`
+Print or install the `weft` terminfo definition (`show`, `install`).
 
 ```bash
-rex terminfo install
+weft terminfo install
 ```
 
-### `rex completion`
+### `weft completion`
 Generate shell completion scripts for `bash`, `zsh`, `fish`, or `powershell`.
 
 ```bash
-rex completion zsh > "${fpath[1]}/_rex"
+weft completion zsh > "${fpath[1]}/_weft"
 ```
 
-### `rex skill`
-Install, inspect, or remove the Rex AI Agent skill guide (`setup`, `remove`, `show`) so coding agents can operate Rex autonomously.
+### `weft skill`
+Install, inspect, or remove the Weft AI Agent skill guide (`setup`, `remove`, `show`) so coding agents can operate Weft autonomously.
 
 ```bash
-rex skill setup
+weft skill setup
 ```
 
-### `rex version`
-Print the Rex CLI version, protocol revision, Go runtime version, and target OS/architecture.
+### `weft version`
+Print the Weft CLI version, protocol revision, Go runtime version, and target OS/architecture.
 
 ```bash
-rex version --json
+weft version --json
 ```

@@ -1,13 +1,13 @@
 ---
 title: AI Agent Integration & OSC 7501
-description: Run, observe, and orchestrate AI coding agents in Rex using OSC 7501 program status, OSC 7577 resume records, and the rex CLI.
+description: Run, observe, and orchestrate AI coding agents in Weft using OSC 7501 program status, OSC 7577 resume records, and the weft CLI.
 ---
 
-Modern development frequently runs multiple AI coding agents—such as Claude Code, Codex, or custom automated runners—across parallel panes. Rex treats agent observability and programmatic control as first-class primitives rather than screen-scraping afterthoughts.
+Modern development frequently runs multiple AI coding agents—such as Claude Code, Codex, or custom automated runners—across parallel panes. Weft treats agent observability and programmatic control as first-class primitives rather than screen-scraping afterthoughts.
 
 ## OSC 7501: Program Status Protocol
 
-Rex includes a streaming OSC parser (`pkg/osc`) that intercepts **OSC 7501** sequences emitted by any program running inside a block. The server stores the latest state per block, renders live status indicators in the GUI sidebar and tab bar, and broadcasts updates over `rex events`.
+Weft includes a streaming OSC parser (`pkg/osc`) that intercepts **OSC 7501** sequences emitted by any program running inside a block. The server stores the latest state per block, renders live status indicators in the GUI sidebar and tab bar, and broadcasts updates over `weft events`.
 
 ### Standard Status Values
 
@@ -43,51 +43,51 @@ Alongside OSC 7501, `pkg/osc` parses **OSC 0/2** (window/block titles), **OSC 7*
 
 ## OSC 7577: Agent Resume Records
 
-Long-running coding agents often have resumable conversation or session IDs. Programs can emit **OSC 7577** so Rex attaches structured resume metadata directly to the block:
+Long-running coding agents often have resumable conversation or session IDs. Programs can emit **OSC 7577** so Weft attaches structured resume metadata directly to the block:
 
 ```bash
 printf '\033]7577;tool=claude;session_id=ses_01j9abc;cwd=/Users/dev/project\007'
 ```
 
-When a pane is closed or a host reconnects, `rex block info <id> --json` and the GUI retain the last resume record so you (or an orchestrator script) can re-launch the exact agent session in one command.
+When a pane is closed or a host reconnects, `weft block info <id> --json` and the GUI retain the last resume record so you (or an orchestrator script) can re-launch the exact agent session in one command.
 
 ## Orchestrating Agents with the CLI
 
-Every Rex block injects `REX_SESSION`, `REX_WINDOW`, `REX_BLOCK`, and `REX_SOCKET` into its child environment so scripts and agents can inspect their own context with `rex whoami --json`.
+Every Weft block injects `WEFT_SESSION`, `WEFT_WINDOW`, `WEFT_BLOCK`, `WEFT_SOCKET`, and `WEFT_SERVER` into its child environment so scripts and agents can inspect their own context with `weft whoami --json`.
 
-### Run and Wait Deterministically (`rex run --wait`)
+### Run and Wait Deterministically (`weft run --wait`)
 
 Instead of polling with `sleep`, run a command in a pane and wait for completion:
 
 ```bash
-PANE=$(rex split --split=right --cwd ~/project)
-rex run --block "$PANE" --wait -- go test -race ./pkg/...
+PANE=$(weft split --split=right --cwd ~/project)
+weft run --block "$PANE" --wait -- go test -race ./pkg/...
 ```
 
 You can also wait specifically for an OSC 7501 state transition on an existing agent pane:
 
 ```bash
-rex wait "$PANE" --status done,blocked,error --timeout 10m
+weft wait "$PANE" --status done,blocked,error --timeout 10m
 ```
 
-### Capture Clean Terminal Output (`rex capture`)
+### Capture Clean Terminal Output (`weft capture`)
 
 Read the rendered terminal screen directly from the server's `libghostty-vt` mirror—no raw ANSI escape noise unless you pass `--ansi`:
 
 ```bash
 # Last 80 lines of the visible screen
-rex capture blk_01j9 --lines 80
+weft capture blk_01j9 --lines 80
 
 # Structured JSON including scrollback metadata
-rex capture blk_01j9 --scrollback --json
+weft capture blk_01j9 --scrollback --json
 ```
 
-### Subscribe to Live Agent Events (`rex events`)
+### Subscribe to Live Agent Events (`weft events`)
 
 Build dashboards, notification relays, or multi-agent supervisors by streaming NDJSON events:
 
 ```bash
-rex events --filter program_status,resume_record,notification --json
+weft events --filter program_status,resume_record,notification --json
 ```
 
 Example event payload:
@@ -104,19 +104,19 @@ Example event payload:
 }
 ```
 
-## Installing the Agent Skill (`rex skill`)
+## Installing the Agent Skill (`weft skill`)
 
-Rex ships with a built-in skill definition that teaches AI coding agents how to discover sessions, open split panes, inspect buffers, and control connected Rex apps safely:
+Weft ships with a built-in skill definition that teaches AI coding agents how to discover sessions, open split panes, inspect buffers, and control connected Weft apps safely:
 
 ```bash
-# Install the Rex skill stub for local coding agents
-rex skill setup
+# Install the Weft skill stub for local coding agents
+weft skill setup
 
 # Inspect the guide printed to agents
-rex skill show
+weft skill show
 
 # Remove the installed skill stub
-rex skill remove
+weft skill remove
 ```
 
-Once installed, agents automatically run `rex whoami --json` to anchor themselves in the current workspace and use `rex ls`, `rex split`, `rex capture`, and `rex wait` without touching unrelated user sessions.
+Once installed, agents automatically run `weft whoami --json` to anchor themselves in the current workspace and use `weft ls`, `weft split`, `weft capture`, and `weft wait` without touching unrelated user sessions.

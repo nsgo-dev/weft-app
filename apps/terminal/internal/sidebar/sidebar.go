@@ -12,7 +12,7 @@ import (
 	"github.com/nsgo-dev/terminal-app/pkg/protocol"
 )
 
-// View renders the Rex sidebar: Host header, Sessions/Activity switcher with live count badge,
+// View renders the Weft sidebar: Host header, Sessions/Activity switcher with live count badge,
 // filter input, collapsible session/tab groups with OSC 7501 status indicators, and footer.
 type View struct {
 	Store   *state.Store

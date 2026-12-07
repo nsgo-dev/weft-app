@@ -7,7 +7,7 @@ import (
 	"github.com/nsgo-dev/terminal-app/pkg/protocol"
 )
 
-// ChromePalette defines theme-tinted Rex UI surfaces and semantic colors.
+// ChromePalette defines theme-tinted Weft UI surfaces and semantic colors.
 type ChromePalette struct {
 	Dark bool
 
@@ -59,7 +59,7 @@ func ResolveTerminalTheme(name string, dark bool) *terminal.Theme {
 	return terminal.LightTheme()
 }
 
-// Compute derives harmonious Rex chrome surfaces from the active Ghostty theme and NSGo palette.
+// Compute derives harmonious Weft chrome surfaces from the active Ghostty theme and NSGo palette.
 func Compute(cx *core.Scope, dark bool, themeName string, tintWithTheme bool) ChromePalette {
 	th := ResolveTerminalTheme(themeName, dark)
 	bg := th.Background

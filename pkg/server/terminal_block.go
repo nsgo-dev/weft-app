@@ -25,15 +25,16 @@ const (
 	defaultTermCols = 80
 	defaultTermRows = 24
 
-	CreatorTerminal   = "com.superlogical.terminal"
-	CreatorFS         = "com.superlogical.fs"
-	CreatorFSFull     = "com.superlogical.fs.fs"
-	CreatorTunnel     = "com.superlogical.tunnel"
-	CreatorOnboarding = "com.superlogical.onboarding"
-	CreatorOnboard2   = "com.superlogical.onboarding.onboarding"
+	CreatorTerminal      = "weft.terminal"
+	CreatorTerminalShell = "weft.terminal.shell"
+	CreatorFS            = "weft.fs"
+	CreatorFSFull        = "weft.fs.fs"
+	CreatorTunnel        = "weft.tunnel"
+	CreatorOnboarding    = "weft.onboarding"
+	CreatorOnboard2      = "weft.onboarding.onboarding"
 )
 
-// BlockRuntime is implemented by all runtime block backends hosted inside a Rex Server.
+// BlockRuntime is implemented by all runtime block backends hosted inside a Weft Server.
 type BlockRuntime interface {
 	Flavor() string
 	CreatorName() string
@@ -123,12 +124,12 @@ func NewTerminalBlock(opts TerminalBlockOptions) (*TerminalBlock, error) {
 		}
 	}
 	env = append(env,
-		"REX_BLOCK="+opts.BlockID,
-		"REX_SESSION="+opts.SessionID,
-		"REX_WINDOW="+opts.WindowID,
+		"WEFT_BLOCK="+opts.BlockID,
+		"WEFT_SESSION="+opts.SessionID,
+		"WEFT_WINDOW="+opts.WindowID,
 	)
 	if opts.SocketPath != "" {
-		env = append(env, "REX_SOCKET="+opts.SocketPath)
+		env = append(env, "WEFT_SOCKET="+opts.SocketPath)
 	}
 
 	b := &TerminalBlock{
@@ -483,7 +484,7 @@ func (b *TerminalBlock) Format(params client.TerminalFormatParams) client.Termin
 		}
 	case "html":
 		plain := sliceLines(b.term.Text(), rows, params.Scrollback, params.Lines, params.Trim)
-		content = "<pre class=\"rex-terminal\">" + html.EscapeString(plain) + "</pre>"
+		content = "<pre class=\"weft-terminal\">" + html.EscapeString(plain) + "</pre>"
 		return client.TerminalFormatResult{
 			BlockID: b.id,
 			Format:  format,
@@ -539,7 +540,7 @@ func sliceLines(text string, rows int, scrollback bool, maxLines int, trim bool)
 	return strings.Join(lines, "\n")
 }
 
-// ServeMirror streams base/terminal.Mirror frames to a connected rex.terminal.mirror.v1
+// ServeMirror streams base/terminal.Mirror frames to a connected weft.terminal.mirror.v1
 // client and routes incoming FrameInput / FrameResize frames back to the PTY.
 func (b *TerminalBlock) ServeMirror(ctx context.Context, conn client.DataConn, clientID string) error {
 	defer conn.Close()
@@ -673,7 +674,7 @@ func (b *TerminalBlock) HandleEvent(_ context.Context, _ *Server, clientID, even
 }
 
 func (b *TerminalBlock) HandleMethod(ctx context.Context, srv *Server, clientID, method string, params map[string]any) (any, error) {
-	m := strings.TrimPrefix(method, "com.superlogical.terminal.")
+	m := strings.TrimPrefix(method, "weft.terminal.")
 	m = strings.TrimPrefix(m, "terminal.")
 
 	switch m {
@@ -867,7 +868,7 @@ func decodeWriteData(params map[string]any) ([]byte, error) {
 	return []byte(raw), nil
 }
 
-// encodeKeyFallback translates Rex named key specifications (e.g. "enter",
+// encodeKeyFallback translates Weft named key specifications (e.g. "enter",
 // "ctrl+c", "alt+x", "up", "f5") into VT/ANSI byte sequences.
 // Temporary helper until NSGo exposes Terminal.SendKey (https://github.com/nsgo-dev/nsgo/issues/3055).
 func encodeKeyFallback(name string) []byte {
