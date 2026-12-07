@@ -109,6 +109,21 @@ var (
 		Timing: core.KeyframeTiming{Duration: 160 * time.Millisecond, Easing: core.BezierEasing(EaseInQuad)},
 	}
 
+	DrawerRightEnter = core.MotionSpec{
+		Tracks: []core.MotionTrack{
+			{Channel: core.MotionTranslateX, Stops: core.Stops(310, 0)},
+			{Channel: core.MotionOpacity, Stops: core.Stops(0.4, 1)},
+		},
+		Timing: core.KeyframeTiming{Duration: 230 * time.Millisecond, Easing: core.BezierEasing(EaseOutExpo)},
+	}
+	DrawerRightExit = core.MotionSpec{
+		Tracks: []core.MotionTrack{
+			{Channel: core.MotionTranslateX, Stops: core.Stops(0, 310)},
+			{Channel: core.MotionOpacity, Stops: core.Stops(1, 0.4)},
+		},
+		Timing: core.KeyframeTiming{Duration: 160 * time.Millisecond, Easing: core.BezierEasing(EaseInQuad)},
+	}
+
 	BarSlideDownEnter = core.MotionSpec{
 		Tracks: []core.MotionTrack{
 			{Channel: core.MotionOpacity, Stops: core.Stops(0, 1)},

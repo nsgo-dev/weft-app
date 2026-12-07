@@ -98,10 +98,21 @@ func (v View) Render(cx *core.Scope) core.Node {
 			{tr.SplitRight, "pane.split", "mod+d", map[string]any{"direction": "right"}},
 			{tr.SplitDown, "pane.split", "shift+mod+d", map[string]any{"direction": "down"}},
 			{tr.BalanceSplits, "pane.balance", "ctrl+a b", nil},
+			{tr.SwapNextPane, "pane.swap_next", "ctrl+a s", nil},
 			{tr.ZoomPane, "pane.zoom", "shift+mod+z", nil},
 			{tr.NewFloatingPane, "pane.new_floating", "", nil},
 			{tr.FloatPane, "pane.float", "ctrl+a f", nil},
+			{tr.BroadcastInput, "pane.broadcast.toggle", "alt+shift+mod+i", nil},
+			{tr.ReadOnlyLock, "pane.readonly.toggle", "ctrl+a r", nil},
 			{tr.CopyMode, "pane.copy_mode.enter", "ctrl+a [", nil},
+			{tr.Snippets, "client.snippets.toggle", "shift+mod+s", nil},
+			{tr.QuickSelect, "client.quick_select.toggle", "shift+mod+o", nil},
+			{tr.Inspector, "client.inspector.toggle", "alt+mod+i", nil},
+			{tr.CopyScrollback, "pane.scrollback.copy", "", nil},
+			{tr.ExportTranscript, "pane.scrollback.export", "", nil},
+			{tr.ShowStatusBar, "client.statusbar.toggle", "", nil},
+			{tr.DuplicateTab, "client.tab.duplicate", "", nil},
+			{tr.Rename, "client.tab.rename", "", nil},
 			{tr.MenuFind, "client.find.open", "mod+f", nil},
 			{tr.ToggleSidebar, "client.sidebar.toggle", "mod+b", nil},
 			{tr.Activity, "client.sidebar.activity.toggle", "", nil},
@@ -126,6 +137,40 @@ func (v View) Render(cx *core.Scope) core.Node {
 				Shortcut: a.shortcut,
 				Icon:     lucide.Command,
 				Run:      func() { store.Dispatch(a.action, a.args) },
+			})
+		}
+
+		// Layout Presets
+		presets := []struct {
+			title, id string
+		}{
+			{tr.LayoutTwoCols, "2-columns"},
+			{tr.LayoutMainStack, "main-stack"},
+			{tr.LayoutGrid2x2, "2x2-grid"},
+			{tr.LayoutThreeCols, "3-columns"},
+		}
+		for _, pr := range presets {
+			pr := pr
+			add(entry{
+				ID:       "layout-" + pr.id,
+				Group:    tr.GroupLayouts,
+				Title:    pr.title,
+				Subtitle: "layout.preset",
+				Icon:     lucide.LayoutGrid,
+				Run:      func() { store.Dispatch("layout.preset", map[string]any{"preset": pr.id}) },
+			})
+		}
+
+		// Saved Command Snippets
+		for _, sn := range store.Snippets.Get() {
+			sn := sn
+			add(entry{
+				ID:       "snip-" + sn.ID,
+				Group:    tr.GroupSnippets,
+				Title:    sn.Title,
+				Subtitle: sn.Command,
+				Icon:     lucide.Bookmark,
+				Run:      func() { store.RunSnippet(sn, false) },
 			})
 		}
 

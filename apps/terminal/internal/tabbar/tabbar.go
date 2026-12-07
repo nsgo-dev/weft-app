@@ -156,6 +156,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 									core.Each(windowIDs, func(id string) string { return id }, func(cx *core.Scope, idFn func() string, idxFn func() int) core.Node {
 										winID := idFn()
 										ref := getTabRef(winID)
+										renameBuf := core.NewSignal(cx, "")
 										return core.View{
 											Ref:     ref,
 											Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
@@ -164,6 +165,67 @@ func (v View) Render(cx *core.Scope) core.Node {
 												if sess, _ := findWindow(winID); sess != nil {
 													store.SelectWindow(sess.SessionID, winID)
 												}
+											},
+											OnContextMenu: func(ev core.ContextMenuEvent) {
+												if !desktop.IsAvailable(cx) {
+													return
+												}
+												_, w := findWindow(winID)
+												tr := store.Strings()
+												muted := w != nil && w.Muted
+												unread := w != nil && w.Unread
+												bcast := w != nil && w.Broadcast
+												curColor := ""
+												if w != nil {
+													curColor = w.ColorTag
+												}
+												colorItem := func(key, label string) desktop.MenuItem {
+													return desktop.MenuItem{
+														Label:   label,
+														Checked: curColor == key,
+														OnSelect: func() {
+															store.Dispatch("client.tab.color", map[string]any{"window_id": winID, "color": key})
+														},
+													}
+												}
+												desktop.PopupMenu(cx, []desktop.MenuItem{
+													{Label: tr.Rename, OnSelect: func() {
+														if w != nil {
+															renameBuf.Set(w.Label)
+														}
+														store.RenamingWindowID.Set(winID)
+													}},
+													{Label: tr.DuplicateTab, OnSelect: func() {
+														store.Dispatch("client.tab.duplicate", map[string]any{"window_id": winID})
+													}},
+													{Label: tr.TabColor, Items: []desktop.MenuItem{
+														colorItem("", tr.ColorNone),
+														{Separator: true},
+														colorItem("blue", "Blue"),
+														colorItem("green", "Green"),
+														colorItem("amber", "Amber"),
+														colorItem("rose", "Rose"),
+														colorItem("purple", "Purple"),
+														colorItem("cyan", "Cyan"),
+													}},
+													{Separator: true},
+													{Label: tr.BroadcastInput, Checked: bcast, OnSelect: func() {
+														if sess, _ := findWindow(winID); sess != nil {
+															store.SelectWindow(sess.SessionID, winID)
+														}
+														store.Dispatch("pane.broadcast.toggle", nil)
+													}},
+													{Label: tr.Mute, Checked: muted, OnSelect: func() {
+														store.Dispatch("client.tab.mute", map[string]any{"window_id": winID})
+													}},
+													{Label: tr.MarkUnread, Checked: unread, OnSelect: func() {
+														store.Dispatch("client.tab.unread", map[string]any{"window_id": winID})
+													}},
+													{Separator: true},
+													{Label: tr.Close, OnSelect: func() {
+														store.Dispatch("client.tab.close", map[string]any{"window_id": winID})
+													}},
+												}, ev.PagePosition, nil)
 											},
 											OnMouseEnter: func(core.MouseEvent) {
 												hoveredWinID.Set(winID)
@@ -205,34 +267,80 @@ func (v View) Render(cx *core.Scope) core.Node {
 													hasStatus := ws.State != "" && ws.State != protocol.ProgramStateIdle
 													pulsing := ws.State == protocol.ProgramStateWorking || ws.State == protocol.ProgramStateBlocked
 													dotCol := p.TextFaint
+													if w.ColorTag != "" {
+														if tc, ok := theme.TagColor(w.ColorTag); ok {
+															dotCol = tc
+														}
+													}
 													if hasStatus {
 														dotCol = p.StatusColor(ws.State)
-													} else if active {
+													} else if w.ColorTag == "" && active {
 														dotCol = p.Accent
 													}
 													return motion.PulseDot{Color: dotCol, Size: 6, Active: pulsing}
 												}),
-												core.Text{
-													ContentFunc: func() string {
-														store.Rev.Get()
-														if _, w := findWindow(winID); w != nil {
-															return w.Label
+												core.Show{
+													When: func() bool { return store.RenamingWindowID.Get() == winID },
+													Then: func(cx *core.Scope) core.Node {
+														if renameBuf.Get() == "" {
+															if _, w := findWindow(winID); w != nil {
+																renameBuf.Set(w.Label)
+															}
 														}
-														return ""
+														cx.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways}, func() {
+															store.RenamingWindowID.Set("")
+														})
+														return core.Input{
+															TestID:    "tab-rename-input",
+															AutoFocus: true,
+															Value:     renameBuf.Get,
+															OnChange:  renameBuf.Set,
+															OnSubmit: func(text string) {
+																store.Dispatch("client.tab.rename", map[string]any{"window_id": winID, "label": text})
+																store.RenamingWindowID.Set("")
+															},
+															OnBlur: func() {
+																if store.RenamingWindowID.Get() == winID {
+																	store.Dispatch("client.tab.rename", map[string]any{"window_id": winID, "label": renameBuf.Get()})
+																	store.RenamingWindowID.Set("")
+																}
+															},
+															StyleFunc: func() core.Style {
+																p := store.Palette()
+																return core.Style{
+																	Width:      core.Pt(92),
+																	Height:     core.Pt(20),
+																	FontSize:   12,
+																	Color:      p.Text,
+																	Background: p.InputBG,
+																}
+															},
+														}
 													},
-													MaxLines: 1,
-													StyleFunc: func() core.Style {
-														store.Rev.Get()
-														p := store.Palette()
-														sess := store.ActiveSession()
-														active := sess != nil && sess.ActiveWindowID == winID
-														fw := ui.Regular
-														col := p.TextMuted
-														if active {
-															fw = ui.Medium
-															col = p.Text
+													Else: func(cx *core.Scope) core.Node {
+														return core.Text{
+															ContentFunc: func() string {
+																store.Rev.Get()
+																if _, w := findWindow(winID); w != nil {
+																	return w.Label
+																}
+																return ""
+															},
+															MaxLines: 1,
+															StyleFunc: func() core.Style {
+																store.Rev.Get()
+																p := store.Palette()
+																sess := store.ActiveSession()
+																active := sess != nil && sess.ActiveWindowID == winID
+																fw := ui.Regular
+																col := p.TextMuted
+																if active {
+																	fw = ui.Medium
+																	col = p.Text
+																}
+																return core.Style{FontSize: 12, FontWeight: fw, Color: col}
+															},
 														}
-														return core.Style{FontSize: 12, FontWeight: fw, Color: col}
 													},
 												},
 												core.View{
@@ -327,6 +435,11 @@ func (v View) Render(cx *core.Scope) core.Node {
 									}
 								},
 							},
+							toolBtn(store, lucide.Bookmark, store.Strings().Snippets, "toolbar-snippets", func() bool {
+								return store.SnippetsOpen.Get()
+							}, func() {
+								store.Dispatch("client.snippets.toggle", nil)
+							}),
 							toolBtn(store, lucide.Smartphone, store.Strings().PairDevice, "tabbar-pair", func() bool {
 								return store.PairModalOpen.Get()
 							}, func() {
@@ -336,6 +449,11 @@ func (v View) Render(cx *core.Scope) core.Node {
 								return store.PaletteOpen.Get()
 							}, func() {
 								store.Dispatch("client.palette.toggle", nil)
+							}),
+							toolBtn(store, lucide.PanelRight, store.Strings().Inspector, "toolbar-inspector", func() bool {
+								return store.InspectorOpen.Get()
+							}, func() {
+								store.Dispatch("client.inspector.toggle", nil)
 							}),
 							toolBtn(store, lucide.Settings, store.Strings().Settings, "toolbar-settings", func() bool {
 								return store.SettingsOpen.Get()

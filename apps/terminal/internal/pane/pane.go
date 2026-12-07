@@ -7,6 +7,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo/base/terminal"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 	uiterminal "github.com/nsgo-dev/nsgo/ui/terminal"
@@ -40,6 +41,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 	if paneTestID == "" {
 		paneTestID = "pane-" + v.BlockID
 	}
+	fileDragOver := core.NewSignal(cx, false)
 
 	return core.View{
 		TestID:  paneTestID,
@@ -48,6 +50,65 @@ func (v View) Render(cx *core.Scope) core.Node {
 			if !v.IsFocused {
 				store.FocusBlock(v.BlockID)
 			}
+		},
+		OnFileDragEnter: func() {
+			fileDragOver.Set(true)
+		},
+		OnFileDragLeave: func() {
+			fileDragOver.Set(false)
+		},
+		OnFileDrop: func(uris []string) {
+			fileDragOver.Set(false)
+			if blk.ReadOnly {
+				store.Notify(store.Strings().PaneLockedNotice)
+				return
+			}
+			quoted := state.FormatDroppedPaths(uris)
+			if quoted != "" && blk.Terminal != nil {
+				blk.Terminal.Paste(quoted + " ")
+			}
+		},
+		OnContextMenu: func(ev core.ContextMenuEvent) {
+			if !desktop.IsAvailable(cx) {
+				return
+			}
+			store.FocusBlock(v.BlockID)
+			tr := store.Strings()
+			lockLabel := tr.ReadOnlyLock
+			if blk.ReadOnly {
+				lockLabel = tr.ReadOnlyUnlock
+			}
+			broadcastChecked := false
+			if w := store.ActiveWindow(); w != nil {
+				broadcastChecked = w.Broadcast
+			}
+			desktop.PopupMenu(cx, []desktop.MenuItem{
+				{Label: tr.MenuCopy, Shortcut: "mod+c", OnSelect: func() { store.Dispatch("pane.copy", nil) }},
+				{Label: tr.MenuPaste, Shortcut: "mod+v", Disabled: blk.ReadOnly, OnSelect: func() { store.Dispatch("pane.paste", nil) }},
+				{Label: tr.MenuSelectAll, OnSelect: func() { store.Dispatch("pane.select_all", nil) }},
+				{Separator: true},
+				{Label: tr.MenuFind, Shortcut: "mod+f", OnSelect: func() { store.Dispatch("client.find.open", nil) }},
+				{Label: tr.QuickSelect, Shortcut: "shift+mod+o", OnSelect: func() { store.Dispatch("client.quick_select.toggle", nil) }},
+				{Label: tr.Snippets, Shortcut: "shift+mod+s", OnSelect: func() { store.Dispatch("client.snippets.toggle", nil) }},
+				{Separator: true},
+				{Label: tr.SplitRight, Shortcut: "mod+d", OnSelect: func() { store.Dispatch("pane.split", map[string]any{"direction": "right"}) }},
+				{Label: tr.SplitDown, Shortcut: "shift+mod+d", OnSelect: func() { store.Dispatch("pane.split", map[string]any{"direction": "down"}) }},
+				{Label: tr.SwapNextPane, OnSelect: func() { store.Dispatch("pane.swap_next", nil) }},
+				{Label: tr.BalanceSplits, OnSelect: func() { store.Dispatch("pane.balance", nil) }},
+				{Label: tr.ZoomPane, Shortcut: "shift+mod+z", OnSelect: func() { store.Dispatch("pane.zoom", map[string]any{"block_id": v.BlockID}) }},
+				{Label: tr.FloatPane, OnSelect: func() { store.Dispatch("pane.float", map[string]any{"block_id": v.BlockID}) }},
+				{Separator: true},
+				{Label: lockLabel, Checked: blk.ReadOnly, OnSelect: func() { store.Dispatch("pane.readonly.toggle", map[string]any{"block_id": v.BlockID}) }},
+				{Label: tr.BroadcastInput, Checked: broadcastChecked, OnSelect: func() { store.Dispatch("pane.broadcast.toggle", nil) }},
+				{Label: tr.Inspector, Shortcut: "alt+mod+i", Checked: store.InspectorOpen.Get(), OnSelect: func() { store.Dispatch("client.inspector.toggle", nil) }},
+				{Separator: true},
+				{Label: tr.CopyScrollback, OnSelect: func() { store.Dispatch("pane.scrollback.copy", nil) }},
+				{Label: tr.ExportTranscript, OnSelect: func() { store.Dispatch("pane.scrollback.export", nil) }},
+				{Label: tr.MenuClear, OnSelect: func() { store.Dispatch("weft.terminal.clear", nil) }},
+				{Label: tr.MenuReset, OnSelect: func() { store.Dispatch("weft.terminal.reset", nil) }},
+				{Separator: true},
+				{Label: tr.Close, Shortcut: "mod+w", OnSelect: func() { store.Dispatch("pane.close", map[string]any{"block_id": v.BlockID}) }},
+			}, ev.PagePosition, nil)
 		},
 		StyleFunc: func() core.Style {
 			p := store.Palette()
@@ -91,7 +152,8 @@ func (v View) Render(cx *core.Scope) core.Node {
 					if mode == "always" {
 						return true
 					}
-					return v.ShowHeader || v.MultiPane || v.IsZoomed
+					store.StatusRev.Get()
+					return v.ShowHeader || v.MultiPane || v.IsZoomed || blk.ReadOnly
 				},
 				Then: func(cx *core.Scope) core.Node {
 					return v.renderHeader(cx, blk)
@@ -140,7 +202,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 							Ref:                 blk.Ref,
 							TestID:              termTestID,
 							Label:               blk.Title,
-							AutoFocus:           v.IsFocused && !store.HasModalOpen() && !blk.FindOpen && !blk.CopyMode.Active,
+							AutoFocus:           v.IsFocused && !store.HasModalOpen() && !blk.FindOpen && !blk.CopyMode.Active && !blk.ReadOnly,
 							Theme:               lightTh,
 							DarkTheme:           darkTh,
 							Font:                core.Font{Family: st.FontFamily, Size: core.Points(st.FontSize)},
@@ -178,6 +240,41 @@ func (v View) Render(cx *core.Scope) core.Node {
 						},
 						Then: func(cx *core.Scope) core.Node {
 							return v.renderCopyMode(cx, blk)
+						},
+					},
+					// Drag-and-drop file path overlay
+					core.Show{
+						When: fileDragOver.Get,
+						Then: func(cx *core.Scope) core.Node {
+							p := store.Palette()
+							return core.View{
+								PointerEvents: core.PointerEventsNone,
+								Style: core.Style{
+									Position:        core.Absolute,
+									Left:            core.Pt(8),
+									Top:             core.Pt(8),
+									Right:           core.Pt(8),
+									Bottom:          core.Pt(8),
+									ZIndex:          45,
+									CornerRadius:    12,
+									BorderCurve:     core.BorderCurveContinuous,
+									Background:      theme.WithAlpha(p.Accent, 0.14),
+									BackdropFilters: []core.Filter{core.Blur(10)},
+									BorderWidth:     2,
+									BorderStyle:     core.BorderDashed,
+									BorderColor:     p.Accent,
+									AlignItems:      core.AlignCenter,
+									JustifyContent:  core.JustifyCenter,
+									Gap:             8,
+								},
+								Children: []core.Node{
+									ui.Icon(lucide.FileInput, 22, ui.Fixed(p.Accent)),
+									core.Text{
+										Content: store.Strings().DropToInsertPath,
+										Style:   core.Style{FontSize: 13, FontWeight: ui.Semibold, Color: p.Text},
+									},
+								},
+							}
 						},
 					},
 				},
@@ -291,6 +388,39 @@ func (v View) renderHeader(cx *core.Scope, blk *state.BlockState) core.Node {
 							},
 						}
 					}),
+					// Read-Only Lock pill
+					core.Show{
+						When: func() bool {
+							store.StatusRev.Get()
+							return blk.ReadOnly
+						},
+						Then: func(cx *core.Scope) core.Node {
+							return core.View{
+								TestID: "pane-readonly-badge",
+								OnPress: func(core.PressEvent) {
+									store.Dispatch("pane.readonly.toggle", map[string]any{"block_id": v.BlockID})
+								},
+								StyleFunc: func() core.Style {
+									p := store.Palette()
+									return core.Style{
+										Direction:    core.Row,
+										AlignItems:   core.AlignCenter,
+										Gap:          4,
+										Padding:      core.Symmetric(1.5, 6),
+										CornerRadius: 9,
+										Background:   theme.WithAlpha(p.StatusBlocked, 0.16),
+										BorderWidth:  1,
+										BorderColor:  theme.WithAlpha(p.StatusBlocked, 0.35),
+										Cursor:       core.CursorPointer,
+									}
+								},
+								Children: []core.Node{
+									ui.Icon(lucide.Lock, 9.5, func() core.Color { return store.Palette().StatusBlocked }),
+									ui.Text(store.Strings().PaneLockedBadge, 9.5, ui.Semibold, func() core.Color { return store.Palette().StatusBlocked }),
+								},
+							}
+						},
+					},
 					// Exited pill
 					core.Show{
 						When: func() bool {

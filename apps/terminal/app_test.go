@@ -451,6 +451,48 @@ func TestVisualAcceptanceDesktop(t *testing.T) {
 	a.Find("id:pair-qr")
 	time.Sleep(240 * time.Millisecond)
 	save("04_pair_device_qr")
+	a.Key("escape")
+	time.Sleep(180 * time.Millisecond)
+
+	// 5. Command Snippets library modal
+	a.Press("id:toolbar-snippets")
+	a.Find("id:snippets-modal")
+	time.Sleep(240 * time.Millisecond)
+	save("05_snippets_modal")
+	a.Key("escape")
+	time.Sleep(180 * time.Millisecond)
+
+	// 6. Terminal Inspector right drawer + Broadcast Input bar + Read-Only lock
+	scopeRun(a, store, func() {
+		blk := store.ActiveBlock()
+		blk.Terminal.Feed([]byte("deploy url: https://github.com/nsgo-dev/weft-app/pull/1\r\nfile: ./apps/terminal/internal/app/app.go:102\r\n"))
+		store.Dispatch("pane.broadcast.toggle", nil)
+		store.Dispatch("client.inspector.toggle", nil)
+	})
+	a.Find("id:inspector-drawer")
+	a.Find("id:broadcast-bar")
+	time.Sleep(260 * time.Millisecond)
+	save("06_inspector_and_broadcast")
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.broadcast.toggle", nil)
+		store.Dispatch("client.inspector.toggle", nil)
+	})
+	time.Sleep(180 * time.Millisecond)
+
+	// 7. Quick-Select URL / Path / SHA overlay
+	a.Press("id:statusbar-quickselect")
+	a.Find("id:quickselect-modal")
+	time.Sleep(240 * time.Millisecond)
+	save("07_quick_select")
+	a.Key("escape")
+	time.Sleep(180 * time.Millisecond)
+
+	// 8. Light Mode parity check (GitHub Light Default + Light macOS vibrancy sidebar)
+	scopeRun(a, store, func() {
+		store.Dispatch("client.appearance.switch_mode", map[string]any{"mode": "light"})
+	})
+	time.Sleep(200 * time.Millisecond)
+	save("08_light_mode_vibrancy")
 }
 
 // ScopeRun helper posts fn onto the store's engine loop and waits briefly so tests

@@ -6,14 +6,18 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/ui"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/inspector"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/keyengine"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/mobileui"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/motion"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/pairing"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/palette"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/quickselect"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/settings"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/sidebar"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/snippets"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/statusbar"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/tabbar"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/workspace"
 )
@@ -60,12 +64,13 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 			}
 		})
 
-		// Sync initial appearance, native macOS vibrancy material, hidden titlebar, and menu bar.
+		// Sync initial appearance, native macOS vibrancy material, hidden titlebar, menu bar, and Dock menu.
 		if desktop.IsAvailable(cx) {
 			desktop.SetTitle(cx, "Weft")
 			desktop.SetTitleBar(cx, desktop.TitleBarHidden, 44)
 			desktop.SetWindowMaterial(cx, desktop.WindowMaterialSidebar)
 			installMenuBar(cx, store)
+			installDockMenu(cx, store)
 		}
 
 		cx.Effect(func() {
@@ -260,7 +265,28 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 									},
 									Children: []core.Node{
 										tabbar.View{Store: store, SidebarReveal: sidebarReveal.Get},
-										workspace.View{Store: store},
+										core.View{
+											Style: core.Style{
+												Direction:  core.Row,
+												FlexGrow:   1,
+												FlexShrink: core.Shrink(1),
+												MinWidth:   core.Pt(0),
+												MinHeight:  core.Pt(0),
+												Position:   core.Relative,
+												Overflow:   core.Hidden,
+											},
+											Children: []core.Node{
+												workspace.View{Store: store},
+												// Animated Terminal Inspector docked right drawer (no overlap with panes or broadcast bar)
+												core.Presence{
+													When: store.InspectorOpen.Get,
+													Then: func(cx *core.Scope) core.Node {
+														return inspector.View{Store: store}
+													},
+												},
+											},
+										},
+										statusbar.View{Store: store},
 									},
 								},
 								// Animated overlay drawer sidebar on narrow desktop viewports
@@ -296,6 +322,22 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 
 				// Animated Desktop QR Pairing modal
 				pairing.Modal{Store: store},
+
+				// Animated Command Snippets & Workflows modal
+				core.Presence{
+					When: store.SnippetsOpen.Get,
+					Then: func(cx *core.Scope) core.Node {
+						return snippets.View{Store: store}
+					},
+				},
+
+				// Animated Quick-Select URL / Path / Git SHA overlay
+				core.Presence{
+					When: store.QuickSelectOpen.Get,
+					Then: func(cx *core.Scope) core.Node {
+						return quickselect.View{Store: store}
+					},
+				},
 
 				// Animated frosted-glass Toast banner
 				core.Presence{
@@ -396,7 +438,12 @@ func installMenuBar(cx *core.Scope, store *state.Store) {
 			Label: tr.MenuView,
 			Items: []desktop.MenuItem{
 				{Label: tr.CommandPalette, Shortcut: "shift+mod+p", OnSelect: func() { store.Dispatch("client.palette.toggle", nil) }},
+				{Label: tr.Snippets, Shortcut: "shift+mod+s", OnSelect: func() { store.Dispatch("client.snippets.toggle", nil) }},
+				{Label: tr.QuickSelect, Shortcut: "shift+mod+o", OnSelect: func() { store.Dispatch("client.quick_select.toggle", nil) }},
+				{Label: tr.Inspector, Shortcut: "alt+mod+i", OnSelect: func() { store.Dispatch("client.inspector.toggle", nil) }},
+				{Separator: true},
 				{Label: tr.ToggleSidebar, Shortcut: "mod+b", OnSelect: func() { store.Dispatch("client.sidebar.toggle", nil) }},
+				{Label: tr.ShowStatusBar, OnSelect: func() { store.Dispatch("client.statusbar.toggle", nil) }},
 				{Label: tr.MenuToggleTheme, OnSelect: func() { store.Dispatch("client.appearance.switch_mode", nil) }},
 				{Separator: true},
 				{Label: tr.MenuFontInc, Shortcut: "mod+=", OnSelect: func() { store.Dispatch("client.font.increase", nil) }},
@@ -412,7 +459,22 @@ func installMenuBar(cx *core.Scope, store *state.Store) {
 			Items: []desktop.MenuItem{
 				{Label: tr.SplitRight, Shortcut: "mod+d", OnSelect: func() { store.Dispatch("pane.split", map[string]any{"direction": "right"}) }},
 				{Label: tr.SplitDown, Shortcut: "shift+mod+d", OnSelect: func() { store.Dispatch("pane.split", map[string]any{"direction": "down"}) }},
+				{Label: tr.SwapNextPane, OnSelect: func() { store.Dispatch("pane.swap_next", nil) }},
 				{Label: tr.BalanceSplits, OnSelect: func() { store.Dispatch("pane.balance", nil) }},
+				{
+					Label: tr.LayoutPresets,
+					Items: []desktop.MenuItem{
+						{Label: tr.LayoutTwoCols, OnSelect: func() { store.Dispatch("layout.preset", map[string]any{"preset": "2-columns"}) }},
+						{Label: tr.LayoutMainStack, OnSelect: func() { store.Dispatch("layout.preset", map[string]any{"preset": "main-stack"}) }},
+						{Label: tr.LayoutGrid2x2, OnSelect: func() { store.Dispatch("layout.preset", map[string]any{"preset": "2x2-grid"}) }},
+						{Label: tr.LayoutThreeCols, OnSelect: func() { store.Dispatch("layout.preset", map[string]any{"preset": "3-columns"}) }},
+					},
+				},
+				{Separator: true},
+				{Label: tr.BroadcastInput, Shortcut: "alt+shift+mod+i", OnSelect: func() { store.Dispatch("pane.broadcast.toggle", nil) }},
+				{Label: tr.ReadOnlyLock, OnSelect: func() { store.Dispatch("pane.readonly.toggle", nil) }},
+				{Label: tr.CopyScrollback, OnSelect: func() { store.Dispatch("pane.scrollback.copy", nil) }},
+				{Label: tr.ExportTranscript, OnSelect: func() { store.Dispatch("pane.scrollback.export", nil) }},
 				{Separator: true},
 				{Label: tr.ZoomPane, Shortcut: "shift+mod+z", OnSelect: func() { store.Dispatch("pane.zoom", nil) }},
 				{Label: tr.FloatPane, OnSelect: func() { store.Dispatch("pane.float", nil) }},
@@ -432,5 +494,14 @@ func installMenuBar(cx *core.Scope, store *state.Store) {
 			Label: tr.MenuHelp,
 			Role:  desktop.MenuHelpMenu,
 		},
+	})
+}
+
+func installDockMenu(cx *core.Scope, store *state.Store) {
+	tr := store.Strings()
+	desktop.SetDockMenu(cx, []desktop.MenuItem{
+		{Label: tr.MenuNewWindow, OnSelect: func() { store.Dispatch("client.window.new", nil) }},
+		{Label: tr.NewTab, OnSelect: func() { store.Dispatch("client.tab.new", nil) }},
+		{Label: tr.PairMobileDevice + "…", OnSelect: func() { store.Dispatch("client.pair_device", nil) }},
 	})
 }

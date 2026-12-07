@@ -273,6 +273,26 @@ func WithAlpha(c core.Color, a float32) core.Color {
 	return withAlpha(c, a)
 }
 
+// TagColor resolves a semantic tab/session color tag name to an Apple-inspired accent color.
+func TagColor(name string) (core.Color, bool) {
+	switch name {
+	case "blue":
+		return core.RGB(0x3b82f6), true
+	case "green":
+		return core.RGB(0x22c55e), true
+	case "amber":
+		return core.RGB(0xf59e0b), true
+	case "rose":
+		return core.RGB(0xf43f5e), true
+	case "purple":
+		return core.RGB(0xa855f7), true
+	case "cyan":
+		return core.RGB(0x06b6d4), true
+	default:
+		return 0, false
+	}
+}
+
 func withAlpha(c core.Color, a float32) core.Color {
 	rgb := uint32(c >> 8)
 	return core.RGBA(rgb, a)
