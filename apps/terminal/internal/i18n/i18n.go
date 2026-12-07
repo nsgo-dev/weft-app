@@ -167,6 +167,38 @@ type Strings struct {
 	MenuPaste       string
 	MenuSelectAll   string
 	MenuQuit        string
+
+	// Desktop QR Pairing & Mobile Pairing Hub
+	PairDevice        string
+	PairMobileDevice  string
+	PairWithQR        string
+	ScanQRCode        string
+	PairManually      string
+	WaitingForScan    string
+	ConfirmPairing    string
+	Approve           string
+	Reject            string
+	VerificationCode  string
+	PairingLink       string
+	CopyLink          string
+	Copied            string
+	PairedDevices     string
+	NoPairedDevices   string
+	RevokeDevice      string
+	ConnectedTo       string
+	MobileTabTerminal string
+	MobileTabSessions string
+	MobileTabDevices  string
+	EnterLinkOrHost   string
+	EnterSixDigitCode string
+	PairRequestFrom   string
+	PairingApproved   string
+	PairingRejected   string
+	LANServerAddress  string
+	ScanHint          string
+	PairingExpired    string
+	RegenerateQR      string
+	DemoShell         string
 }
 
 var en = Strings{
@@ -311,6 +343,37 @@ var en = Strings{
 	MenuPaste:       "Paste",
 	MenuSelectAll:   "Select All",
 	MenuQuit:        "Quit Weft",
+
+	PairDevice:        "Pair Device",
+	PairMobileDevice:  "Pair Mobile Device",
+	PairWithQR:        "Pair with QR Code",
+	ScanQRCode:        "Scan QR Code",
+	PairManually:      "Pair Manually",
+	WaitingForScan:    "Waiting for phone to scan...",
+	ConfirmPairing:    "Confirm Pairing",
+	Approve:           "Approve",
+	Reject:            "Reject",
+	VerificationCode:  "Verification Code",
+	PairingLink:       "Pairing Link",
+	CopyLink:          "Copy Link",
+	Copied:            "Copied",
+	PairedDevices:     "Paired Devices",
+	NoPairedDevices:   "No paired devices",
+	RevokeDevice:      "Revoke",
+	ConnectedTo:       "Connected to",
+	MobileTabTerminal: "Terminal",
+	MobileTabSessions: "Sessions",
+	MobileTabDevices:  "Devices",
+	EnterLinkOrHost:   "Pairing link or host address",
+	EnterSixDigitCode: "6-digit verification code",
+	PairRequestFrom:   "Pairing request from",
+	PairingApproved:   "Device paired",
+	PairingRejected:   "Pairing declined",
+	LANServerAddress:  "LAN Server",
+	ScanHint:          "Point your phone camera at this QR code or open Weft to scan.",
+	PairingExpired:    "QR code expired",
+	RegenerateQR:      "Refresh QR",
+	DemoShell:         "Demo Shell",
 }
 
 var zh = Strings{
@@ -455,6 +518,37 @@ var zh = Strings{
 	MenuPaste:       "粘贴",
 	MenuSelectAll:   "全选",
 	MenuQuit:        "退出 Weft",
+
+	PairDevice:        "配对设备",
+	PairMobileDevice:  "配对移动设备",
+	PairWithQR:        "扫码配对",
+	ScanQRCode:        "扫描二维码",
+	PairManually:      "手动配对",
+	WaitingForScan:    "等待手机扫码...",
+	ConfirmPairing:    "确认配对",
+	Approve:           "允许",
+	Reject:            "拒绝",
+	VerificationCode:  "验证码",
+	PairingLink:       "配对链接",
+	CopyLink:          "复制链接",
+	Copied:            "已复制",
+	PairedDevices:     "已配对设备",
+	NoPairedDevices:   "暂无已配对设备",
+	RevokeDevice:      "移除授权",
+	ConnectedTo:       "已连接到",
+	MobileTabTerminal: "终端",
+	MobileTabSessions: "会话",
+	MobileTabDevices:  "设备",
+	EnterLinkOrHost:   "输入配对链接或主机地址",
+	EnterSixDigitCode: "6 位验证码",
+	PairRequestFrom:   "来自以下设备的配对请求",
+	PairingApproved:   "配对成功",
+	PairingRejected:   "已拒绝配对",
+	LANServerAddress:  "局域网地址",
+	ScanHint:          "使用手机相机或 Weft 移动端扫描此二维码。",
+	PairingExpired:    "二维码已过期",
+	RegenerateQR:      "刷新二维码",
+	DemoShell:         "演示终端",
 }
 
 // Resolve returns the localized Strings for override or the active scope locale.

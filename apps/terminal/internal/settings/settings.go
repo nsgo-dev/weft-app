@@ -141,6 +141,8 @@ func (v View) Render(cx *core.Scope) core.Node {
 											return v.renderNotifications(cx)
 										case state.SettingsHosts:
 											return v.renderHosts(cx, hostName, hostAddr)
+										case state.SettingsDevices:
+											return v.renderDevices(cx)
 										case state.SettingsKeybindings:
 											return v.renderKeybindings(cx)
 										default:
@@ -170,6 +172,7 @@ func (v View) renderNav(cx *core.Scope) core.Node {
 		{state.SettingsTerminal, lucide.Terminal, func() string { return store.Strings().CatTerminal }},
 		{state.SettingsNotifications, lucide.Bell, func() string { return store.Strings().CatNotifications }},
 		{state.SettingsHosts, lucide.Server, func() string { return store.Strings().CatHosts }},
+		{state.SettingsDevices, lucide.Smartphone, func() string { return store.Strings().MobileTabDevices }},
 		{state.SettingsKeybindings, lucide.Keyboard, func() string { return store.Strings().CatKeybindings }},
 	}
 
@@ -180,6 +183,9 @@ func (v View) renderNav(cx *core.Scope) core.Node {
 			TestID: "settings-cat-" + string(it.cat),
 			OnPress: func(core.PressEvent) {
 				store.SettingsCategory.Set(it.cat)
+				if it.cat == state.SettingsDevices {
+					store.RefreshPairingStatus()
+				}
 			},
 			StyleFunc: func() core.Style {
 				p := store.Palette()
@@ -597,6 +603,117 @@ func (v View) renderHosts(cx *core.Scope, nameSig, addrSig *core.Signal[string])
 			}),
 		},
 	}
+}
+
+func (v View) renderDevices(cx *core.Scope) core.Node {
+	store := v.Store
+	tr := store.Strings()
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		status := store.PairingStatus.Get()
+		p := store.Palette()
+
+		var rows []core.Node
+		rows = append(rows, core.View{
+			Style: core.Style{
+				Direction:      core.Row,
+				AlignItems:     core.AlignCenter,
+				JustifyContent: core.JustifySpaceBetween,
+				Padding:        core.All(12),
+				CornerRadius:   8,
+				Background:     p.SurfaceBG,
+				BorderWidth:    1,
+				BorderColor:    p.Hairline,
+				Gap:            10,
+			},
+			Children: []core.Node{
+				core.View{
+					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+					Children: []core.Node{
+						ui.Icon(lucide.QrCode, 16, ui.Fixed(p.Accent)),
+						core.Text{
+							Content: tr.PairedDevices,
+							Style:   core.Style{FontSize: 13, FontWeight: ui.Semibold, Color: p.Text},
+						},
+					},
+				},
+				ui.Button{
+					TestID:  "settings-pair-qr",
+					Text:    tr.PairWithQR + "…",
+					Icon:    lucide.QrCode,
+					Variant: ui.ButtonPrimary,
+					OnPress: func() {
+						store.OpenPairModal()
+					},
+				},
+			},
+		})
+
+		if status == nil || len(status.Devices) == 0 {
+			rows = append(rows, core.View{
+				Style: core.Style{Padding: core.All(18), AlignItems: core.AlignCenter},
+				Children: []core.Node{
+					core.Text{
+						Content: tr.NoPairedDevices,
+						Style:   core.Style{FontSize: 12, Color: p.TextFaint},
+					},
+				},
+			})
+		} else {
+			for _, dev := range status.Devices {
+				dev := dev
+				devIcon := lucide.Laptop
+				pl := strings.ToLower(dev.Platform)
+				if strings.Contains(pl, "ios") || strings.Contains(pl, "android") || strings.Contains(pl, "mobile") {
+					devIcon = lucide.Smartphone
+				}
+				sub := dev.PairedAt.Local().Format("Jan 2, 2006")
+				if dev.Platform != "" {
+					sub = dev.Platform + " · " + sub
+				}
+				rows = append(rows, core.View{
+					Style: core.Style{
+						Direction:      core.Row,
+						AlignItems:     core.AlignCenter,
+						JustifyContent: core.JustifySpaceBetween,
+						Padding:        core.Symmetric(8, 12),
+						CornerRadius:   8,
+						Background:     p.SurfaceBG,
+						BorderWidth:    1,
+						BorderColor:    p.Hairline,
+						Gap:            8,
+					},
+					Children: []core.Node{
+						core.View{
+							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, FlexGrow: 1, MinWidth: core.Pt(0)},
+							Children: []core.Node{
+								ui.Icon(devIcon, 15, ui.Fixed(p.Accent)),
+								core.View{
+									Style: core.Style{Gap: 1, FlexGrow: 1, MinWidth: core.Pt(0)},
+									Children: []core.Node{
+										core.Text{Content: dev.Name, MaxLines: 1, Style: core.Style{FontSize: 12, FontWeight: ui.Semibold, Color: p.Text}},
+										core.Text{Content: sub, MaxLines: 1, Style: core.Style{FontSize: 11, Color: p.TextMuted}},
+									},
+								},
+							},
+						},
+						ui.Button{
+							TestID:  "settings-revoke-" + dev.DeviceID,
+							Text:    tr.RevokeDevice,
+							Variant: ui.ButtonDanger,
+							OnPress: func() {
+								store.RevokePairedDevice(dev.DeviceID)
+							},
+						},
+					},
+				})
+			}
+		}
+
+		return core.View{
+			Style:    core.Style{Gap: 8},
+			Children: rows,
+		}
+	})
 }
 
 func (v View) renderKeybindings(cx *core.Scope) core.Node {

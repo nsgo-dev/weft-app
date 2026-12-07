@@ -5,6 +5,8 @@ import (
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/ui"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/keyengine"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/mobileui"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/pairing"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/palette"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/settings"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/sidebar"
@@ -33,6 +35,13 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 		if onStore != nil {
 			onStore(store)
 		}
+
+		// Handle weft://pair?... deep links (e.g. from mobile camera QR scans).
+		cx.OnOpenLinks(func(links []string) {
+			for _, l := range links {
+				store.HandleOpenLink(l)
+			}
+		})
 
 		// Sync initial appearance & desktop window title / menu bar.
 		if desktop.IsAvailable(cx) {
@@ -85,45 +94,52 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 				// Global key chord / modal engine binder
 				keyengine.Binder{Store: store},
 
-				// Main horizontal shell (Sidebar + Tabbar/Workspace)
-				core.View{
-					Style: core.Style{
-						Direction:  core.Row,
-						FlexGrow:   1,
-						FlexShrink: core.Shrink(1),
-						MinHeight:  core.Pt(0),
-						Position:   core.Relative,
+				// Mobile (iOS/Android/Phone) shell vs Desktop shell
+				core.Show{
+					When: func() bool { return !cx.Env().Desktop() },
+					Then: func(cx *core.Scope) core.Node {
+						return mobileui.View{Store: store}
 					},
-					Children: []core.Node{
-						// Docked sidebar on wide viewports
-						core.Show{
-							When: func() bool { return store.SidebarOpen.Get() && !isNarrow() },
-							Then: func(cx *core.Scope) core.Node {
-								return sidebar.View{Store: store, Overlay: false}
-							},
-						},
-						// Main column: TabBar + Workspace
-						core.View{
+					Else: func(cx *core.Scope) core.Node {
+						return core.View{
 							Style: core.Style{
+								Direction:  core.Row,
 								FlexGrow:   1,
 								FlexShrink: core.Shrink(1),
-								MinWidth:   core.Pt(0),
 								MinHeight:  core.Pt(0),
 								Position:   core.Relative,
 							},
 							Children: []core.Node{
-								tabbar.View{Store: store},
-								workspace.View{Store: store},
+								// Docked sidebar on wide viewports
+								core.Show{
+									When: func() bool { return store.SidebarOpen.Get() && !isNarrow() },
+									Then: func(cx *core.Scope) core.Node {
+										return sidebar.View{Store: store, Overlay: false}
+									},
+								},
+								// Main column: TabBar + Workspace
+								core.View{
+									Style: core.Style{
+										FlexGrow:   1,
+										FlexShrink: core.Shrink(1),
+										MinWidth:   core.Pt(0),
+										MinHeight:  core.Pt(0),
+										Position:   core.Relative,
+									},
+									Children: []core.Node{
+										tabbar.View{Store: store},
+										workspace.View{Store: store},
+									},
+								},
+								// Overlay drawer sidebar on narrow desktop viewports
+								core.Show{
+									When: func() bool { return store.SidebarOpen.Get() && isNarrow() },
+									Then: func(cx *core.Scope) core.Node {
+										return sidebar.View{Store: store, Overlay: true}
+									},
+								},
 							},
-						},
-					},
-				},
-
-				// Overlay drawer sidebar on narrow / mobile viewports
-				core.Show{
-					When: func() bool { return store.SidebarOpen.Get() && isNarrow() },
-					Then: func(cx *core.Scope) core.Node {
-						return sidebar.View{Store: store, Overlay: true}
+						}
 					},
 				},
 
@@ -145,6 +161,9 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 						return settings.View{Store: store}
 					},
 				},
+
+				// Desktop QR Pairing modal
+				pairing.Modal{Store: store},
 
 				// Transient Toast banner
 				core.Show{
@@ -189,6 +208,7 @@ func installMenuBar(cx *core.Scope, store *state.Store) {
 				{Role: desktop.MenuAbout},
 				{Separator: true},
 				{Label: tr.Settings, Shortcut: "mod+,", OnSelect: func() { store.Dispatch("client.settings", nil) }},
+				{Label: tr.PairMobileDevice + "…", OnSelect: func() { store.Dispatch("client.pair_device", nil) }},
 				{Label: tr.ReloadConfig, OnSelect: func() { store.Dispatch("client.config.reload", nil) }},
 				{Separator: true},
 				{Role: desktop.MenuHide},

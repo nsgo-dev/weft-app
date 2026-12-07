@@ -99,6 +99,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 			{tr.MenuFind, "client.find.open", "mod+f", nil},
 			{tr.ToggleSidebar, "client.sidebar.toggle", "mod+b", nil},
 			{tr.Activity, "client.sidebar.activity.toggle", "", nil},
+			{tr.PairMobileDevice + "…", "client.pair_device", "", nil},
 			{tr.Settings, "client.settings", "mod+,", nil},
 			{tr.ReloadConfig, "client.config.reload", "", nil},
 			{tr.MenuToggleTheme, "client.appearance.switch_mode", "", nil},

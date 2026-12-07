@@ -262,6 +262,7 @@ func (s *Store) Dispatch(action string, args map[string]any) {
 		open := !s.PaletteOpen.Get()
 		if open {
 			s.SettingsOpen.Set(false)
+			s.PairModalOpen.Set(false)
 		}
 		s.PaletteOpen.Set(open)
 
@@ -273,8 +274,16 @@ func (s *Store) Dispatch(action string, args map[string]any) {
 		}
 		if open {
 			s.PaletteOpen.Set(false)
+			s.PairModalOpen.Set(false)
 		}
 		s.SettingsOpen.Set(open)
+
+	case "client.pair_device":
+		if s.isDesktopEnv() {
+			s.OpenPairModal()
+		} else {
+			s.MobileTab.Set("devices")
+		}
 
 	case "client.window.new", "window.create":
 		if s.opts.OnNewWindow != nil {

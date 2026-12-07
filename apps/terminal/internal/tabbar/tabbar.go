@@ -202,6 +202,11 @@ func (v View) Render(cx *core.Scope) core.Node {
 					toolBtn(store, lucide.PictureInPicture2, store.Strings().NewFloatingPane, "toolbar-new-float", nil, func() {
 						store.Dispatch("pane.new_floating", nil)
 					}),
+					toolBtn(store, lucide.Smartphone, store.Strings().PairDevice, "tabbar-pair", func() bool {
+						return store.PairModalOpen.Get()
+					}, func() {
+						store.Dispatch("client.pair_device", nil)
+					}),
 					toolBtn(store, lucide.Command, store.Strings().CommandPalette, "toolbar-palette", func() bool {
 						return store.PaletteOpen.Get()
 					}, func() {

@@ -207,3 +207,31 @@ func (b *ClientBackend) SyncPutHost(ctx context.Context, host protocol.HostConfi
 func (b *ClientBackend) SyncRemoveHost(ctx context.Context, hostID string) error {
 	return b.cli.RemoveHost(ctx, hostID)
 }
+
+func (b *ClientBackend) PairingOpen(ctx context.Context, ttl time.Duration) (*protocol.PairingSession, error) {
+	return b.cli.PairingOpen(ctx, ttl)
+}
+
+func (b *ClientBackend) PairingStatus(ctx context.Context) (*protocol.PairingStatus, error) {
+	return b.cli.PairingStatus(ctx)
+}
+
+func (b *ClientBackend) PairingConfirm(ctx context.Context, requestID string) (*protocol.PairedDevice, error) {
+	return b.cli.PairingConfirm(ctx, requestID)
+}
+
+func (b *ClientBackend) PairingReject(ctx context.Context, requestID string) error {
+	return b.cli.PairingReject(ctx, requestID)
+}
+
+func (b *ClientBackend) PairingClose(ctx context.Context) error {
+	return b.cli.PairingClose(ctx)
+}
+
+func (b *ClientBackend) PairingList(ctx context.Context) ([]protocol.PairedDevice, error) {
+	return b.cli.PairingList(ctx)
+}
+
+func (b *ClientBackend) PairingRemove(ctx context.Context, deviceID string) error {
+	return b.cli.PairingRemove(ctx, deviceID)
+}

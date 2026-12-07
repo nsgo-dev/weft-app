@@ -75,8 +75,10 @@ func (s *runState) cmdServer(ctx context.Context, args []string) error {
 		return s.cmdServerStop(ctx, rest)
 	case "stdio":
 		return s.cmdServerStdio(ctx, rest)
+	case "pair":
+		return s.cmdPair(ctx, rest)
 	default:
-		return errUsage("unknown server subcommand %q (expected run, start, status, logs, stop, stdio)", sub)
+		return errUsage("unknown server subcommand %q (expected run, start, status, logs, stop, stdio, pair)", sub)
 	}
 }
 
@@ -945,7 +947,7 @@ var topLevelCommands = []string{
 	"focus", "zoom", "move", "swap", "resize",
 	"session", "window", "block", "client",
 	"events", "wait", "api", "actions",
-	"server", "config", "keymap", "hosts", "whoami", "terminfo", "completion", "skill", "version", "help",
+	"server", "pair", "config", "keymap", "hosts", "whoami", "terminfo", "completion", "skill", "version", "help",
 }
 
 func (s *runState) cmdCompletion(_ context.Context, args []string) error {
@@ -1014,7 +1016,10 @@ _weft_completions() {
             COMPREPLY=( $(compgen -W "list ls describe call ${global_flags}" -- "${cur}") )
             ;;
         server)
-            COMPREPLY=( $(compgen -W "run start status logs stop stdio ${global_flags}" -- "${cur}") )
+            COMPREPLY=( $(compgen -W "run start status logs stop stdio pair ${global_flags}" -- "${cur}") )
+            ;;
+        pair)
+            COMPREPLY=( $(compgen -W "open status confirm reject close ls list remove rm ${global_flags}" -- "${cur}") )
             ;;
         config)
             COMPREPLY=( $(compgen -W "check validate reload path ${global_flags}" -- "${cur}") )
@@ -1074,6 +1079,7 @@ _weft() {
         'api:Inspect and invoke RPC methods'
         'actions:List available actions'
         'server:Manage Weft server daemon'
+        'pair:Pair mobile and remote devices via QR code'
         'config:Check or reload configuration'
         'keymap:Display active keybindings and modes'
         'hosts:Manage remote host shortcuts'
@@ -1113,7 +1119,8 @@ _weft() {
                 block) _values 'subcommand' new ls list inspect focus types send send-key capture zoom move swap stream call rename close ;;
                 client) _values 'subcommand' ls list inspect rename ;;
                 api) _values 'subcommand' list ls describe call ;;
-                server) _values 'subcommand' run start status logs stop stdio ;;
+                server) _values 'subcommand' run start status logs stop stdio pair ;;
+                pair) _values 'subcommand' open status confirm reject close ls list remove rm ;;
                 config) _values 'subcommand' check validate reload path ;;
                 hosts) _values 'subcommand' ls list add remove ;;
                 terminfo) _values 'subcommand' show install ;;
@@ -1154,7 +1161,8 @@ func generateFishCompletion() string {
 		"block":      {"new", "ls", "list", "inspect", "focus", "types", "send", "send-key", "capture", "zoom", "move", "swap", "stream", "call", "rename", "close"},
 		"client":     {"ls", "list", "inspect", "rename"},
 		"api":        {"list", "ls", "describe", "call"},
-		"server":     {"run", "start", "status", "logs", "stop", "stdio"},
+		"server":     {"run", "start", "status", "logs", "stop", "stdio", "pair"},
+		"pair":       {"open", "status", "confirm", "reject", "close", "ls", "list", "remove", "rm"},
 		"config":     {"check", "validate", "reload", "path"},
 		"hosts":      {"ls", "list", "add", "remove"},
 		"terminfo":   {"show", "install"},

@@ -38,6 +38,11 @@ type fakeWeftServer struct {
 	stopped      bool
 	reloaded     bool
 
+	// Pairing state
+	pairingSession *protocol.PairingSession
+	pairingPending *protocol.PendingPairRequest
+	pairedDevices  []protocol.PairedDevice
+
 	// Binary stream tickets (for cp, forward, block stream)
 	tickets map[string]func(conn net.Conn, hs client.DataHandshake)
 
@@ -315,6 +320,95 @@ func (s *fakeWeftServer) dispatchMsg(peer *fakePeer, msg *protocol.Message) {
 	case client.MethodConfigReload:
 		s.reloaded = true
 		replyOK(map[string]any{"ok": true})
+
+	case client.MethodPairingOpen:
+		now := time.Now().UTC()
+		ttl := 5 * time.Minute
+		if raw, ok := params["ttl"].(string); ok && raw != "" {
+			if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+				ttl = d
+			}
+		}
+		uri := protocol.FormatPairingURI("ws://192.168.1.42:7502", "chal-test-1", "sec-test-1", "482-913", "devbox")
+		s.pairingSession = &protocol.PairingSession{
+			ChallengeID: "chal-test-1",
+			Code:        "482-913",
+			Endpoint:    "ws://192.168.1.42:7502",
+			HostName:    "devbox",
+			PairingURI:  uri,
+			OpenedAt:    now,
+			ExpiresAt:   now.Add(ttl),
+		}
+		replyOK(s.pairingSession)
+
+	case client.MethodPairingStatus:
+		devs := append([]protocol.PairedDevice{}, s.pairedDevices...)
+		replyOK(protocol.PairingStatus{
+			Open:        s.pairingSession != nil,
+			WSAddr:      ":7502",
+			LANEndpoint: "ws://192.168.1.42:7502",
+			Session:     s.pairingSession,
+			Pending:     s.pairingPending,
+			Devices:     devs,
+		})
+
+	case client.MethodPairingConfirm:
+		if s.pairingPending == nil {
+			replyErr(protocol.ErrCodeNotFound, "no pending pairing request")
+			return
+		}
+		reqID, _ := params["request_id"].(string)
+		if reqID != "" && reqID != s.pairingPending.RequestID {
+			replyErr(protocol.ErrCodeNotFound, "pairing request not found")
+			return
+		}
+		now := time.Now().UTC()
+		dev := protocol.PairedDevice{
+			DeviceID: protocol.NewDeviceID(),
+			Name:     s.pairingPending.DeviceName,
+			Platform: s.pairingPending.Platform,
+			Token:    "weft_test_token",
+			PairedAt: now,
+			LastSeen: now,
+		}
+		s.pairedDevices = append(s.pairedDevices, dev.Redacted())
+		s.pairingPending = nil
+		s.pairingSession = nil
+		replyOK(dev)
+
+	case client.MethodPairingReject:
+		if s.pairingPending == nil {
+			replyErr(protocol.ErrCodeNotFound, "no pending pairing request")
+			return
+		}
+		reqID := s.pairingPending.RequestID
+		s.pairingPending = nil
+		replyOK(map[string]any{"rejected": reqID})
+
+	case client.MethodPairingClose:
+		s.pairingSession = nil
+		s.pairingPending = nil
+		replyOK(map[string]any{"closed": true})
+
+	case client.MethodPairingList:
+		devs := append([]protocol.PairedDevice{}, s.pairedDevices...)
+		replyOK(devs)
+
+	case client.MethodPairingRemove:
+		devID, _ := params["device_id"].(string)
+		idx := -1
+		for i, d := range s.pairedDevices {
+			if d.DeviceID == devID {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			replyErr(protocol.ErrCodeNotFound, "device not found")
+			return
+		}
+		s.pairedDevices = append(s.pairedDevices[:idx], s.pairedDevices[idx+1:]...)
+		replyOK(map[string]any{"removed": devID})
 
 	case client.MethodSessionList:
 		out := make([]protocol.SessionSummary, 0, len(s.sessionOrder))

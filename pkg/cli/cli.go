@@ -852,6 +852,8 @@ func (s *runState) dispatch(ctx context.Context, cmd string, args []string) erro
 	// Server, config & utility commands
 	case "server":
 		return s.cmdServer(ctx, args)
+	case "pair":
+		return s.cmdPair(ctx, args)
 	case "config":
 		return s.cmdConfig(ctx, args)
 	case "keymap":
@@ -926,7 +928,8 @@ Automation Commands:
   actions [-C CLIENT]           List server, Lua, block, and client actions
 
 Server, Config & Utility Commands:
-  server <subcommand>           Manage Weft daemon (run, start, status, logs, stop, stdio)
+  server <subcommand>           Manage Weft daemon (run, start, status, logs, stop, stdio, pair)
+  pair <subcommand>             Pair mobile/remote devices via QR code (open, status, confirm, reject, close, ls, remove)
   config <check|reload|path>    Validate or reload Lua configuration
   keymap                        Show active keybindings, modes, and config hash
   hosts <ls|add|remove>         Manage remote host shortcuts
@@ -1185,6 +1188,18 @@ Subcommands:
   logs [-n N]              Display recent server log lines
   stop [--if-idle]         Stop the running Weft server
   stdio                    Bridge control/data traffic over stdin/stdout
+  pair <subcommand>        Alias of 'weft pair'
+`,
+	"pair": `Usage: weft pair <subcommand> [args...]
+
+Subcommands:
+  open [--ttl 5m]          Open a pairing window and display a scannable QR code
+  status                   Show pairing window state, pending request, and paired count
+  confirm [REQUEST_ID]     Approve a pending device pairing request
+  reject [REQUEST_ID]      Reject a pending device pairing request
+  close                    Close any open pairing window
+  ls, list                 List paired devices
+  remove, rm DEVICE_ID     Revoke a paired device token and disconnect its sessions
 `,
 	"config": `Usage: weft config <subcommand> [args...]
 
