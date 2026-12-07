@@ -7,6 +7,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/nsgo-dev/nsgo v0.5.1-nightly.20261206.0.20261207081819-7b1c9d62de14
 	github.com/yuin/gopher-lua v1.1.1
+	rsc.io/qr v0.2.0
 )
 
 require (
@@ -40,7 +41,6 @@ require (
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
 	golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da // indirect
-	rsc.io/qr v0.2.0 // indirect
 )
 
 tool github.com/nsgo-dev/nsgo/cmd/nsgo

@@ -11,6 +11,7 @@ const (
 	PrefixClient  = "client:"
 	PrefixHost    = "host:"
 	PrefixTicket  = "ticket:"
+	PrefixDevice  = "device:"
 )
 
 func newID(prefix string) string {
@@ -41,3 +42,6 @@ func NewHostID() string { return newID(PrefixHost) }
 
 // NewTicket returns a new time-ordered stream/data ticket identifier.
 func NewTicket() string { return newID(PrefixTicket) }
+
+// NewDeviceID returns a new time-ordered paired device resource identifier.
+func NewDeviceID() string { return newID(PrefixDevice) }

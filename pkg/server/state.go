@@ -115,6 +115,7 @@ type blockEntry struct {
 
 type clientConn struct {
 	id               string
+	deviceID         string
 	sessionID        string
 	attachedSessions map[string]bool
 	attachAll        bool
@@ -127,6 +128,7 @@ type clientConn struct {
 	authed           bool
 	sendCh           chan *protocol.Message
 	matcher          *config.Matcher
+	cancel           func()
 }
 
 func (c *clientConn) send(msg *protocol.Message) {

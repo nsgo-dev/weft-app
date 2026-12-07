@@ -304,10 +304,46 @@ func TestNarrowMobileViewportLayout(t *testing.T) {
 		nsgotest.Locale("en-US"),
 	)
 	a.Find("id:weft-root")
+	a.Find("id:mobile-shell")
+	a.Find("id:mobile-tabbar")
+	if got := store.MobileTab.Get(); got != "devices" {
+		t.Fatalf("expected unpaired phone to land on devices tab, got %q", got)
+	}
+	a.Find("id:mobile-scan-qr")
+	a.Find("id:mobile-pair-link")
+
+	// Switch to Sessions tab and create a new session.
+	a.Press("id:mobile-tab-sessions")
+	a.Find("id:mobile-new-session")
+	a.Press("id:mobile-new-session")
+	if len(store.Sessions) != 2 {
+		t.Fatalf("expected 2 sessions after mobile new session, got %d", len(store.Sessions))
+	}
+
+	// Tap a tab row to jump into Terminal view.
+	a.Press("id:mobile-session-0-tab-0")
+	if got := store.MobileTab.Get(); got != "terminal" {
+		t.Fatalf("expected terminal tab after selecting window, got %q", got)
+	}
+	a.Find("id:terminal-active")
+}
+
+func TestNarrowDesktopDrawerLayout(t *testing.T) {
+	var store *state.Store
+	a := nsgotest.Start(
+		t,
+		app.NewRoot(state.Options{DemoMode: true}, func(s *state.Store) {
+			store = s
+		}),
+		nsgotest.Idiom(core.IdiomDesktop),
+		nsgotest.Size(600, 800),
+		nsgotest.Locale("en-US"),
+	)
+	a.Find("id:weft-root")
 	a.Find("id:tabbar")
 	a.Find("id:workspace")
 	if store.SidebarOpen.Get() {
-		t.Fatal("expected sidebar initially collapsed on phone viewport")
+		t.Fatal("expected sidebar initially collapsed on narrow desktop viewport")
 	}
 
 	// Open sidebar as overlay drawer.
@@ -363,6 +399,39 @@ func TestVisualAcceptanceDesktop(t *testing.T) {
 	a.Press("id:toolbar-settings")
 	a.Press("id:settings-cat-themes")
 	save("03_settings_themes")
+	a.Key("escape")
+
+	// 4. Desktop QR Pairing modal
+	scopeRun(a, store, func() {
+		endpoint := "ws://192.168.1.42:7502"
+		code := "482-917"
+		store.PairingStatus.Set(&protocol.PairingStatus{
+			Open:        true,
+			WSAddr:      "0.0.0.0:7502",
+			LANEndpoint: endpoint,
+			Session: &protocol.PairingSession{
+				ChallengeID: "visual-demo-challenge",
+				Code:        code,
+				Endpoint:    endpoint,
+				HostName:    "MacBook-Pro.local",
+				PairingURI:  protocol.FormatPairingURI(endpoint, "visual-demo-challenge", "demo-secret", code, "MacBook-Pro.local"),
+				OpenedAt:    time.Now().UTC(),
+				ExpiresAt:   time.Now().UTC().Add(5 * time.Minute),
+			},
+			Devices: []protocol.PairedDevice{
+				{
+					DeviceID: "dev-iphone-demo",
+					Name:     "iPhone 16 Pro",
+					Platform: "ios/arm64",
+					PairedAt: time.Now().UTC().Add(-24 * time.Hour),
+				},
+			},
+		})
+	})
+	a.Press("id:tabbar-pair")
+	a.Find("id:pair-modal")
+	a.Find("id:pair-qr")
+	save("04_pair_device_qr")
 }
 
 // ScopeRun helper posts fn onto the store's engine loop and waits briefly so tests

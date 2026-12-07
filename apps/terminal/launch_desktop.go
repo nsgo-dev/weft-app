@@ -69,18 +69,25 @@ func ensureLocalServer(sockPath, wsAddr, token string) bool {
 	}
 
 	stateDir := filepath.Dir(sockPath)
-	srv, err := server.New(server.Options{
-		SocketPath: sockPath,
-		WSAddr:     wsAddr,
-		Token:      token,
-		StateDir:   stateDir,
-		Version:    "1.0.0",
-	})
-	if err != nil {
-		return false
+	start := func(ws string) bool {
+		srv, err := server.New(server.Options{
+			SocketPath: sockPath,
+			WSAddr:     ws,
+			Token:      token,
+			StateDir:   stateDir,
+			Version:    "1.0.0",
+		})
+		if err != nil {
+			return false
+		}
+		return srv.Start(context.Background()) == nil
 	}
-	if err := srv.Start(context.Background()); err != nil {
-		return false
+
+	if wsAddr != "" {
+		return start(wsAddr)
 	}
-	return true
+	if start("0.0.0.0:7502") {
+		return true
+	}
+	return start("0.0.0.0:0")
 }

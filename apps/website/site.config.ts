@@ -94,7 +94,7 @@ export default defineSite({
 		sidebar: [
 			{
 				label: { en: 'Getting Started', zh: '快速开始' },
-				items: ['docs', 'docs/quick-start'],
+				items: ['docs', 'docs/quick-start', 'docs/mobile'],
 			},
 			{
 				label: { en: 'Reference', zh: '使用参考' },

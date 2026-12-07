@@ -152,25 +152,52 @@ func (v View) renderHostHeader(cx *core.Scope) core.Node {
 				},
 			},
 			core.View{
-				TestID: "sidebar-add-host",
-				Label:  store.Strings().AddHost,
-				OnPress: func(core.PressEvent) {
-					store.Dispatch("client.settings", map[string]any{"category": string(state.SettingsHosts)})
-				},
-				StyleFunc: func() core.Style {
-					p := store.Palette()
-					return core.Style{
-						Width:          core.Pt(24),
-						Height:         core.Pt(24),
-						CornerRadius:   5,
-						AlignItems:     core.AlignCenter,
-						JustifyContent: core.JustifyCenter,
-						Cursor:         core.CursorPointer,
-						Hover:          &core.Style{Background: p.HoverBG},
-					}
-				},
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 2},
 				Children: []core.Node{
-					ui.Icon(lucide.Plus, 13, func() core.Color { return store.Palette().TextMuted }),
+					core.View{
+						TestID: "sidebar-pair",
+						Label:  store.Strings().PairDevice,
+						OnPress: func(core.PressEvent) {
+							store.Dispatch("client.pair_device", nil)
+						},
+						StyleFunc: func() core.Style {
+							p := store.Palette()
+							return core.Style{
+								Width:          core.Pt(24),
+								Height:         core.Pt(24),
+								CornerRadius:   5,
+								AlignItems:     core.AlignCenter,
+								JustifyContent: core.JustifyCenter,
+								Cursor:         core.CursorPointer,
+								Hover:          &core.Style{Background: p.HoverBG},
+							}
+						},
+						Children: []core.Node{
+							ui.Icon(lucide.QrCode, 13, func() core.Color { return store.Palette().TextMuted }),
+						},
+					},
+					core.View{
+						TestID: "sidebar-add-host",
+						Label:  store.Strings().AddHost,
+						OnPress: func(core.PressEvent) {
+							store.Dispatch("client.settings", map[string]any{"category": string(state.SettingsHosts)})
+						},
+						StyleFunc: func() core.Style {
+							p := store.Palette()
+							return core.Style{
+								Width:          core.Pt(24),
+								Height:         core.Pt(24),
+								CornerRadius:   5,
+								AlignItems:     core.AlignCenter,
+								JustifyContent: core.JustifyCenter,
+								Cursor:         core.CursorPointer,
+								Hover:          &core.Style{Background: p.HoverBG},
+							}
+						},
+						Children: []core.Node{
+							ui.Icon(lucide.Plus, 13, func() core.Color { return store.Palette().TextMuted }),
+						},
+					},
 				},
 			},
 		},

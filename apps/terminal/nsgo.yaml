@@ -2,6 +2,8 @@ name: Weft
 id: dev.nsgo.weft
 version: 1.0.0
 
+url_schemes: [weft]
+
 icon:
   png: assets/Icon.png
 
@@ -12,6 +14,14 @@ apple:
   info:
     LSMinimumSystemVersion: "13.0"
     MinimumOSVersion: "15.0"
+    NSCameraUsageDescription: "Weft uses the camera to scan pairing QR codes from your desktop computer."
+    NSLocalNetworkUsageDescription: "Weft connects to your paired desktop Weft server over your local network."
+    NSAppTransportSecurity:
+      NSAllowsLocalNetworking: true
+
+android:
+  permissions: [INTERNET, CAMERA]
+  uses_cleartext_traffic: true
 
 build:
   output: dist

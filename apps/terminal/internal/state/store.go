@@ -46,6 +46,7 @@ const (
 	SettingsTerminal      SettingsCategory = "terminal"
 	SettingsNotifications SettingsCategory = "notifications"
 	SettingsHosts         SettingsCategory = "hosts"
+	SettingsDevices       SettingsCategory = "devices"
 	SettingsKeybindings   SettingsCategory = "keybindings"
 )
 
@@ -143,8 +144,20 @@ type Store struct {
 	KeyHints         *core.Signal[[]config.KeyHint]
 	ToastMessage     *core.Signal[string]
 	Settings         *core.Signal[Settings]
-	ConnectedHostID  *core.Signal[string]
-	ConnectionStatus *core.Signal[string]
+	ConnectedHostID   *core.Signal[string]
+	ConnectedHostName *core.Signal[string]
+	ConnectionStatus  *core.Signal[string]
+
+	// Desktop QR Pairing & Mobile Pairing Hub signals
+	PairModalOpen   *core.Signal[bool]
+	PairingStatus   *core.Signal[*protocol.PairingStatus]
+	PairingError    *core.Signal[string]
+	MobileTab       *core.Signal[string]
+	MobilePairBusy  *core.Signal[bool]
+	MobilePairCode  *core.Signal[string]
+	MobilePairHost  *core.Signal[string]
+	MobilePairError *core.Signal[string]
+	PairedHosts     *core.Signal[[]SavedPairedHost]
 
 	// Structured domain state (mutated on UI thread, notifications via Rev/StatusRev)
 	Sessions          []*SessionState
@@ -155,8 +168,10 @@ type Store struct {
 	FocusHistory      []string
 
 	// Config & Keymap engine
-	configMgr *config.Manager
-	matcher   *config.Matcher
+	configMgr      *config.Manager
+	matcher        *config.Matcher
+	persistedHosts *core.Persisted[[]SavedPairedHost]
+	pairCancel     context.CancelFunc
 
 	sessionSeq int
 	tabSeq     int
@@ -166,28 +181,43 @@ type Store struct {
 
 // NewStore initializes a Store bound to cx, booting either ClientBackend or LocalBackend.
 func NewStore(cx *core.Scope, opts Options) *Store {
+	persistedHosts := core.NewPersisted[[]SavedPairedHost](cx, "weft.paired_hosts", nil, core.PersistOptions{Version: 1})
+	savedHosts := append([]SavedPairedHost(nil), persistedHosts.GetUntracked()...)
+
 	s := &Store{
-		cx:               cx,
-		opts:             opts,
-		Rev:              core.NewSignal(cx, uint64(0)),
-		StatusRev:        core.NewSignal(cx, uint64(0)),
-		KeymapRev:        core.NewSignal(cx, uint64(0)),
-		ActiveSessionID:  core.NewSignal(cx, ""),
-		SidebarOpen:      core.NewSignal(cx, true),
-		SidebarWidth:     core.NewSignal(cx, 240.0),
-		SidebarTab:       core.NewSignal(cx, SidebarSessions),
-		ActivitySort:     core.NewSignal(cx, ActivityBySession),
-		SidebarFilter:    core.NewSignal(cx, ""),
-		PaletteOpen:      core.NewSignal(cx, false),
-		SettingsOpen:     core.NewSignal(cx, false),
-		SettingsCategory: core.NewSignal(cx, SettingsInterface),
-		ActiveMode:       core.NewSignal(cx, ""),
-		PendingChord:     core.NewSignalFunc[[]string](cx, nil, nil),
-		KeyHints:         core.NewSignalFunc[[]config.KeyHint](cx, nil, nil),
-		ToastMessage:     core.NewSignal(cx, ""),
-		Settings:         core.NewSignalFunc(cx, DefaultSettings(), nil),
-		ConnectedHostID:  core.NewSignal(cx, "local"),
-		ConnectionStatus: core.NewSignal(cx, "connected"),
+		cx:                cx,
+		opts:              opts,
+		Rev:               core.NewSignal(cx, uint64(0)),
+		StatusRev:         core.NewSignal(cx, uint64(0)),
+		KeymapRev:         core.NewSignal(cx, uint64(0)),
+		ActiveSessionID:   core.NewSignal(cx, ""),
+		SidebarOpen:       core.NewSignal(cx, true),
+		SidebarWidth:      core.NewSignal(cx, 240.0),
+		SidebarTab:        core.NewSignal(cx, SidebarSessions),
+		ActivitySort:      core.NewSignal(cx, ActivityBySession),
+		SidebarFilter:     core.NewSignal(cx, ""),
+		PaletteOpen:       core.NewSignal(cx, false),
+		SettingsOpen:      core.NewSignal(cx, false),
+		SettingsCategory:  core.NewSignal(cx, SettingsInterface),
+		ActiveMode:        core.NewSignal(cx, ""),
+		PendingChord:      core.NewSignalFunc[[]string](cx, nil, nil),
+		KeyHints:          core.NewSignalFunc[[]config.KeyHint](cx, nil, nil),
+		ToastMessage:      core.NewSignal(cx, ""),
+		Settings:          core.NewSignalFunc(cx, DefaultSettings(), nil),
+		ConnectedHostID:   core.NewSignal(cx, "local"),
+		ConnectedHostName: core.NewSignal(cx, "Local"),
+		ConnectionStatus:  core.NewSignal(cx, "connected"),
+
+		PairModalOpen:   core.NewSignal(cx, false),
+		PairingStatus:   core.NewSignalFunc[*protocol.PairingStatus](cx, nil, nil),
+		PairingError:    core.NewSignal(cx, ""),
+		MobileTab:       core.NewSignal(cx, "terminal"),
+		MobilePairBusy:  core.NewSignal(cx, false),
+		MobilePairCode:  core.NewSignal(cx, ""),
+		MobilePairHost:  core.NewSignal(cx, ""),
+		MobilePairError: core.NewSignal(cx, ""),
+		PairedHosts:     core.NewSignalFunc(cx, savedHosts, nil),
+		persistedHosts:  persistedHosts,
 
 		Blocks:            make(map[string]*BlockState),
 		CollapsedSessions: make(map[string]bool),
@@ -198,6 +228,11 @@ func NewStore(cx *core.Scope, opts Options) *Store {
 
 	s.initConfig()
 	s.initBackend()
+
+	// On phone/mobile viewports without an active remote server connection, land on Devices pairing hub.
+	if !s.isDesktopEnv() && !s.IsRemoteConnected() {
+		s.MobileTab.Set("devices")
+	}
 
 	cx.Cleanup(func() {
 		s.Close()
@@ -346,10 +381,13 @@ func (s *Store) useBackend(b Backend, hostID string) {
 		s.unsubEv()
 		s.unsubEv = nil
 	}
-	if s.backend != nil {
-		_ = s.backend.Close()
-	}
+	s.mu.Lock()
+	old := s.backend
 	s.backend = b
+	s.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
 	s.ConnectedHostID.Set(hostID)
 	if b.Connected() {
 		s.ConnectionStatus.Set("connected")
@@ -370,6 +408,12 @@ func (s *Store) bootstrapFromRemote(rs RemoteSyncer) bool {
 	if err != nil || len(views) == 0 {
 		return false
 	}
+	s.applyRemoteViews(views)
+	return true
+}
+
+func (s *Store) applyRemoteViews(views []protocol.SessionView) {
+	s.disposeAllBlocks()
 	s.Sessions = nil
 	for _, sv := range views {
 		sess := s.sessionFromView(sv)
@@ -379,7 +423,15 @@ func (s *Store) bootstrapFromRemote(rs RemoteSyncer) bool {
 		s.ActiveSessionID.Set(s.Sessions[0].SessionID)
 	}
 	s.bump()
-	return true
+}
+
+func (s *Store) disposeAllBlocks() {
+	for id, blk := range s.Blocks {
+		if blk != nil && blk.Terminal != nil {
+			_ = blk.Terminal.Close()
+		}
+		delete(s.Blocks, id)
+	}
 }
 
 func (s *Store) sessionFromView(sv protocol.SessionView) *SessionState {
@@ -510,11 +562,33 @@ func (s *Store) handleRemoteEvent(ev protocol.Event) {
 				s.bumpStatus()
 			}
 		}
+	case protocol.EventPairingRequested:
+		tr := s.Strings()
+		msg := tr.ConfirmPairing
+		if len(ev.Data) > 0 {
+			var req protocol.PendingPairRequest
+			if err := json.Unmarshal(ev.Data, &req); err == nil && req.DeviceName != "" {
+				if req.Code != "" {
+					msg = fmt.Sprintf("%s %s (%s)", tr.PairRequestFrom, req.DeviceName, req.Code)
+				} else {
+					msg = fmt.Sprintf("%s %s", tr.PairRequestFrom, req.DeviceName)
+				}
+			}
+		}
+		s.Notify(msg)
+		s.RefreshPairingStatus()
+	case protocol.EventPairingOpened,
+		protocol.EventPairingConfirmed,
+		protocol.EventPairingRejected,
+		protocol.EventPairingClosed,
+		protocol.EventPairingRemoved:
+		s.RefreshPairingStatus()
 	}
 }
 
 // Close releases all open terminals, config VM, and backend connections.
 func (s *Store) Close() {
+	s.CancelMobilePair()
 	if s.unsubEv != nil {
 		s.unsubEv()
 		s.unsubEv = nil
@@ -1161,7 +1235,7 @@ func (s *Store) SyncMatcherHUD() {
 	s.KeymapRev.Update(func(v uint64) uint64 { return v + 1 })
 }
 
-// HasModalOpen reports whether Palette or Settings modal is open.
+// HasModalOpen reports whether Palette, Settings, or Pair Device modal is open.
 func (s *Store) HasModalOpen() bool {
-	return s.PaletteOpen.Get() || s.SettingsOpen.Get()
+	return s.PaletteOpen.Get() || s.SettingsOpen.Get() || s.PairModalOpen.Get()
 }

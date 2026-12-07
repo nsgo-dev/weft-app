@@ -64,16 +64,19 @@ type Server struct {
 
 	eventSeq atomic.Uint64
 
-	mu             sync.RWMutex
-	running        bool
-	sessions       map[string]*sessionState
-	sessionOrder   []string
-	blocks         map[string]*blockEntry
-	clients        map[string]*clientConn
-	hosts          map[string]protocol.HostConfig
-	tickets        map[string]*streamTicket
-	tunnels        map[string]*tunnelListener
-	pendingReplies map[string]*pendingClientReply
+	pairing *pairingManager
+
+	mu              sync.RWMutex
+	running         bool
+	sessions        map[string]*sessionState
+	sessionOrder    []string
+	blocks          map[string]*blockEntry
+	clients         map[string]*clientConn
+	deviceDataConns map[string]map[io.Closer]struct{}
+	hosts           map[string]protocol.HostConfig
+	tickets         map[string]*streamTicket
+	tunnels         map[string]*tunnelListener
+	pendingReplies  map[string]*pendingClientReply
 }
 
 // New constructs a Weft Server with the provided options. Call Start or Serve to listen.
@@ -96,19 +99,21 @@ func New(opts Options) (*Server, error) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
-		opts:           opts,
-		stateDir:       stateDir,
-		cfgMgr:         cfgMgr,
-		ctx:            ctx,
-		cancel:         cancel,
-		doneCh:         make(chan struct{}),
-		sessions:       make(map[string]*sessionState),
-		blocks:         make(map[string]*blockEntry),
-		clients:        make(map[string]*clientConn),
-		hosts:          make(map[string]protocol.HostConfig),
-		tickets:        make(map[string]*streamTicket),
-		tunnels:        make(map[string]*tunnelListener),
-		pendingReplies: make(map[string]*pendingClientReply),
+		opts:            opts,
+		stateDir:        stateDir,
+		cfgMgr:          cfgMgr,
+		pairing:         newPairingManager(stateDir),
+		ctx:             ctx,
+		cancel:          cancel,
+		doneCh:          make(chan struct{}),
+		sessions:        make(map[string]*sessionState),
+		blocks:          make(map[string]*blockEntry),
+		clients:         make(map[string]*clientConn),
+		deviceDataConns: make(map[string]map[io.Closer]struct{}),
+		hosts:           make(map[string]protocol.HostConfig),
+		tickets:         make(map[string]*streamTicket),
+		tunnels:         make(map[string]*tunnelListener),
+		pendingReplies:  make(map[string]*pendingClientReply),
 	}
 	s.loadHosts()
 	return s, nil
@@ -190,6 +195,9 @@ func (s *Server) Start(ctx context.Context) error {
 					return
 				case <-ticker.C:
 					s.gcExpiredTickets()
+					if s.pairing != nil && s.pairing.gcExpired() {
+						s.publishEvent(protocol.Event{Type: protocol.EventPairingClosed})
+					}
 				}
 			}
 		}()
@@ -446,11 +454,25 @@ func (s *Server) handleRawStream(ctx context.Context, rwc io.ReadWriteCloser, tr
 			return
 		}
 		dc := newBufferedDataConn(br, rwc)
-		if s.opts.Token != "" && transport == "tcp" && hs.Token != s.opts.Token {
-			_ = dc.WriteFrame(protocol.FrameError, []byte("invalid authentication token"))
-			_ = dc.Close()
-			return
+		var deviceID string
+		if transport == "tcp" {
+			tok := strings.TrimSpace(hs.Token)
+			if tok != "" {
+				var ok bool
+				deviceID, ok = s.validateAuthToken(tok)
+				if !ok {
+					_ = dc.WriteFrame(protocol.FrameError, []byte("invalid authentication token"))
+					_ = dc.Close()
+					return
+				}
+			} else if s.opts.Token != "" || !isLoopbackRemoteAddr(remoteAddr) {
+				_ = dc.WriteFrame(protocol.FrameError, []byte("invalid authentication token"))
+				_ = dc.Close()
+				return
+			}
 		}
+		untrack := s.trackDeviceDataConn(deviceID, dc)
+		defer untrack()
 		s.handleDataStream(ctx, dc, hs.Ticket, hs.Protocol)
 		return
 	}
@@ -466,7 +488,7 @@ func (s *Server) handleRawStream(ctx context.Context, rwc io.ReadWriteCloser, tr
 		return protocol.WriteMessage(rwc, m)
 	}, func() {
 		_ = rwc.Close()
-	}, transport, remoteAddr)
+	}, transport, remoteAddr, "")
 }
 
 func readFirstJSONLine(r *bufio.Reader) ([]byte, error) {
@@ -534,6 +556,8 @@ func (s *Server) httpHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc(client.WSPathRPC, s.handleWSRPC)
 	mux.HandleFunc(client.WSPathData, s.handleWSData)
+	mux.HandleFunc("/pair/request", s.handlePairRequest)
+	mux.HandleFunc("/pair/poll", s.handlePairPoll)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		setCORSHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
@@ -555,23 +579,29 @@ func setCORSHeaders(w http.ResponseWriter) {
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 }
 
-func (s *Server) checkHTTPAuth(r *http.Request) bool {
-	if s.opts.Token == "" {
-		return true
-	}
+func extractHTTPAuthToken(r *http.Request) string {
 	if auth := strings.TrimSpace(r.Header.Get("Authorization")); auth != "" {
-		if strings.HasPrefix(auth, "Bearer ") && strings.TrimSpace(strings.TrimPrefix(auth, "Bearer ")) == s.opts.Token {
-			return true
+		if strings.HasPrefix(auth, "Bearer ") {
+			return strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
 		}
 	}
-	if q := strings.TrimSpace(r.URL.Query().Get("token")); q == s.opts.Token {
-		return true
+	return strings.TrimSpace(r.URL.Query().Get("token"))
+}
+
+func (s *Server) checkHTTPAuth(r *http.Request) (string, bool) {
+	tok := extractHTTPAuthToken(r)
+	if tok != "" {
+		return s.validateAuthToken(tok)
 	}
-	return false
+	if s.opts.Token == "" && isLoopbackRemoteAddr(r.RemoteAddr) {
+		return "", true
+	}
+	return "", false
 }
 
 func (s *Server) handleWSRPC(w http.ResponseWriter, r *http.Request) {
-	if !s.checkHTTPAuth(r) {
+	deviceID, ok := s.checkHTTPAuth(r)
+	if !ok {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -593,11 +623,12 @@ func (s *Server) handleWSRPC(w http.ResponseWriter, r *http.Request) {
 		return tr.SendMessage(s.ctx, m)
 	}, func() {
 		_ = tr.Close()
-	}, "ws", r.RemoteAddr)
+	}, "ws", r.RemoteAddr, deviceID)
 }
 
 func (s *Server) handleWSData(w http.ResponseWriter, r *http.Request) {
-	if !s.checkHTTPAuth(r) {
+	deviceID, ok := s.checkHTTPAuth(r)
+	if !ok {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -613,6 +644,9 @@ func (s *Server) handleWSData(w http.ResponseWriter, r *http.Request) {
 	dc := client.NewWebSocketDataConn(wsConn)
 	defer dc.Close()
 
+	untrack := s.trackDeviceDataConn(deviceID, dc)
+	defer untrack()
+
 	s.handleDataStream(s.ctx, dc, ticket, proto)
 }
 
@@ -624,7 +658,7 @@ func (s *Server) serveControlStream(
 	recv func() (*protocol.Message, error),
 	send func(*protocol.Message) error,
 	closeConn func(),
-	transport, remoteAddr string,
+	transport, remoteAddr, deviceID string,
 ) {
 	now := time.Now().UTC()
 	var matcher *config.Matcher
@@ -632,25 +666,38 @@ func (s *Server) serveControlStream(
 		matcher = snap.NewMatcher()
 	}
 
+	connCtx, cancelConn := context.WithCancel(ctx)
+	defer cancelConn()
+
+	principal := &protocol.Principal{ID: "local", Name: "local", Kind: "user"}
+	if deviceID != "" {
+		devName := deviceID
+		if s.pairing != nil {
+			if n := s.pairing.deviceName(deviceID); n != "" {
+				devName = n
+			}
+		}
+		principal = &protocol.Principal{ID: deviceID, Name: devName, Kind: "device"}
+	}
+
 	cc := &clientConn{
 		id:               protocol.NewClientID(),
+		deviceID:         deviceID,
 		attachedSessions: make(map[string]bool),
-		principal:        &protocol.Principal{ID: "local", Name: "local", Kind: "user"},
+		principal:        principal,
 		transport:        transport,
 		remoteAddr:       remoteAddr,
 		connectedAt:      now,
 		lastSeenAt:       now,
-		authed:           transport != "tcp" || s.opts.Token == "",
+		authed:           transport != "tcp" || (s.opts.Token == "" && isLoopbackRemoteAddr(remoteAddr)),
 		sendCh:           make(chan *protocol.Message, 256),
 		matcher:          matcher,
+		cancel:           cancelConn,
 	}
 
 	s.mu.Lock()
 	s.clients[cc.id] = cc
 	s.mu.Unlock()
-
-	connCtx, cancelConn := context.WithCancel(ctx)
-	defer cancelConn()
 
 	// Close underlying connection when server shuts down so blocked Read unblocks immediately.
 	stopWatch := make(chan struct{})
