@@ -6,9 +6,9 @@ import (
 	"strings"
 
 	"github.com/nsgo-dev/nsgo/base/terminal"
-	"github.com/nsgo-dev/terminal-app/pkg/config"
-	"github.com/nsgo-dev/terminal-app/pkg/layout"
-	"github.com/nsgo-dev/terminal-app/pkg/protocol"
+	"github.com/nsgo-dev/weft-app/pkg/config"
+	"github.com/nsgo-dev/weft-app/pkg/layout"
+	"github.com/nsgo-dev/weft-app/pkg/protocol"
 )
 
 // Dispatch executes any Weft action centrally, supporting both canonical Weft action names

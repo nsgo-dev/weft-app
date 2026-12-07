@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"syscall/js"
 
-	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/state"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
 )
 
 func launchOptions() state.Options {

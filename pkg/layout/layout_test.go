@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/nsgo-dev/terminal-app/pkg/protocol"
+	"github.com/nsgo-dev/weft-app/pkg/protocol"
 )
 
 func almostEqual(a, b float64) bool {

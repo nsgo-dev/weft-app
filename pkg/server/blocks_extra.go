@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nsgo-dev/terminal-app/pkg/client"
-	"github.com/nsgo-dev/terminal-app/pkg/protocol"
+	"github.com/nsgo-dev/weft-app/pkg/client"
+	"github.com/nsgo-dev/weft-app/pkg/protocol"
 )
 
 func builtinBlockCreators() []protocol.BlockCreatorInfo {

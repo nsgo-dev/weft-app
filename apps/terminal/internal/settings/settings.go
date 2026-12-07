@@ -8,9 +8,9 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
-	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/i18n"
-	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/state"
-	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/theme"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/i18n"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/theme"
 )
 
 // View renders the multi-category Weft Settings modal dialog.

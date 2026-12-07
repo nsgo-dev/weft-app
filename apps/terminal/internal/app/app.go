@@ -4,14 +4,14 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/ui"
-	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/keyengine"
-	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/palette"
-	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/settings"
-	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/sidebar"
-	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/state"
-	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/tabbar"
-	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/theme"
-	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/workspace"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/keyengine"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/palette"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/settings"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/sidebar"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/tabbar"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/theme"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/workspace"
 )
 
 // NewRoot returns an NSGo root view function configured with opts.

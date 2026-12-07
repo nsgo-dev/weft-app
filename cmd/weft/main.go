@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nsgo-dev/terminal-app/pkg/cli"
-	"github.com/nsgo-dev/terminal-app/pkg/server"
+	"github.com/nsgo-dev/weft-app/pkg/cli"
+	"github.com/nsgo-dev/weft-app/pkg/server"
 )
 
 var (

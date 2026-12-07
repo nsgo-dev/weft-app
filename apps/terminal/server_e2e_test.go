@@ -12,10 +12,10 @@ import (
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
-	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/app"
-	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/state"
-	"github.com/nsgo-dev/terminal-app/pkg/client"
-	"github.com/nsgo-dev/terminal-app/pkg/server"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/app"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
+	"github.com/nsgo-dev/weft-app/pkg/client"
+	"github.com/nsgo-dev/weft-app/pkg/server"
 )
 
 func TestGUIConnectedToLivePersistentServerE2E(t *testing.T) {

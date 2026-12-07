@@ -2,8 +2,8 @@ package state
 
 import (
 	"github.com/nsgo-dev/nsgo/base/terminal"
-	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/i18n"
-	"github.com/nsgo-dev/terminal-app/pkg/config"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/i18n"
+	"github.com/nsgo-dev/weft-app/pkg/config"
 )
 
 // Settings holds the complete Weft Terminal configuration model.

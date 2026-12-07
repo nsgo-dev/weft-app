@@ -16,9 +16,9 @@ import (
 	"unicode"
 
 	"github.com/nsgo-dev/nsgo/base/terminal"
-	"github.com/nsgo-dev/terminal-app/pkg/client"
-	"github.com/nsgo-dev/terminal-app/pkg/osc"
-	"github.com/nsgo-dev/terminal-app/pkg/protocol"
+	"github.com/nsgo-dev/weft-app/pkg/client"
+	"github.com/nsgo-dev/weft-app/pkg/osc"
+	"github.com/nsgo-dev/weft-app/pkg/protocol"
 )
 
 const (

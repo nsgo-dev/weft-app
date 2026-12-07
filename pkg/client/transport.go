@@ -15,7 +15,7 @@ import (
 	"sync"
 
 	"github.com/coder/websocket"
-	"github.com/nsgo-dev/terminal-app/pkg/protocol"
+	"github.com/nsgo-dev/weft-app/pkg/protocol"
 )
 
 // Transport wire paths and handshake constants shared with pkg/server.

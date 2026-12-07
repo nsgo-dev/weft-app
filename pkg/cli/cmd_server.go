@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nsgo-dev/terminal-app/pkg/client"
-	"github.com/nsgo-dev/terminal-app/pkg/config"
-	"github.com/nsgo-dev/terminal-app/pkg/protocol"
+	"github.com/nsgo-dev/weft-app/pkg/client"
+	"github.com/nsgo-dev/weft-app/pkg/config"
+	"github.com/nsgo-dev/weft-app/pkg/protocol"
 )
 
 func (s *runState) defaultConfigPath() string {

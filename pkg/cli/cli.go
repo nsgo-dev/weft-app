@@ -15,8 +15,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/nsgo-dev/terminal-app/pkg/client"
-	"github.com/nsgo-dev/terminal-app/pkg/protocol"
+	"github.com/nsgo-dev/weft-app/pkg/client"
+	"github.com/nsgo-dev/weft-app/pkg/protocol"
 )
 
 // APIRevision identifies the Weft control protocol revision spoken by this CLI.

@@ -6,8 +6,8 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
-	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/state"
-	"github.com/nsgo-dev/terminal-app/pkg/protocol"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
+	"github.com/nsgo-dev/weft-app/pkg/protocol"
 )
 
 // View renders the top Weft tab bar & toolbar: sidebar toggle, horizontal scrollable

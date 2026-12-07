@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nsgo-dev/nsgo/base/terminal"
-	"github.com/nsgo-dev/terminal-app/pkg/protocol"
+	"github.com/nsgo-dev/weft-app/pkg/protocol"
 )
 
 // BlockCallbacks routes terminal emulator events back to the Store.

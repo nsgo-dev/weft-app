@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nsgo-dev/terminal-app/pkg/protocol"
+	"github.com/nsgo-dev/weft-app/pkg/protocol"
 )
 
 // MaxBufferSize bounds the accumulated payload of a single OSC sequence (64 KiB)

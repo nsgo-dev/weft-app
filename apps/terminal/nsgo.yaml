@@ -6,7 +6,7 @@ icon:
   png: assets/Icon.png
 
 release:
-  github: nsgo-dev/terminal-app
+  github: nsgo-dev/weft-app
 
 apple:
   info:

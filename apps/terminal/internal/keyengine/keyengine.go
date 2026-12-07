@@ -5,9 +5,9 @@ import (
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
-	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/state"
-	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/theme"
-	"github.com/nsgo-dev/terminal-app/pkg/config"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/theme"
+	"github.com/nsgo-dev/weft-app/pkg/config"
 )
 
 // Binder hooks NSGo keyboard shortcuts dynamically from config.Matcher.PassKeys()

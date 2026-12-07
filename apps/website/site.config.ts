@@ -1,6 +1,6 @@
 import { defineSite } from 'nsgo-website/config';
 
-const repo = 'https://github.com/nsgo-dev/terminal-app';
+const repo = 'https://github.com/nsgo-dev/weft-app';
 
 const luaSnippet = `-- ~/.config/weft/init.lua
 -- Chord keymaps (tmux-style prefix)

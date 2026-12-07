@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nsgo-dev/terminal-app/pkg/config"
-	"github.com/nsgo-dev/terminal-app/pkg/layout"
-	"github.com/nsgo-dev/terminal-app/pkg/protocol"
+	"github.com/nsgo-dev/weft-app/pkg/config"
+	"github.com/nsgo-dev/weft-app/pkg/layout"
+	"github.com/nsgo-dev/weft-app/pkg/protocol"
 )
 
 type ticketKind int

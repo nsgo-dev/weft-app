@@ -1,4 +1,4 @@
-module github.com/nsgo-dev/terminal-app
+module github.com/nsgo-dev/weft-app
 
 go 1.27.4
 

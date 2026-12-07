@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nsgo-dev/terminal-app/pkg/cli"
-	"github.com/nsgo-dev/terminal-app/pkg/protocol"
-	"github.com/nsgo-dev/terminal-app/pkg/server"
+	"github.com/nsgo-dev/weft-app/pkg/cli"
+	"github.com/nsgo-dev/weft-app/pkg/protocol"
+	"github.com/nsgo-dev/weft-app/pkg/server"
 )
 
 func runCLI(t *testing.T, ctx context.Context, envMap map[string]string, args ...string) (int, string, string) {
