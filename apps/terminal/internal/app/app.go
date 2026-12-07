@@ -1,6 +1,8 @@
 package app
 
 import (
+	"time"
+
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -16,6 +18,8 @@ import (
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/workspace"
 )
 
+const sidebarSlideDuration = 240 * time.Millisecond
+
 // NewRoot returns an NSGo root view function configured with opts.
 // If onStore is non-nil, it receives the created *state.Store (useful for tests).
 func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope) core.Node {
@@ -25,8 +29,8 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 			winOpts.OnNewWindow = func() {
 				desktop.OpenWindow(cx, desktop.WindowOptions{
 					Title:  "Weft",
-					Width:  1200,
-					Height: 780,
+					Width:  1280,
+					Height: 800,
 				}, NewRoot(opts, nil))
 			}
 		}
@@ -43,10 +47,24 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 			}
 		})
 
-		// Sync initial appearance & desktop unified title bar / menu bar.
+		// Sync AppKit/UIKit native window appearance (so WindowMaterialSidebar & GlassEffect match Weft's theme).
+		cx.Effect(func() {
+			scheme := store.Settings.Get().ColorScheme
+			switch scheme {
+			case "dark":
+				cx.SetAppearance(core.AppearanceDark)
+			case "light":
+				cx.SetAppearance(core.AppearanceLight)
+			default:
+				cx.SetAppearance(core.AppearanceSystem)
+			}
+		})
+
+		// Sync initial appearance, native macOS vibrancy material, hidden titlebar, and menu bar.
 		if desktop.IsAvailable(cx) {
 			desktop.SetTitle(cx, "Weft")
-			desktop.SetTitleBar(cx, desktop.TitleBarHidden, 42)
+			desktop.SetTitleBar(cx, desktop.TitleBarHidden, 44)
+			desktop.SetWindowMaterial(cx, desktop.WindowMaterialSidebar)
 			installMenuBar(cx, store)
 		}
 
@@ -78,29 +96,70 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 			store.SidebarOpen.Set(false)
 		}
 
-		// Smooth native layout animation when toggling the docked desktop sidebar.
-		prevSidebar := core.Untracked(cx, store.SidebarOpen.Get)
+		// Frame-synchronized smooth sidebar reveal [0..1] (matches NSGo ui.SidebarShellInset):
+		// keeps the sidebar mounted during slide so width, card margin, corner radius, and opacity
+		// interpolate fluidly at display refresh rate instead of snapping in/out.
+		initReveal := 0.0
+		if core.Untracked(cx, store.SidebarOpen.Get) && !core.Untracked(cx, isNarrow) {
+			initReveal = 1.0
+		}
+		sidebarReveal := core.NewSignal(cx, initReveal)
+		sidebarMounted := core.NewSignal(cx, initReveal > 0)
+		wasDockedOpen := initReveal > 0
+		var stopSlide func()
 		cx.Effect(func() {
-			open := store.SidebarOpen.Get()
-			if open == prevSidebar {
+			wantDocked := store.SidebarOpen.Get() && !isNarrow()
+			if wantDocked == wasDockedOpen {
 				return
 			}
-			prevSidebar = open
-			if !core.Untracked(cx, isNarrow) {
-				motion.AnimateLayout(cx, motion.SidebarLayoutAnim)
-			}
+			wasDockedOpen = wantDocked
+			cx.Untrack(func() {
+				if stopSlide != nil {
+					stopSlide()
+					stopSlide = nil
+				}
+				to := 0.0
+				if wantDocked {
+					to = 1.0
+					sidebarMounted.Set(true)
+				}
+				from := sidebarReveal.Get()
+				if cx.Env().ReduceMotion() {
+					sidebarReveal.Set(to)
+					sidebarMounted.Set(wantDocked)
+					return
+				}
+				stopSlide = cx.Animate(sidebarSlideDuration, motion.EaseOutExpo, func(p float64) {
+					sidebarReveal.Set(from + (to-from)*p)
+					if p >= 1 && !wantDocked {
+						sidebarMounted.Set(false)
+					}
+				})
+			})
 		})
+
+		hasVibrancy := func() bool {
+			return desktop.IsAvailable(cx) && cx.Env().OS() == core.OSMacOS
+		}
 
 		return core.View{
 			TestID: "weft-root",
 			StyleFunc: func() core.Style {
 				sa := cx.Env().SafeArea()
+				bg := store.Palette().WindowBG
+				if hasVibrancy() {
+					// Transparent over NSVisualEffectView WindowMaterialSidebar so macOS vibrancy shines through.
+					bg = core.RGBA(0x000000, 0.08)
+					if !store.Palette().Dark {
+						bg = core.RGBA(0xffffff, 0.12)
+					}
+				}
 				return core.Style{
 					Width:      core.Pct(100),
 					Height:     core.Pct(100),
 					Position:   core.Relative,
 					Overflow:   core.Hidden,
-					Background: store.Palette().WindowBG,
+					Background: bg,
 					Padding:    core.Edges{Top: sa.Top, Bottom: sa.Bottom},
 				}
 			},
@@ -124,24 +183,83 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 								Position:   core.Relative,
 							},
 							Children: []core.Node{
-								// Docked sidebar on wide viewports (animates smoothly with AnimateLayout)
+								// Smoothly sliding docked sidebar slot over macOS vibrancy chrome
 								core.Show{
-									When: func() bool { return store.SidebarOpen.Get() && !isNarrow() },
+									When: sidebarMounted.Get,
 									Then: func(cx *core.Scope) core.Node {
-										return sidebar.View{Store: store, Overlay: false}
+										return core.View{
+											StyleFunc: func() core.Style {
+												rev := sidebarReveal.Get()
+												w := store.SidebarWidth.Get()
+												if w < 180 {
+													w = 244
+												}
+												return core.Style{
+													Width:      core.Pt(core.Points(w * rev)),
+													Height:     core.Pct(100),
+													FlexShrink: core.NoShrink,
+													Overflow:   core.Hidden,
+													Opacity:    core.Alpha(float32(min(1, rev*1.25))),
+												}
+											},
+											Children: []core.Node{
+												core.View{
+													StyleFunc: func() core.Style {
+														rev := sidebarReveal.Get()
+														w := store.SidebarWidth.Get()
+														if w < 180 {
+															w = 244
+														}
+														return core.Style{
+															Width:     core.Pt(core.Points(w)),
+															Height:    core.Pct(100),
+															Transform: core.Transform{TranslateX: core.Points(-(1 - rev) * 24)},
+														}
+													},
+													Children: []core.Node{
+														sidebar.View{Store: store, Overlay: false, Vibrancy: hasVibrancy()},
+													},
+												},
+											},
+										}
 									},
 								},
-								// Main column: TabBar + Workspace
+								// Elevated inset terminal card (macOS 26 SidebarShellInset craft):
+								// smoothly expands edge-to-edge as the sidebar slides away.
 								core.View{
-									Style: core.Style{
-										FlexGrow:   1,
-										FlexShrink: core.Shrink(1),
-										MinWidth:   core.Pt(0),
-										MinHeight:  core.Pt(0),
-										Position:   core.Relative,
+									StyleFunc: func() core.Style {
+										p := store.Palette()
+										rev := sidebarReveal.Get()
+										inset := core.Points(6 * rev)
+										radius := core.Points(12 * rev)
+										s := core.Style{
+											FlexGrow:     1,
+											FlexShrink:   core.Shrink(1),
+											MinWidth:     core.Pt(0),
+											MinHeight:    core.Pt(0),
+											Position:     core.Relative,
+											Overflow:     core.Hidden,
+											Background:   p.TermBG,
+											Margin:       core.Edges{Top: inset, Right: inset, Bottom: inset, Left: 0},
+											CornerRadius: radius,
+											BorderCurve:  core.BorderCurveContinuous,
+										}
+										if rev > 0.02 {
+											a := float32(rev)
+											s.BorderWidth = 1
+											s.BorderColor = core.RGBA(0xffffff, 0.09*a)
+											if !p.Dark {
+												s.BorderColor = core.RGBA(0x000000, 0.09*a)
+											}
+											s.Shadows = []core.BoxShadow{
+												{Color: core.RGBA(0x000000, 0.34*a), Offset: core.Point{Y: 4}, Blur: 18, Spread: -2},
+												{Color: core.RGBA(0x000000, 0.18*a), Offset: core.Point{Y: 1}, Blur: 3},
+											}
+										}
+										return s
 									},
 									Children: []core.Node{
-										tabbar.View{Store: store},
+										tabbar.View{Store: store, SidebarReveal: sidebarReveal.Get},
 										workspace.View{Store: store},
 									},
 								},
@@ -149,7 +267,7 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 								core.Presence{
 									When: func() bool { return store.SidebarOpen.Get() && isNarrow() },
 									Then: func(cx *core.Scope) core.Node {
-										return sidebar.View{Store: store, Overlay: true}
+										return sidebar.View{Store: store, Overlay: true, Vibrancy: false}
 									},
 								},
 							},
@@ -198,10 +316,11 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 									AlignItems:      core.AlignCenter,
 									Gap:             8,
 									Padding:         core.Symmetric(8, 14),
-									CornerRadius:    10,
+									CornerRadius:    12,
 									BorderCurve:     core.BorderCurveContinuous,
 									Background:      p.GlassBG,
-									BackdropFilters: []core.Filter{core.Blur(20)},
+									BackdropFilters: []core.Filter{core.Blur(22)},
+									GlassEffect:     core.GlassRegular,
 									BorderWidth:     1,
 									BorderColor:     p.Border,
 									Shadows:         motion.CardShadows(p.Dark),

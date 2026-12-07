@@ -85,6 +85,7 @@ func (m Modal) renderOpen(cx *core.Scope) core.Node {
 						Overflow:        core.Hidden,
 						Background:      p.GlassBG,
 						BackdropFilters: []core.Filter{core.Blur(28)},
+						GlassEffect:     core.GlassRegular,
 						BorderWidth:     1,
 						BorderColor:     p.Border,
 						Shadows:         motion.ModalShadows(p.Dark),
@@ -576,12 +577,32 @@ func (m Modal) renderPairedDevices(status *protocol.PairingStatus, p theme.Chrom
 							},
 						},
 					},
-					ui.Button{
-						TestID:  "pair-revoke-" + dev.DeviceID,
-						Text:    tr.RevokeDevice,
-						Variant: ui.ButtonDanger,
-						OnPress: func() {
+					core.View{
+						TestID: "pair-revoke-" + dev.DeviceID,
+						Label:  tr.RevokeDevice,
+						OnPress: func(core.PressEvent) {
 							store.RevokePairedDevice(dev.DeviceID)
+						},
+						Style: core.Style{
+							Height:         core.Pt(28),
+							Padding:        core.Symmetric(0, 11),
+							CornerRadius:   7,
+							BorderCurve:    core.BorderCurveContinuous,
+							AlignItems:     core.AlignCenter,
+							JustifyContent: core.JustifyCenter,
+							Background:     theme.WithAlpha(p.StatusError, 0.14),
+							BorderWidth:    1,
+							BorderColor:    theme.WithAlpha(p.StatusError, 0.36),
+							Cursor:         core.CursorPointer,
+							Transition:     motion.FastTransition,
+							Hover:          &core.Style{Background: theme.WithAlpha(p.StatusError, 0.24)},
+							Active:         motion.PressScale(),
+						},
+						Children: []core.Node{
+							core.Text{
+								Content: tr.RevokeDevice,
+								Style:   core.Style{FontSize: 11.5, FontWeight: ui.Semibold, Color: p.StatusError},
+							},
 						},
 					},
 				},

@@ -23,6 +23,29 @@ func (v View) Render(cx *core.Scope) core.Node {
 	wsRef := &core.Ref{}
 	wsSize := core.NewSignal(cx, core.Size{Width: 1000, Height: 700})
 
+	// Trigger native spring spatial layout animation whenever splits, zoom, or floating count change.
+	layoutSig := func() string {
+		store.Rev.Get()
+		w := store.ActiveWindow()
+		if w == nil || w.Layout == nil {
+			return ""
+		}
+		cnt := 0
+		if w.Layout.Tiled != nil && w.Layout.Tiled.Tree != nil {
+			cnt = len(w.Layout.Tiled.Tree.BlockOrder())
+		}
+		return fmt.Sprintf("%s:%d:%s:%d", w.WindowID, cnt, w.Layout.ZoomedBlockID, len(w.Layout.Floating))
+	}
+	prevSig := core.Untracked(cx, layoutSig)
+	cx.Effect(func() {
+		sig := layoutSig()
+		if sig == prevSig {
+			return
+		}
+		prevSig = sig
+		motion.AnimateLayout(cx, motion.SplitLayoutAnim)
+	})
+
 	return core.View{
 		Ref:    wsRef,
 		TestID: "workspace",
@@ -39,8 +62,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 				MinHeight:  core.Pt(0),
 				Position:   core.Relative,
 				Overflow:   core.Hidden,
-				Background: store.Palette().CanvasBG,
-				Padding:    core.All(6),
+				Background: store.Palette().TermBG,
 			}
 		},
 		Children: []core.Node{
@@ -217,12 +239,12 @@ func renderNode(cx *core.Scope, store *state.Store, windowID string, n *layout.N
 	}
 
 	dividerCursor := core.CursorRowResize
-	dividerStyle := core.Style{Height: core.Pt(7), FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
-	barStyle := core.Style{Height: core.Pt(2), Width: core.Pt(44), CornerRadius: 1, Transition: motion.FastTransition}
+	dividerStyle := core.Style{Height: core.Pt(5), FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
+	barStyle := core.Style{Height: core.Pt(1), Width: core.Pct(100), Transition: motion.FastTransition}
 	if isRow {
 		dividerCursor = core.CursorColResize
-		dividerStyle = core.Style{Width: core.Pt(7), FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
-		barStyle = core.Style{Width: core.Pt(2), Height: core.Pt(44), CornerRadius: 1, Transition: motion.FastTransition}
+		dividerStyle = core.Style{Width: core.Pt(5), FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
+		barStyle = core.Style{Width: core.Pt(1), Height: core.Pct(100), Transition: motion.FastTransition}
 	}
 	dividerStyle.Cursor = dividerCursor
 
@@ -290,12 +312,11 @@ func renderNode(cx *core.Scope, store *state.Store, windowID string, n *layout.N
 						StyleFunc: func() core.Style {
 							p := store.Palette()
 							if dragging.Get() {
-								return core.Style{Background: p.Accent, Opacity: core.Alpha(1)}
+								return core.Style{Background: p.Accent}
 							}
 							return core.Style{
-								Background: p.Border,
-								Opacity:    core.Alpha(0.35),
-								Hover:      &core.Style{Background: p.Accent, Opacity: core.Alpha(1)},
+								Background: p.Hairline,
+								Hover:      &core.Style{Background: p.Accent},
 							}
 						},
 					},

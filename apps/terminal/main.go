@@ -12,5 +12,6 @@ func main() {
 		app.NewRoot(opts, nil),
 		nsgo.WindowSize(1280, 800),
 		nsgo.Appearance(core.AppearanceDark),
+		nsgo.WindowMaterial(core.WindowMaterialSidebar),
 	)
 }

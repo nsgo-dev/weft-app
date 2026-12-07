@@ -44,6 +44,22 @@ var (
 			DampingRatio: 0.88,
 		},
 	}
+
+	SplitLayoutAnim = core.LayoutAnimation{
+		Create: &core.LayoutTransition{
+			Curve:    core.LayoutEaseInEaseOut,
+			Duration: 170 * time.Millisecond,
+		},
+		Update: &core.LayoutTransition{
+			Curve:        core.LayoutSpring,
+			Response:     240 * time.Millisecond,
+			DampingRatio: 0.86,
+		},
+		Delete: &core.LayoutTransition{
+			Curve:    core.LayoutEaseInEaseOut,
+			Duration: 130 * time.Millisecond,
+		},
+	}
 )
 
 // GPU MotionSpecs for modals, drawers, floating bars, toasts, and pulsing status dots.

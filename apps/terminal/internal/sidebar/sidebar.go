@@ -14,12 +14,13 @@ import (
 	"github.com/nsgo-dev/weft-app/pkg/protocol"
 )
 
-// View renders the Weft sidebar: Host header with unified macOS traffic-light clearance,
-// animated Sessions/Activity segmented switcher, filter input, collapsible session/tab groups
-// with pulsing OSC 7501 status indicators, and footer.
+// View renders the minimalist macOS-vibrancy Weft sidebar:
+// uncluttered traffic-light header, translucent segmented switcher with Follow spring,
+// borderless search pill, and clean persistent session/tab tree with pulsing status dots.
 type View struct {
-	Store   *state.Store
-	Overlay bool
+	Store    *state.Store
+	Overlay  bool
+	Vibrancy bool
 }
 
 func (v View) Render(cx *core.Scope) core.Node {
@@ -40,15 +41,22 @@ func (v View) Render(cx *core.Scope) core.Node {
 			p := store.Palette()
 			w := store.SidebarWidth.Get()
 			if w < 180 {
-				w = 248
+				w = 244
+			}
+			bg := p.SidebarBG
+			if v.Vibrancy && !v.Overlay {
+				// Let native macOS WindowMaterialSidebar vibrancy breathe cleanly underneath.
+				bg = core.RGBA(0, 0)
 			}
 			s := core.Style{
-				Width:        core.Pt(core.Points(w)),
-				Height:       core.Pct(100),
-				FlexShrink:   core.NoShrink,
-				Background:   p.SidebarBG,
-				Borders:      core.Edges{Right: 1},
-				BorderColors: core.EdgeColors{Right: p.Hairline},
+				Width:      core.Pt(core.Points(w)),
+				Height:     core.Pct(100),
+				FlexShrink: core.NoShrink,
+				Background: bg,
+			}
+			if !v.Vibrancy && !v.Overlay {
+				s.Borders = core.Edges{Right: 1}
+				s.BorderColors = core.EdgeColors{Right: p.Hairline}
 			}
 			if v.Overlay {
 				s.Position = core.Absolute
@@ -58,6 +66,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 				s.ZIndex = 60
 				s.Background = p.GlassBG
 				s.BackdropFilters = []core.Filter{core.Blur(28)}
+				s.GlassEffect = core.GlassRegular
 				s.Shadows = motion.ModalShadows(p.Dark)
 				if drawerMotion != nil {
 					s.Animated = drawerMotion.Style()
@@ -69,7 +78,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 			v.renderHostHeader(cx),
 			v.renderModeToggleAndFilter(cx),
 			core.Scroll{
-				Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Padding: core.Symmetric(4, 8)},
+				Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Padding: core.Symmetric(4, 10)},
 				Children: []core.Node{
 					core.Dynamic(func(cx *core.Scope) core.Node {
 						store.Rev.Get()
@@ -107,7 +116,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 							Right:           core.Pt(0),
 							Bottom:          core.Pt(0),
 							Background:      store.Palette().ModalScrim,
-							BackdropFilters: []core.Filter{core.Blur(6)},
+							BackdropFilters: []core.Filter{core.Blur(8)},
 						}
 						if scrimMotion != nil {
 							s.Animated = scrimMotion.Style()
@@ -128,21 +137,19 @@ func (v View) renderHostHeader(cx *core.Scope) core.Node {
 		TestID:  "sidebar-host-header",
 		Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOn},
 		StyleFunc: func() core.Style {
-			p := store.Palette()
-			leftPad := core.Points(12)
+			leftPad := core.Points(14)
 			if desktop.IsAvailable(cx) && !v.Overlay {
 				if tb := desktop.TitleBar(cx); tb.Left > 0 {
-					leftPad = tb.Left + 8
+					// Generous breathing room after macOS traffic lights.
+					leftPad = tb.Left + 12
 				}
 			}
 			return core.Style{
 				Direction:      core.Row,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifySpaceBetween,
-				Height:         core.Pt(42),
+				Height:         core.Pt(46),
 				Padding:        core.Edges{Left: leftPad, Right: 10},
-				Borders:        core.Edges{Bottom: 1},
-				BorderColors:   core.EdgeColors{Bottom: p.Hairline},
 				FlexShrink:     core.NoShrink,
 			}
 		},
@@ -159,7 +166,7 @@ func (v View) renderHostHeader(cx *core.Scope) core.Node {
 							col = p.StatusBlocked
 							pulsing = true
 						}
-						return motion.PulseDot{Color: col, Size: 7, Active: pulsing}
+						return motion.PulseDot{Color: col, Size: 6.5, Active: pulsing}
 					}),
 					core.Text{
 						ContentFunc: func() string {
@@ -231,25 +238,26 @@ func (v View) renderModeToggleAndFilter(cx *core.Scope) core.Node {
 	activityRef := &core.Ref{}
 
 	return core.View{
-		Style: core.Style{Padding: core.Edges{Top: 10, Bottom: 8, Left: 10, Right: 10}, Gap: 8, FlexShrink: core.NoShrink},
+		Style: core.Style{Padding: core.Edges{Top: 2, Bottom: 8, Left: 10, Right: 10}, Gap: 7, FlexShrink: core.NoShrink},
 		Children: []core.Node{
-			// Sessions / Activity segmented pill with smooth Follow sliding indicator
+			// Translucent Apple-style segmented switcher with spring-gliding thumb
 			core.View{
 				StyleFunc: func() core.Style {
 					p := store.Palette()
+					bg := core.RGBA(0xffffff, 0.055)
+					if !p.Dark {
+						bg = core.RGBA(0x000000, 0.05)
+					}
 					return core.Style{
 						Direction:    core.Row,
 						Position:     core.Relative,
-						Padding:      core.All(3),
+						Padding:      core.All(2.5),
 						CornerRadius: 9,
 						BorderCurve:  core.BorderCurveContinuous,
-						Background:   p.InputBG,
-						BorderWidth:  1,
-						BorderColor:  p.Hairline,
+						Background:   bg,
 					}
 				},
 				Children: []core.Node{
-					// Sliding elevated indicator pill following the active segment
 					core.View{
 						PointerEvents: core.PointerEventsNone,
 						Follow: func() *core.Ref {
@@ -261,15 +269,17 @@ func (v View) renderModeToggleAndFilter(cx *core.Scope) core.Node {
 						FollowTransition: motion.FollowTransition,
 						StyleFunc: func() core.Style {
 							p := store.Palette()
+							thumbBG := core.RGBA(0xffffff, 0.11)
+							if !p.Dark {
+								thumbBG = core.RGB(0xffffff)
+							}
 							return core.Style{
 								Position:     core.Absolute,
-								Top:          core.Pt(3),
-								Bottom:       core.Pt(3),
-								CornerRadius: 6.5,
+								Top:          core.Pt(2.5),
+								Bottom:       core.Pt(2.5),
+								CornerRadius: 7,
 								BorderCurve:  core.BorderCurveContinuous,
-								Background:   p.ElevatedBG,
-								BorderWidth:  1,
-								BorderColor:  p.Border,
+								Background:   thumbBG,
 								Shadows:      motion.CardShadows(p.Dark),
 							}
 						},
@@ -282,23 +292,27 @@ func (v View) renderModeToggleAndFilter(cx *core.Scope) core.Node {
 					}),
 				},
 			},
-			// Filter input with smooth focus ring
+			// Borderless frosted search pill (no harsh box outline)
 			core.View{
 				StyleFunc: func() core.Style {
 					p := store.Palette()
+					bg := core.RGBA(0xffffff, 0.045)
+					if !p.Dark {
+						bg = core.RGBA(0x000000, 0.045)
+					}
 					return core.Style{
 						Direction:    core.Row,
 						AlignItems:   core.AlignCenter,
 						Gap:          7,
 						Padding:      core.Symmetric(0, 9),
-						Height:       core.Pt(30),
+						Height:       core.Pt(28),
 						CornerRadius: 8,
 						BorderCurve:  core.BorderCurveContinuous,
-						Background:   p.InputBG,
+						Background:   bg,
 						BorderWidth:  1,
-						BorderColor:  p.Hairline,
+						BorderColor:  core.RGBA(0, 0),
 						Transition:   motion.FastTransition,
-						FocusWithin:  &core.Style{BorderColor: theme.WithAlpha(p.Accent, 0.7)},
+						FocusWithin:  &core.Style{BorderColor: theme.WithAlpha(p.Accent, 0.55), Background: core.RGBA(0xffffff, 0.07)},
 					}
 				},
 				Children: []core.Node{
@@ -308,7 +322,7 @@ func (v View) renderModeToggleAndFilter(cx *core.Scope) core.Node {
 						Placeholder: store.Strings().FilterHint,
 						Value:       store.SidebarFilter.Get,
 						OnChange:    store.SidebarFilter.Set,
-						Style:       core.Style{FlexGrow: 1, Height: core.Pt(26), FontSize: 12},
+						Style:       core.Style{FlexGrow: 1, Height: core.Pt(24), FontSize: 12},
 						StyleFunc: func() core.Style {
 							p := store.Palette()
 							return core.Style{Color: p.Text, PlaceholderColor: p.TextFaint}
@@ -334,8 +348,8 @@ func (v View) tabSegment(ref *core.Ref, tab state.SidebarTab, label, testID stri
 			AlignItems:     core.AlignCenter,
 			JustifyContent: core.JustifyCenter,
 			Gap:            5,
-			Height:         core.Pt(25),
-			CornerRadius:   6.5,
+			Height:         core.Pt(24),
+			CornerRadius:   7,
 			Cursor:         core.CursorPointer,
 			ZIndex:         1,
 		},
@@ -411,7 +425,7 @@ func (v View) renderSessionTree(cx *core.Scope) core.Node {
 			chevIcon = lucide.ChevronRight
 		}
 
-		// Clean section-header session row
+		// Clean quiet section label (Apple Finder / Xcode sidebar rhythm)
 		nodes = append(nodes, core.View{
 			TestID: fmt.Sprintf("sidebar-session-%d", sIdx),
 			OnPress: func(core.PressEvent) {
@@ -421,9 +435,9 @@ func (v View) renderSessionTree(cx *core.Scope) core.Node {
 				Direction:      core.Row,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifySpaceBetween,
-				Height:         core.Pt(28),
-				Padding:        core.Symmetric(0, 8),
-				Margin:         core.Edges{Top: 6, Bottom: 2},
+				Height:         core.Pt(26),
+				Padding:        core.Symmetric(0, 6),
+				Margin:         core.Edges{Top: 8, Bottom: 2},
 				CornerRadius:   7,
 				BorderCurve:    core.BorderCurveContinuous,
 				Background:     core.RGBA(0, 0),
@@ -433,35 +447,29 @@ func (v View) renderSessionTree(cx *core.Scope) core.Node {
 			},
 			Children: []core.Node{
 				core.View{
-					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
+					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 					Children: []core.Node{
 						core.View{
 							OnPress: func(core.PressEvent) {
 								store.ToggleSessionCollapsed(sess.SessionID)
 							},
-							Style: core.Style{Width: core.Pt(16), Height: core.Pt(16), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+							Style: core.Style{Width: core.Pt(14), Height: core.Pt(14), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 							Children: []core.Node{
-								ui.Icon(chevIcon, 12, ui.Fixed(p.TextFaint)),
+								ui.Icon(chevIcon, 11, ui.Fixed(p.TextFaint)),
 							},
 						},
-						ui.Icon(lucide.Layers, 12.5, ui.Fixed(func() core.Color {
-							if isActiveSess {
-								return p.Accent
-							}
-							return p.TextFaint
-						}())),
 						core.Text{
 							Content:  sess.Label,
 							MaxLines: 1,
 							Style: core.Style{
 								FontSize:      11.5,
 								FontWeight:    ui.Semibold,
-								LetterSpacing: 0.1,
+								LetterSpacing: 0.15,
 								Color: func() core.Color {
 									if isActiveSess {
-										return p.Text
+										return p.TextMuted
 									}
-									return p.TextMuted
+									return p.TextFaint
 								}(),
 							},
 						},
@@ -475,15 +483,15 @@ func (v View) renderSessionTree(cx *core.Scope) core.Node {
 						store.Dispatch("client.tab.new", nil)
 					},
 					Style: core.Style{
-						Width:          core.Pt(22),
-						Height:         core.Pt(22),
-						CornerRadius:   6,
-						BorderCurve:    core.BorderCurveContinuous,
+						Width:          core.Pt(20),
+						Height:         core.Pt(20),
+						CornerRadius:   5,
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifyCenter,
+						Opacity:        core.Alpha(0.55),
 						Cursor:         core.CursorPointer,
 						Transition:     motion.FastTransition,
-						Hover:          &core.Style{Background: p.HoverBG},
+						Hover:          &core.Style{Background: p.HoverBG, Opacity: core.Alpha(1)},
 						Active:         motion.PressScale(),
 					},
 					Children: []core.Node{
@@ -497,7 +505,7 @@ func (v View) renderSessionTree(cx *core.Scope) core.Node {
 			continue
 		}
 
-		// Inline window/tab items under session
+		// Borderless translucent Apple sidebar selection rows (zero box-in-box clutter)
 		for wIdx, w := range visibleWindows {
 			w := w
 			isActiveWin := isActiveSess && sess.ActiveWindowID == w.WindowID
@@ -515,11 +523,9 @@ func (v View) renderSessionTree(cx *core.Scope) core.Node {
 				indicators = append(indicators, core.View{
 					TestID: fmt.Sprintf("sidebar-status-%s", ws.State),
 					Style: core.Style{
-						Padding:      core.Symmetric(2, 6),
+						Padding:      core.Symmetric(1.5, 6),
 						CornerRadius: 9,
-						Background:   theme.WithAlpha(sc, 0.14),
-						BorderWidth:  1,
-						BorderColor:  theme.WithAlpha(sc, 0.24),
+						Background:   theme.WithAlpha(sc, 0.15),
 					},
 					Children: []core.Node{
 						core.Text{
@@ -551,77 +557,30 @@ func (v View) renderSessionTree(cx *core.Scope) core.Node {
 				dotColor = p.Accent
 			}
 
+			activeRowBG := core.RGBA(0xffffff, 0.095)
+			if !p.Dark {
+				activeRowBG = core.RGBA(0x000000, 0.07)
+			}
+
 			rowStyle := core.Style{
 				Direction:      core.Row,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifySpaceBetween,
-				Height:         core.Pt(32),
-				Padding:        core.Edges{Left: 12, Right: 10},
-				Margin:         core.Edges{Top: 1, Left: 6},
+				Height:         core.Pt(31),
+				Padding:        core.Edges{Left: 10, Right: 9},
+				Margin:         core.Edges{Top: 1},
 				CornerRadius:   8,
 				BorderCurve:    core.BorderCurveContinuous,
-				Position:       core.Relative,
 				Cursor:         core.CursorPointer,
 				Transition:     motion.HoverTransition,
 				Hover:          &core.Style{Background: p.HoverBG},
 				Active:         motion.PressScale(),
 			}
 			if isActiveWin {
-				rowStyle.Background = p.ElevatedBG
-				rowStyle.BorderWidth = 1
-				rowStyle.BorderColor = p.Border
-				rowStyle.Shadows = motion.CardShadows(p.Dark)
+				rowStyle.Background = activeRowBG
 			} else {
 				rowStyle.Background = core.RGBA(0, 0)
 			}
-
-			var rowChildren []core.Node
-			if isActiveWin {
-				rowChildren = append(rowChildren, core.View{
-					PointerEvents: core.PointerEventsNone,
-					Style: core.Style{
-						Position:     core.Absolute,
-						Left:         core.Pt(0),
-						Top:          core.Pt(7),
-						Bottom:       core.Pt(7),
-						Width:        core.Pt(3),
-						CornerRadius: 2,
-						Background:   p.Accent,
-					},
-				})
-			}
-
-			rowChildren = append(rowChildren,
-				core.View{
-					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
-					Children: []core.Node{
-						motion.PulseDot{Color: dotColor, Size: 6.5, Active: pulsing},
-						core.Text{
-							Content:  w.Label,
-							MaxLines: 1,
-							Style: core.Style{
-								FontSize: 12.5,
-								FontWeight: func() core.FontWeight {
-									if isActiveWin {
-										return ui.Medium
-									}
-									return ui.Regular
-								}(),
-								Color: func() core.Color {
-									if isActiveWin {
-										return p.Text
-									}
-									return p.TextMuted
-								}(),
-							},
-						},
-					},
-				},
-				core.View{
-					Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, FlexShrink: core.NoShrink},
-					Children: indicators,
-				},
-			)
 
 			nodes = append(nodes, core.View{
 				TestID: fmt.Sprintf("sidebar-tab-%d-%d", sIdx, wIdx),
@@ -631,8 +590,38 @@ func (v View) renderSessionTree(cx *core.Scope) core.Node {
 						store.SidebarOpen.Set(false)
 					}
 				},
-				Style:    rowStyle,
-				Children: rowChildren,
+				Style: rowStyle,
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
+						Children: []core.Node{
+							motion.PulseDot{Color: dotColor, Size: 6.5, Active: pulsing},
+							core.Text{
+								Content:  w.Label,
+								MaxLines: 1,
+								Style: core.Style{
+									FontSize: 12.5,
+									FontWeight: func() core.FontWeight {
+										if isActiveWin {
+											return ui.Medium
+										}
+										return ui.Regular
+									}(),
+									Color: func() core.Color {
+										if isActiveWin {
+											return p.Text
+										}
+										return p.TextMuted
+									}(),
+								},
+							},
+						},
+					},
+					core.View{
+						Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, FlexShrink: core.NoShrink},
+						Children: indicators,
+					},
+				},
 			})
 		}
 	}
@@ -672,6 +661,10 @@ func (v View) renderActivityList(cx *core.Scope) core.Node {
 		if subtitle == "" {
 			subtitle = it.SessionLabel + " · " + it.WindowLabel
 		}
+		cardBG := core.RGBA(0xffffff, 0.045)
+		if !p.Dark {
+			cardBG = core.RGBA(0x000000, 0.04)
+		}
 		nodes = append(nodes, core.View{
 			TestID: fmt.Sprintf("activity-item-%d", i),
 			OnPress: func(core.PressEvent) {
@@ -682,16 +675,14 @@ func (v View) renderActivityList(cx *core.Scope) core.Node {
 			},
 			Style: core.Style{
 				Padding:      core.Symmetric(8, 10),
-				Margin:       core.Edges{Bottom: 6},
+				Margin:       core.Edges{Bottom: 5},
 				CornerRadius: 9,
 				BorderCurve:  core.BorderCurveContinuous,
-				Background:   p.SurfaceBG,
-				BorderWidth:  1,
-				BorderColor:  p.Hairline,
-				Gap:          4,
+				Background:   cardBG,
+				Gap:          3,
 				Cursor:       core.CursorPointer,
 				Transition:   motion.HoverTransition,
-				Hover:        &core.Style{Background: p.HoverBG, BorderColor: p.Border},
+				Hover:        &core.Style{Background: p.HoverBG},
 				Active:       motion.PressScale(),
 			},
 			Children: []core.Node{
@@ -771,19 +762,14 @@ func (v View) renderFooter(cx *core.Scope) core.Node {
 	store := v.Store
 	tr := store.Strings()
 	return core.View{
-		StyleFunc: func() core.Style {
-			p := store.Palette()
-			return core.Style{
-				Direction:      core.Row,
-				AlignItems:     core.AlignCenter,
-				JustifyContent: core.JustifySpaceBetween,
-				Height:         core.Pt(42),
-				Padding:        core.Symmetric(0, 10),
-				Gap:            6,
-				Borders:        core.Edges{Top: 1},
-				BorderColors:   core.EdgeColors{Top: p.Hairline},
-				FlexShrink:     core.NoShrink,
-			}
+		Style: core.Style{
+			Direction:      core.Row,
+			AlignItems:     core.AlignCenter,
+			JustifyContent: core.JustifySpaceBetween,
+			Height:         core.Pt(42),
+			Padding:        core.Symmetric(0, 10),
+			Gap:            6,
+			FlexShrink:     core.NoShrink,
 		},
 		Children: []core.Node{
 			core.View{
@@ -800,7 +786,7 @@ func (v View) renderFooter(cx *core.Scope) core.Node {
 						AlignItems:   core.AlignCenter,
 						Gap:          7,
 						Height:       core.Pt(28),
-						Padding:      core.Symmetric(0, 9),
+						Padding:      core.Symmetric(0, 8),
 						CornerRadius: 7,
 						BorderCurve:  core.BorderCurveContinuous,
 						Cursor:       core.CursorPointer,
@@ -811,7 +797,7 @@ func (v View) renderFooter(cx *core.Scope) core.Node {
 				},
 				Children: []core.Node{
 					ui.Icon(lucide.Plus, 13.5, func() core.Color { return store.Palette().Accent }),
-					ui.Text(tr.NewSession, 12, ui.Medium, func() core.Color { return store.Palette().Text }),
+					ui.Text(tr.NewSession, 12, ui.Medium, func() core.Color { return store.Palette().TextMuted }),
 				},
 			},
 			core.View{

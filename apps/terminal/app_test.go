@@ -372,7 +372,9 @@ func TestVisualAcceptanceDesktop(t *testing.T) {
 		a.Screenshot(name)
 	}
 
-	// 1. Multi-pane workspace with live OSC 7501 agent statuses
+	// 1. Multi-pane workspace with live OSC 7501 agent statuses & macOS vibrancy sidebar
+	a.Press("id:toolbar-new-tab")
+	a.Press("id:tab-0")
 	a.Press("id:toolbar-split-right")
 	a.Press("id:toolbar-split-down")
 	win := store.ActiveWindow()
@@ -386,20 +388,36 @@ func TestVisualAcceptanceDesktop(t *testing.T) {
 		store.Blocks[blocks[2]].Terminal.Feed([]byte("\x1b[33mwaiting for approval:\x1b[0m run migration?\r\n"))
 		store.UpdateBlockStatus(blocks[2], protocol.ProgramStatus{State: protocol.ProgramStateBlocked, Message: "Approval needed"})
 	})
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(260 * time.Millisecond)
 	save("01_workspace_splits_status")
 
-	// 2. Command Palette open
+	// 1b. Verify REAL sidebar slide animation: step animation clock to mid-slide (65ms) and collapsed (300ms)
+	a.Press("id:toolbar-sidebar-toggle")
+	a.Advance(65 * time.Millisecond)
+	time.Sleep(40 * time.Millisecond)
+	save("01b_sidebar_mid_slide")
+	a.Advance(240 * time.Millisecond)
+	time.Sleep(40 * time.Millisecond)
+	save("01c_sidebar_collapsed")
+	a.Press("id:toolbar-sidebar-toggle")
+	a.Advance(300 * time.Millisecond)
+	time.Sleep(40 * time.Millisecond)
+
+	// 2. Command Palette open (with icons, Ghostty theme swatches & keyboard footer)
 	a.Press("id:toolbar-palette")
 	a.Type("id:palette-input", "theme")
+	time.Sleep(240 * time.Millisecond)
 	save("02_command_palette")
 	a.Key("escape")
+	time.Sleep(180 * time.Millisecond)
 
-	// 3. Settings dialog on Themes page
+	// 3. Settings dialog on Themes page (2-column visual mini-terminal gallery)
 	a.Press("id:toolbar-settings")
 	a.Press("id:settings-cat-themes")
+	time.Sleep(240 * time.Millisecond)
 	save("03_settings_themes")
 	a.Key("escape")
+	time.Sleep(180 * time.Millisecond)
 
 	// 4. Desktop QR Pairing modal
 	scopeRun(a, store, func() {
@@ -431,6 +449,7 @@ func TestVisualAcceptanceDesktop(t *testing.T) {
 	a.Press("id:tabbar-pair")
 	a.Find("id:pair-modal")
 	a.Find("id:pair-qr")
+	time.Sleep(240 * time.Millisecond)
 	save("04_pair_device_qr")
 }
 
