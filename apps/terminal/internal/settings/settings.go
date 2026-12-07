@@ -79,6 +79,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 						Overflow:        core.Hidden,
 						Background:      p.GlassBG,
 						BackdropFilters: []core.Filter{core.Blur(28)},
+						GlassEffect:     core.GlassRegular,
 						BorderWidth:     1,
 						BorderColor:     p.Border,
 						Shadows:         motion.ModalShadows(p.Dark),
@@ -359,81 +360,122 @@ func (v View) renderThemes(cx *core.Scope, query *core.Signal[string]) core.Node
 					}
 				}
 
-				var rows []core.Node
-				for _, name := range names {
-					name := name
-					th := theme.ResolveTerminalTheme(name, store.IsDark())
-					isActive := name == activeName
-					testID := "theme-option-" + strings.ToLower(strings.ReplaceAll(name, " ", "-"))
+				// 2-column visual mini-terminal gallery cards
+				var gridRows []core.Node
+				for i := 0; i < len(names); i += 2 {
+					var pair []core.Node
+					for j := i; j < i+2 && j < len(names); j++ {
+						name := names[j]
+						th := theme.ResolveTerminalTheme(name, store.IsDark())
+						isActive := name == activeName
+						testID := "theme-option-" + strings.ToLower(strings.ReplaceAll(name, " ", "-"))
 
-					var swatches []core.Node
-					swatchColors := []core.Color{th.Background, th.Foreground, th.Palette[1], th.Palette[2], th.Palette[4], th.Palette[5], th.Palette[6]}
-					for _, c := range swatchColors {
-						swatches = append(swatches, core.View{
-							Style: core.Style{
-								Width:        core.Pt(12),
-								Height:       core.Pt(12),
-								CornerRadius: 3,
-								Background:   c,
-								BorderWidth:  1,
-								BorderColor:  p.Hairline,
+						var dots []core.Node
+						for _, c := range []core.Color{th.Palette[1], th.Palette[2], th.Palette[3], th.Palette[4], th.Palette[5], th.Palette[6]} {
+							dots = append(dots, core.View{
+								Style: core.Style{Width: core.Pt(7), Height: core.Pt(7), CornerRadius: 4, Background: c},
+							})
+						}
+
+						borderCol := p.Hairline
+						borderW := core.Points(1)
+						if isActive {
+							borderCol = p.Accent
+							borderW = 1.5
+						}
+
+						pair = append(pair, core.View{
+							TestID: testID,
+							OnPress: func(core.PressEvent) {
+								store.Dispatch("client.theme.change", map[string]any{"theme": name})
 							},
-						})
-					}
-
-					rows = append(rows, core.View{
-						TestID: testID,
-						OnPress: func(core.PressEvent) {
-							store.Dispatch("client.theme.change", map[string]any{"theme": name})
-						},
-						Style: core.Style{
-							Direction:      core.Row,
-							AlignItems:     core.AlignCenter,
-							JustifyContent: core.JustifySpaceBetween,
-							Height:         core.Pt(36),
-							Padding:        core.Symmetric(0, 10),
-							Margin:         core.Edges{Bottom: 4},
-							CornerRadius:   7,
-							Background: func() core.Color {
-								if isActive {
-									return p.ActiveBG
-								}
-								return p.SurfaceBG
-							}(),
-							BorderWidth: 1,
-							BorderColor: func() core.Color {
-								if isActive {
-									return p.Accent
-								}
-								return p.Hairline
-							}(),
-							Cursor: core.CursorPointer,
-							Hover:  &core.Style{Background: p.HoverBG},
-						},
-						Children: []core.Node{
-							core.View{
-								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
-								Children: []core.Node{
-									core.Text{
-										Content: name,
-										Style:   core.Style{FontSize: 12, FontWeight: ui.Medium, Color: p.Text},
+							Style: core.Style{
+								FlexGrow:     1,
+								FlexBasis:    core.Pt(0),
+								CornerRadius: 11,
+								BorderCurve:  core.BorderCurveContinuous,
+								Overflow:     core.Hidden,
+								Background:   p.SurfaceBG,
+								BorderWidth:  borderW,
+								BorderColor:  borderCol,
+								Cursor:       core.CursorPointer,
+								Transition:   motion.HoverTransition,
+								Hover:        &core.Style{BorderColor: p.Border},
+								Active:       motion.PressScale(),
+							},
+							Children: []core.Node{
+								// Live miniature terminal canvas preview
+								core.View{
+									Style: core.Style{
+										Background:   th.Background,
+										Padding:      core.All(10),
+										Gap:          5,
+										Borders:      core.Edges{Bottom: 1},
+										BorderColors: core.EdgeColors{Bottom: p.Hairline},
 									},
-									core.Show{
-										When: func() bool { return isActive },
-										Then: func(*core.Scope) core.Node {
-											return ui.Icon(lucide.Check, 13, ui.Fixed(p.Accent))
+									Children: []core.Node{
+										core.View{
+											Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4},
+											Children: []core.Node{
+												core.View{Style: core.Style{Width: core.Pt(6), Height: core.Pt(6), CornerRadius: 3, Background: th.Palette[1]}},
+												core.View{Style: core.Style{Width: core.Pt(6), Height: core.Pt(6), CornerRadius: 3, Background: th.Palette[3]}},
+												core.View{Style: core.Style{Width: core.Pt(6), Height: core.Pt(6), CornerRadius: 3, Background: th.Palette[2]}},
+											},
+										},
+										core.View{
+											Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
+											Children: []core.Node{
+												core.Text{Content: "weft", Style: core.Style{FontSize: 10, FontFamily: ui.Mono, FontWeight: ui.Bold, Color: th.Palette[2]}},
+												core.Text{Content: "~/app", Style: core.Style{FontSize: 10, FontFamily: ui.Mono, Color: th.Palette[4]}},
+												core.Text{Content: "$ go test", Style: core.Style{FontSize: 10, FontFamily: ui.Mono, Color: th.Foreground}},
+											},
+										},
+									},
+								},
+								// Card footer: theme name + active check + palette dots
+								core.View{
+									Style: core.Style{
+										Direction:      core.Row,
+										AlignItems:     core.AlignCenter,
+										JustifyContent: core.JustifySpaceBetween,
+										Padding:        core.Symmetric(8, 10),
+										Gap:            6,
+									},
+									Children: []core.Node{
+										core.View{
+											Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5, FlexGrow: 1, MinWidth: core.Pt(0)},
+											Children: []core.Node{
+												core.Text{
+													Content:  name,
+													MaxLines: 1,
+													Style:    core.Style{FontSize: 11.5, FontWeight: ui.Medium, Color: p.Text},
+												},
+												core.Show{
+													When: func() bool { return isActive },
+													Then: func(*core.Scope) core.Node {
+														return ui.Icon(lucide.Check, 12, ui.Fixed(p.Accent))
+													},
+												},
+											},
+										},
+										core.View{
+											Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 3, FlexShrink: core.NoShrink},
+											Children: dots,
 										},
 									},
 								},
 							},
-							core.View{
-								Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 3},
-								Children: swatches,
-							},
-						},
+						})
+					}
+					if len(pair) == 1 {
+						pair = append(pair, core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0)}})
+					}
+					gridRows = append(gridRows, core.View{
+						Style:    core.Style{Direction: core.Row, Gap: 10, Margin: core.Edges{Bottom: 10}},
+						Children: pair,
 					})
 				}
-				return core.View{Children: rows}
+				return core.View{Children: gridRows}
 			}),
 		},
 	}

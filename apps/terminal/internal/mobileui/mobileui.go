@@ -863,11 +863,21 @@ func (v View) renderDevicesTab(cx *core.Scope, linkInput, codeInput *core.Signal
 
 		if len(saved) == 0 {
 			savedRows = append(savedRows, core.View{
-				Style: core.Style{Padding: core.All(14), AlignItems: core.AlignCenter},
+				Style: core.Style{
+					Padding:      core.Symmetric(22, 16),
+					CornerRadius: 15,
+					BorderCurve:  core.BorderCurveContinuous,
+					Background:   p.SurfaceBG,
+					BorderWidth:  1,
+					BorderColor:  p.Hairline,
+					AlignItems:   core.AlignCenter,
+					Gap:          8,
+				},
 				Children: []core.Node{
+					ui.Icon(lucide.Laptop, 22, ui.Fixed(p.TextFaint)),
 					core.Text{
 						Content: tr.NoPairedDevices,
-						Style:   core.Style{FontSize: 12, Color: p.TextFaint},
+						Style:   core.Style{FontSize: 12.5, Color: p.TextMuted},
 					},
 				},
 			})
@@ -1091,6 +1101,7 @@ func (v View) renderBottomBar(cx *core.Scope) core.Node {
 				Height:          core.Pt(58),
 				Background:      p.GlassBG,
 				BackdropFilters: []core.Filter{core.Blur(24)},
+				GlassEffect:     core.GlassRegular,
 				Borders:         core.Edges{Top: 1},
 				BorderColors:    core.EdgeColors{Top: p.Hairline},
 				FlexShrink:      core.NoShrink,

@@ -42,7 +42,8 @@ func (v View) Render(cx *core.Scope) core.Node {
 	}
 
 	return core.View{
-		TestID: paneTestID,
+		TestID:  paneTestID,
+		MatchID: "pane-" + v.BlockID,
 		OnPressDown: func(core.PressEvent) {
 			if !v.IsFocused {
 				store.FocusBlock(v.BlockID)
@@ -51,21 +52,16 @@ func (v View) Render(cx *core.Scope) core.Node {
 		StyleFunc: func() core.Style {
 			p := store.Palette()
 			st := store.Settings.Get()
-			borderColor := p.Hairline
-			var shadows []core.BoxShadow
-			if v.IsFocused && st.ActivePaneBorder && (v.MultiPane || v.IsFloating) {
-				borderColor = p.PaneBorder
-				shadows = motion.CardShadows(p.Dark)
-			}
 			op := core.Alpha(1)
 			if !v.IsFocused && st.InactivePaneDimming && v.MultiPane && !v.IsFloating {
-				op = core.Alpha(0.84)
+				op = core.Alpha(0.76)
 			}
-			radius := core.Points(10)
-			borderW := core.Points(1)
-			if v.IsFloating {
-				radius = 0
-				borderW = 0
+			// Edge-to-edge minimalist panes: subtle top accent bar on focused multi-pane, no heavy outer box.
+			var topBorder core.Points
+			var topColor core.Color
+			if v.IsFocused && st.ActivePaneBorder && v.MultiPane && !v.IsFloating {
+				topBorder = 2
+				topColor = p.Accent
 			}
 			return core.Style{
 				FlexGrow:     1,
@@ -75,11 +71,8 @@ func (v View) Render(cx *core.Scope) core.Node {
 				Position:     core.Relative,
 				Overflow:     core.Hidden,
 				Background:   p.TermBG,
-				BorderWidth:  borderW,
-				BorderColor:  borderColor,
-				CornerRadius: radius,
-				BorderCurve:  core.BorderCurveContinuous,
-				Shadows:      shadows,
+				Borders:      core.Edges{Top: topBorder},
+				BorderColors: core.EdgeColors{Top: topColor},
 				Opacity:      op,
 				Transition:   motion.PaneTransition,
 			}
@@ -195,23 +188,26 @@ func (v View) Render(cx *core.Scope) core.Node {
 
 func (v View) renderHeader(cx *core.Scope, blk *state.BlockState) core.Node {
 	store := v.Store
+	headerHovered := core.NewSignal(cx, false)
 	return core.View{
 		TestID: "pane-header-" + v.BlockID,
+		OnMouseEnter: func(core.MouseEvent) {
+			headerHovered.Set(true)
+		},
+		OnMouseLeave: func(core.MouseEvent) {
+			headerHovered.Set(false)
+		},
 		StyleFunc: func() core.Style {
 			p := store.Palette()
-			bg := ui.Mix(p.TermBG, p.ToolbarBG, 0.55)
-			if v.IsFocused {
-				bg = ui.Mix(p.TermBG, p.Accent, 0.055)
-			}
 			return core.Style{
 				Direction:      core.Row,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifySpaceBetween,
-				Height:         core.Pt(30),
+				Height:         core.Pt(26),
 				Padding:        core.Symmetric(0, 10),
 				Gap:            8,
 				FlexShrink:     core.NoShrink,
-				Background:     bg,
+				Background:     p.TermBG,
 				Borders:        core.Edges{Bottom: 1},
 				BorderColors:   core.EdgeColors{Bottom: p.Hairline},
 				Transition:     motion.FastTransition,
@@ -315,16 +311,21 @@ func (v View) renderHeader(cx *core.Scope, blk *state.BlockState) core.Node {
 					},
 				},
 			},
-			// Right: restrained micro-actions (fade up on hover)
+			// Right: quiet micro-actions — hidden at rest, fade in cleanly on pane header hover
 			core.View{
-				Style: core.Style{
-					Direction:  core.Row,
-					AlignItems: core.AlignCenter,
-					Gap:        2,
-					FlexShrink: core.NoShrink,
-					Opacity:    core.Alpha(0.45),
-					Transition: motion.HoverTransition,
-					Hover:      &core.Style{Opacity: core.Alpha(1)},
+				StyleFunc: func() core.Style {
+					op := core.Alpha(0)
+					if headerHovered.Get() {
+						op = core.Alpha(1)
+					}
+					return core.Style{
+						Direction:  core.Row,
+						AlignItems: core.AlignCenter,
+						Gap:        2,
+						FlexShrink: core.NoShrink,
+						Opacity:    op,
+						Transition: motion.HoverTransition,
+					}
 				},
 				Children: []core.Node{
 					microBtn(store, lucide.Columns2, store.Strings().SplitRight, "pane-split-right-"+v.BlockID, func() {
