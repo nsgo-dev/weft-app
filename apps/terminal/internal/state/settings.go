@@ -24,6 +24,7 @@ type Settings struct {
 	PaneHeaders                 string // "auto", "always", "never"
 	AutobalanceSplits           bool
 	CompactToolbar              bool
+	ShowStatusBar               bool
 
 	// Terminal
 	FontFamily          string
@@ -69,6 +70,7 @@ func DefaultSettings() Settings {
 		PaneHeaders:                 "auto",
 		AutobalanceSplits:           false,
 		CompactToolbar:              false,
+		ShowStatusBar:               true,
 
 		FontFamily:          "",
 		FontSize:            13,

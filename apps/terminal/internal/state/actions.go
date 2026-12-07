@@ -127,6 +127,31 @@ func (s *Store) Dispatch(action string, args map[string]any) {
 			s.bump()
 		}
 
+	case "client.tab.rename":
+		id := strArg(args, "window_id", "")
+		if id == "" {
+			if w := s.ActiveWindow(); w != nil {
+				id = w.WindowID
+			}
+		}
+		if lbl := strings.TrimSpace(strArg(args, "label", "")); lbl != "" {
+			s.renameTab(id, lbl)
+		} else if id != "" {
+			s.RenamingWindowID.Set(id)
+		}
+
+	case "client.tab.duplicate":
+		s.duplicateTab(strArg(args, "window_id", ""))
+
+	case "client.tab.color":
+		id := strArg(args, "window_id", "")
+		if id == "" {
+			if w := s.ActiveWindow(); w != nil {
+				id = w.WindowID
+			}
+		}
+		s.setTabColor(id, strArg(args, "color", ""))
+
 	// --- Panes / Splits / Floating ---
 	case "pane.split":
 		dir := parseDirection(strArg(args, "direction", "right"))
@@ -160,6 +185,32 @@ func (s *Store) Dispatch(action string, args map[string]any) {
 
 	case "pane.balance":
 		s.balanceSplits()
+
+	case "pane.swap_next":
+		s.swapPane(1)
+
+	case "pane.swap_prev":
+		s.swapPane(-1)
+
+	case "pane.readonly.toggle":
+		s.toggleReadOnly(strArg(args, "block_id", ""))
+
+	case "pane.broadcast.toggle":
+		s.toggleBroadcast()
+
+	case "pane.broadcast.send":
+		if txt := strArg(args, "text", ""); txt != "" {
+			if !strings.HasSuffix(txt, "\r") && !strings.HasSuffix(txt, "\n") {
+				txt += "\r"
+			}
+			n := s.SendInputToActiveOrBroadcast(txt)
+			if n > 0 {
+				s.Notify(fmt.Sprintf("%s · %d", s.Strings().BroadcastActive, n))
+			}
+		}
+
+	case "layout.preset":
+		s.applyLayoutPreset(strArg(args, "preset", "2-columns"))
 
 	case "pane.zoom":
 		s.toggleZoom(strArg(args, "block_id", ""))
@@ -263,8 +314,53 @@ func (s *Store) Dispatch(action string, args map[string]any) {
 		if open {
 			s.SettingsOpen.Set(false)
 			s.PairModalOpen.Set(false)
+			s.SnippetsOpen.Set(false)
+			s.QuickSelectOpen.Set(false)
 		}
 		s.PaletteOpen.Set(open)
+
+	case "client.snippets.toggle":
+		open := !s.SnippetsOpen.Get()
+		if open {
+			s.PaletteOpen.Set(false)
+			s.SettingsOpen.Set(false)
+			s.PairModalOpen.Set(false)
+			s.QuickSelectOpen.Set(false)
+		}
+		s.SnippetsOpen.Set(open)
+
+	case "client.quick_select.toggle":
+		open := !s.QuickSelectOpen.Get()
+		if open {
+			s.PaletteOpen.Set(false)
+			s.SettingsOpen.Set(false)
+			s.PairModalOpen.Set(false)
+			s.SnippetsOpen.Set(false)
+		}
+		s.QuickSelectOpen.Set(open)
+
+	case "client.inspector.toggle":
+		s.InspectorOpen.Update(func(v bool) bool { return !v })
+
+	case "client.statusbar.toggle":
+		s.UpdateSettings(func(st *Settings) {
+			st.ShowStatusBar = !st.ShowStatusBar
+		})
+
+	case "pane.scrollback.copy":
+		if txt := s.ActiveScrollbackText(); txt != "" {
+			if s.cx != nil {
+				s.cx.SetClipboard(txt)
+			}
+			s.Notify(s.Strings().CopiedText)
+		}
+
+	case "pane.scrollback.export":
+		if path, err := s.ExportActiveScrollback(); err == nil {
+			s.Notify(s.Strings().TranscriptExported + ": " + path)
+		} else {
+			s.Notify("Export failed: " + err.Error())
+		}
 
 	case "client.settings", "ui.settings.open":
 		open := !s.SettingsOpen.Get()
@@ -275,6 +371,8 @@ func (s *Store) Dispatch(action string, args map[string]any) {
 		if open {
 			s.PaletteOpen.Set(false)
 			s.PairModalOpen.Set(false)
+			s.SnippetsOpen.Set(false)
+			s.QuickSelectOpen.Set(false)
 		}
 		s.SettingsOpen.Set(open)
 

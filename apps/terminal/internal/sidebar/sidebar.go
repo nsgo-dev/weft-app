@@ -551,9 +551,14 @@ func (v View) renderSessionTree(cx *core.Scope) core.Node {
 			}
 
 			dotColor := p.TextFaint
+			if w.ColorTag != "" {
+				if tc, ok := theme.TagColor(w.ColorTag); ok {
+					dotColor = tc
+				}
+			}
 			if hasStatus {
 				dotColor = p.StatusColor(ws.State)
-			} else if isActiveWin {
+			} else if w.ColorTag == "" && isActiveWin {
 				dotColor = p.Accent
 			}
 
@@ -589,6 +594,30 @@ func (v View) renderSessionTree(cx *core.Scope) core.Node {
 					if v.Overlay {
 						store.SidebarOpen.Set(false)
 					}
+				},
+				OnContextMenu: func(ev core.ContextMenuEvent) {
+					if !desktop.IsAvailable(cx) {
+						return
+					}
+					tr := store.Strings()
+					desktop.PopupMenu(cx, []desktop.MenuItem{
+						{Label: tr.Rename, OnSelect: func() {
+							store.SelectWindow(sess.SessionID, w.WindowID)
+							store.RenamingWindowID.Set(w.WindowID)
+						}},
+						{Label: tr.DuplicateTab, OnSelect: func() {
+							store.SelectWindow(sess.SessionID, w.WindowID)
+							store.Dispatch("client.tab.duplicate", map[string]any{"window_id": w.WindowID})
+						}},
+						{Label: tr.Mute, Checked: w.Muted, OnSelect: func() {
+							store.Dispatch("client.tab.mute", map[string]any{"window_id": w.WindowID})
+						}},
+						{Separator: true},
+						{Label: tr.Close, OnSelect: func() {
+							store.SelectWindow(sess.SessionID, w.WindowID)
+							store.Dispatch("client.tab.close", map[string]any{"window_id": w.WindowID})
+						}},
+					}, ev.PagePosition, nil)
 				},
 				Style: rowStyle,
 				Children: []core.Node{

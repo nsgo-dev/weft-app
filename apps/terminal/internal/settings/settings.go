@@ -299,6 +299,9 @@ func (v View) renderInterface(cx *core.Scope) core.Node {
 			toggleRow(store, tr.CompactToolbar, "setting-compact-toolbar",
 				func() bool { return store.Settings.Get().CompactToolbar },
 				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.CompactToolbar = on }) }),
+			toggleRow(store, tr.ShowStatusBar, "setting-status-bar",
+				func() bool { return store.Settings.Get().ShowStatusBar },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.ShowStatusBar = on }) }),
 		},
 	}
 }

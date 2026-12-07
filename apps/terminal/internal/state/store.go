@@ -78,16 +78,19 @@ type BlockState struct {
 	FindQuery    string
 	SearchStatus terminal.SearchStatus
 	CopyMode     CopyModeState
+	ReadOnly     bool
 	CreatedAt    time.Time
 }
 
 // WindowState represents one tab/window inside a session.
 type WindowState struct {
-	WindowID string
-	Label    string
-	Unread   bool
-	Muted    bool
-	Layout   *layout.WindowLayout
+	WindowID  string
+	Label     string
+	Unread    bool
+	Muted     bool
+	Broadcast bool
+	ColorTag  string // "", "blue", "green", "amber", "rose", "purple", "cyan"
+	Layout    *layout.WindowLayout
 }
 
 // SessionState represents one Weft session containing tabs/windows.
@@ -159,6 +162,14 @@ type Store struct {
 	MobilePairError *core.Signal[string]
 	PairedHosts     *core.Signal[[]SavedPairedHost]
 
+	// Mainstream flagship terminal drawers, overlays, snippets & inline rename
+	SnippetsOpen      *core.Signal[bool]
+	QuickSelectOpen   *core.Signal[bool]
+	InspectorOpen     *core.Signal[bool]
+	Snippets          *core.Signal[[]Snippet]
+	RenamingWindowID  *core.Signal[string]
+	RenamingSessionID *core.Signal[string]
+
 	// Structured domain state (mutated on UI thread, notifications via Rev/StatusRev)
 	Sessions          []*SessionState
 	Blocks            map[string]*BlockState
@@ -168,10 +179,11 @@ type Store struct {
 	FocusHistory      []string
 
 	// Config & Keymap engine
-	configMgr      *config.Manager
-	matcher        *config.Matcher
-	persistedHosts *core.Persisted[[]SavedPairedHost]
-	pairCancel     context.CancelFunc
+	configMgr         *config.Manager
+	matcher           *config.Matcher
+	persistedHosts    *core.Persisted[[]SavedPairedHost]
+	persistedSnippets *core.Persisted[[]Snippet]
+	pairCancel        context.CancelFunc
 
 	sessionSeq int
 	tabSeq     int
@@ -183,6 +195,11 @@ type Store struct {
 func NewStore(cx *core.Scope, opts Options) *Store {
 	persistedHosts := core.NewPersisted[[]SavedPairedHost](cx, "weft.paired_hosts", nil, core.PersistOptions{Version: 1})
 	savedHosts := append([]SavedPairedHost(nil), persistedHosts.GetUntracked()...)
+	persistedSnippets := core.NewPersisted[[]Snippet](cx, "weft.snippets", DefaultSnippets(), core.PersistOptions{Version: 1})
+	savedSnippets := append([]Snippet(nil), persistedSnippets.GetUntracked()...)
+	if len(savedSnippets) == 0 {
+		savedSnippets = DefaultSnippets()
+	}
 
 	s := &Store{
 		cx:                cx,
@@ -216,8 +233,15 @@ func NewStore(cx *core.Scope, opts Options) *Store {
 		MobilePairCode:  core.NewSignal(cx, ""),
 		MobilePairHost:  core.NewSignal(cx, ""),
 		MobilePairError: core.NewSignal(cx, ""),
-		PairedHosts:     core.NewSignalFunc(cx, savedHosts, nil),
-		persistedHosts:  persistedHosts,
+		PairedHosts:       core.NewSignalFunc(cx, savedHosts, nil),
+		persistedHosts:    persistedHosts,
+		SnippetsOpen:      core.NewSignal(cx, false),
+		QuickSelectOpen:   core.NewSignal(cx, false),
+		InspectorOpen:     core.NewSignal(cx, false),
+		Snippets:          core.NewSignalFunc(cx, savedSnippets, nil),
+		persistedSnippets: persistedSnippets,
+		RenamingWindowID:  core.NewSignal(cx, ""),
+		RenamingSessionID: core.NewSignal(cx, ""),
 
 		Blocks:            make(map[string]*BlockState),
 		CollapsedSessions: make(map[string]bool),
@@ -321,7 +345,14 @@ func enrichDefaultChords(snap *config.Snapshot, apple bool) *config.Snapshot {
 		{key: "ctrl+a z", action: "pane.zoom", title: "Zoom Pane"},
 		{key: "ctrl+a x", action: "pane.close", title: "Close Pane"},
 		{key: "ctrl+a b", action: "pane.balance", title: "Balance Splits"},
+		{key: "ctrl+a s", action: "pane.swap_next", title: "Swap Pane"},
 		{key: "ctrl+a f", action: "pane.float", title: "Float Pane"},
+		{key: "ctrl+a r", action: "pane.readonly.toggle", title: "Toggle Read-Only Lock"},
+		{key: "ctrl+a B", action: "pane.broadcast.toggle", title: "Toggle Broadcast Input"},
+		{key: "shift+mod+s", action: "client.snippets.toggle", title: "Snippets"},
+		{key: "shift+mod+o", action: "client.quick_select.toggle", title: "Quick Select"},
+		{key: "alt+mod+i", action: "client.inspector.toggle", title: "Terminal Inspector"},
+		{key: "alt+shift+mod+i", action: "pane.broadcast.toggle", title: "Broadcast Input"},
 		{key: "ctrl+a c", action: "client.tab.new", title: "New Tab"},
 		{key: "ctrl+a n", action: "client.tab.next", title: "Next Tab"},
 		{key: "ctrl+a p", action: "client.tab.previous", title: "Previous Tab"},
@@ -1237,5 +1268,7 @@ func (s *Store) SyncMatcherHUD() {
 
 // HasModalOpen reports whether Palette, Settings, or Pair Device modal is open.
 func (s *Store) HasModalOpen() bool {
-	return s.PaletteOpen.Get() || s.SettingsOpen.Get() || s.PairModalOpen.Get()
+	return s.PaletteOpen.Get() || s.SettingsOpen.Get() || s.PairModalOpen.Get() ||
+		s.SnippetsOpen.Get() || s.QuickSelectOpen.Get() ||
+		s.RenamingWindowID.Get() != "" || s.RenamingSessionID.Get() != ""
 }

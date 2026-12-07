@@ -199,6 +199,54 @@ type Strings struct {
 	PairingExpired    string
 	RegenerateQR      string
 	DemoShell         string
+
+	// Mainstream flagship terminal features
+	Snippets            string
+	GroupSnippets       string
+	GroupLayouts        string
+	NewSnippet          string
+	SnippetTitle        string
+	SnippetCommand      string
+	SnippetTag          string
+	SnippetAutoRun      string
+	SnippetInsertOnly   string
+	RunNow              string
+	InsertCmd           string
+	SaveSnippet         string
+	SearchSnippets      string
+	NoSnippets          string
+	QuickSelect         string
+	QuickSelectHint     string
+	NoQuickSelect       string
+	OpenURL             string
+	Inspector           string
+	TerminalDimensions  string
+	WorkingDirectory    string
+	RevealInFinder      string
+	CopyScrollback      string
+	ExportTranscript    string
+	TranscriptExported  string
+	BroadcastInput      string
+	BroadcastActive     string
+	BroadcastPlaceholder string
+	StopBroadcast       string
+	ReadOnlyLock        string
+	ReadOnlyUnlock      string
+	PaneLockedBadge     string
+	PaneLockedNotice    string
+	SwapNextPane        string
+	SwapPrevPane        string
+	DuplicateTab        string
+	TabColor            string
+	ColorNone           string
+	LayoutPresets       string
+	LayoutTwoCols       string
+	LayoutMainStack     string
+	LayoutGrid2x2       string
+	LayoutThreeCols     string
+	ShowStatusBar       string
+	DropToInsertPath    string
+	ExtractedLinks      string
 }
 
 var en = Strings{
@@ -374,6 +422,53 @@ var en = Strings{
 	PairingExpired:    "QR code expired",
 	RegenerateQR:      "Refresh QR",
 	DemoShell:         "Demo Shell",
+
+	Snippets:             "Snippets",
+	GroupSnippets:        "Snippets",
+	GroupLayouts:         "Layouts",
+	NewSnippet:           "New Snippet",
+	SnippetTitle:         "Title",
+	SnippetCommand:       "Command",
+	SnippetTag:           "Tag (git, ops, dev…)",
+	SnippetAutoRun:       "Run immediately",
+	SnippetInsertOnly:    "Insert only",
+	RunNow:               "Run",
+	InsertCmd:            "Insert",
+	SaveSnippet:          "Save",
+	SearchSnippets:       "Search snippets & workflows...",
+	NoSnippets:           "No matching snippets",
+	QuickSelect:          "Quick Select",
+	QuickSelectHint:      "Press hint key or click to copy",
+	NoQuickSelect:        "No URLs, paths, or SHAs in recent output",
+	OpenURL:              "Open",
+	Inspector:            "Inspector",
+	TerminalDimensions:   "Dimensions",
+	WorkingDirectory:     "Working Directory",
+	RevealInFinder:       "Reveal",
+	CopyScrollback:       "Copy Scrollback",
+	ExportTranscript:     "Export .txt",
+	TranscriptExported:   "Transcript saved",
+	BroadcastInput:       "Broadcast Input",
+	BroadcastActive:      "BROADCAST",
+	BroadcastPlaceholder: "Broadcast command to all unlocked panes in this tab...",
+	StopBroadcast:        "Stop",
+	ReadOnlyLock:         "Lock Pane (Read-Only)",
+	ReadOnlyUnlock:       "Unlock Pane",
+	PaneLockedBadge:      "Locked",
+	PaneLockedNotice:     "Pane is read-only — unlock to send input",
+	SwapNextPane:         "Swap with Next Pane",
+	SwapPrevPane:         "Swap with Previous Pane",
+	DuplicateTab:         "Duplicate Tab",
+	TabColor:             "Color Tag",
+	ColorNone:            "None",
+	LayoutPresets:        "Layout Presets",
+	LayoutTwoCols:        "2 Columns",
+	LayoutMainStack:      "Main + Stack",
+	LayoutGrid2x2:        "2×2 Grid",
+	LayoutThreeCols:      "3 Columns",
+	ShowStatusBar:        "Status Bar",
+	DropToInsertPath:     "Drop to insert quoted path",
+	ExtractedLinks:       "Detected Links & Paths",
 }
 
 var zh = Strings{
@@ -549,6 +644,53 @@ var zh = Strings{
 	PairingExpired:    "二维码已过期",
 	RegenerateQR:      "刷新二维码",
 	DemoShell:         "演示终端",
+
+	Snippets:             "命令片段",
+	GroupSnippets:        "命令片段",
+	GroupLayouts:         "布局预设",
+	NewSnippet:           "新建片段",
+	SnippetTitle:         "标题",
+	SnippetCommand:       "命令内容",
+	SnippetTag:           "标签 (git, ops, dev…)",
+	SnippetAutoRun:       "立即执行",
+	SnippetInsertOnly:    "仅插入",
+	RunNow:               "执行",
+	InsertCmd:            "插入",
+	SaveSnippet:          "保存",
+	SearchSnippets:       "搜索命令片段与工作流...",
+	NoSnippets:           "没有匹配的命令片段",
+	QuickSelect:          "快选链接与路径",
+	QuickSelectHint:      "按提示键或点击即可复制",
+	NoQuickSelect:        "最近输出中未检测到链接、路径或提交哈希",
+	OpenURL:              "打开",
+	Inspector:            "终端检视器",
+	TerminalDimensions:   "网格尺寸",
+	WorkingDirectory:     "工作目录",
+	RevealInFinder:       "在访达中显示",
+	CopyScrollback:       "复制全部输出",
+	ExportTranscript:     "导出 .txt 日志",
+	TranscriptExported:   "已导出终端日志",
+	BroadcastInput:       "多窗格广播输入",
+	BroadcastActive:      "广播中",
+	BroadcastPlaceholder: "输入命令并回车，同步发送到当前标签所有未锁定窗格...",
+	StopBroadcast:        "停止",
+	ReadOnlyLock:         "锁定窗格（只读）",
+	ReadOnlyUnlock:       "解锁窗格",
+	PaneLockedBadge:      "已锁定",
+	PaneLockedNotice:     "当前窗格已只读锁定，请先解锁再输入",
+	SwapNextPane:         "与下一窗格互换",
+	SwapPrevPane:         "与上一窗格互换",
+	DuplicateTab:         "复制标签",
+	TabColor:             "颜色标签",
+	ColorNone:            "无颜色",
+	LayoutPresets:        "布局预设",
+	LayoutTwoCols:        "双列平分",
+	LayoutMainStack:      "主次堆叠",
+	LayoutGrid2x2:        "四宫格 2×2",
+	LayoutThreeCols:      "三列并排",
+	ShowStatusBar:        "底部状态条",
+	DropToInsertPath:     "松开以插入转义路径",
+	ExtractedLinks:       "检测到的链接与路径",
 }
 
 // Resolve returns the localized Strings for override or the active scope locale.
