@@ -1,0 +1,22 @@
+# Binaries & build artifacts
+bin/
+dist/
+apps/terminal/dist/
+apps/website/dist/
+apps/website/node_modules/
+apps/website/.output/
+apps/website/.vinxi/
+apps/website/.tanstack/
+.nsgo/
+*.exe
+*.app
+*.dmg
+*.AppImage
+
+# OS & Editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.log
+coverage.out

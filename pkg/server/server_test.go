@@ -1,0 +1,471 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/nsgo/base/terminal"
+	"github.com/nsgo-dev/terminal-app/pkg/client"
+	"github.com/nsgo-dev/terminal-app/pkg/protocol"
+)
+
+func startTestServer(t *testing.T, opts Options) *Server {
+	t.Helper()
+	dir := t.TempDir()
+	if opts.SocketPath == "" {
+		// macOS limits Unix domain socket paths to 104 bytes (sun_path),
+		// which long t.TempDir() test names can exceed.
+		sockDir, err := os.MkdirTemp("", "rex-sock-*")
+		if err != nil {
+			t.Fatalf("MkdirTemp sockDir: %v", err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+		opts.SocketPath = filepath.Join(sockDir, "s.sock")
+	}
+	if opts.StateDir == "" {
+		opts.StateDir = dir
+	}
+	if opts.ConfigPath == "" {
+		opts.ConfigPath = filepath.Join(dir, "init.lua")
+	}
+	srv, err := New(opts)
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	if err := srv.Start(context.Background()); err != nil {
+		t.Fatalf("server.Start: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	})
+	return srv
+}
+
+func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", desc)
+}
+
+func TestServerUnixAndMirrorTerminalE2E(t *testing.T) {
+	srv := startTestServer(t, Options{
+		Version: "1.2.3-test",
+		Commit:  "abc123",
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	c, err := client.Dial(ctx, "unix://"+srv.SocketPath(), client.DialOptions{
+		ClientInfo: protocol.ClientInfo{Name: "test-gui", Kind: "gui"},
+		Timeout:    5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("client.Dial unix: %v", err)
+	}
+	defer c.Close()
+
+	// Verify status, version, whoami.
+	st, err := c.ServerStatus(ctx)
+	if err != nil || !st.Running || st.SocketPath != srv.SocketPath() {
+		t.Fatalf("ServerStatus: %+v err=%v", st, err)
+	}
+	ver, err := c.ServerVersion(ctx)
+	if err != nil || ver.Version != "1.2.3-test" {
+		t.Fatalf("ServerVersion: %+v err=%v", ver, err)
+	}
+
+	// Bootstrap creating an initial real PTY shell.
+	boot, err := c.Bootstrap(ctx, client.BootstrapParams{
+		Label:           "main",
+		CreateIfMissing: true,
+		Command:         []string{"/bin/sh"},
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	if boot.Session == nil || len(boot.Session.Windows) != 1 {
+		t.Fatalf("unexpected bootstrap session: %+v", boot.Session)
+	}
+	sessID := boot.Session.SessionID
+	blkID := boot.Session.Windows[0].FocusedBlockID
+	if blkID == "" {
+		t.Fatalf("expected initial focused block ID")
+	}
+
+	// Open real MirrorConn and wire it directly into NSGo base/terminal.New!
+	mc, err := c.OpenMirror(ctx, blkID)
+	if err != nil {
+		t.Fatalf("OpenMirror: %v", err)
+	}
+	defer mc.Close()
+
+	clientTerm, err := terminal.New(terminal.Options{
+		Conn:         mc,
+		ResizeByConn: true,
+	})
+	if err != nil {
+		t.Fatalf("client terminal.New: %v", err)
+	}
+	defer clientTerm.Close()
+
+	// Write a command and verify env vars + output appear cell-for-cell in clientTerm!
+	if err := c.TerminalWrite(ctx, sessID, blkID, []byte("echo REX_OK:$REX_BLOCK:$REX_SESSION\r")); err != nil {
+		t.Fatalf("TerminalWrite: %v", err)
+	}
+
+	expected := "REX_OK:" + blkID + ":" + sessID
+	waitUntil(t, 5*time.Second, "mirror terminal output", func() bool {
+		return strings.Contains(clientTerm.Text(), expected)
+	})
+
+	// Also verify TerminalFormat in plain, ansi, html.
+	plain, err := c.TerminalFormat(ctx, sessID, blkID, client.TerminalFormatParams{Format: "plain", Trim: true})
+	if err != nil || !strings.Contains(plain.Content, expected) {
+		t.Fatalf("TerminalFormat plain: %+v err=%v", plain, err)
+	}
+	ansiRes, err := c.TerminalFormat(ctx, sessID, blkID, client.TerminalFormatParams{Format: "ansi"})
+	if err != nil || !strings.Contains(ansiRes.Content, "REX_OK:"+blkID) || !strings.Contains(ansiRes.Content, "\x1b[") {
+		t.Fatalf("TerminalFormat ansi: %+v err=%v", ansiRes, err)
+	}
+	htmlRes, err := c.TerminalFormat(ctx, sessID, blkID, client.TerminalFormatParams{Format: "html"})
+	if err != nil || !strings.Contains(htmlRes.Content, "<pre") || !strings.Contains(htmlRes.Content, expected) {
+		t.Fatalf("TerminalFormat html: %+v err=%v", htmlRes, err)
+	}
+
+	// Verify resize, size, send_key, clear, reset.
+	if err := c.TerminalResize(ctx, sessID, blkID, 100, 30, 8, 16); err != nil {
+		t.Fatalf("TerminalResize: %v", err)
+	}
+	sz, err := c.TerminalSize(ctx, sessID, blkID)
+	if err != nil || sz.Cols != 100 || sz.Rows != 30 {
+		t.Fatalf("TerminalSize: %+v err=%v", sz, err)
+	}
+	if err := c.TerminalSendKey(ctx, sessID, blkID, "enter"); err != nil {
+		t.Fatalf("TerminalSendKey: %v", err)
+	}
+	if err := c.TerminalClear(ctx, sessID, blkID); err != nil {
+		t.Fatalf("TerminalClear: %v", err)
+	}
+	if err := c.TerminalReset(ctx, sessID, blkID); err != nil {
+		t.Fatalf("TerminalReset: %v", err)
+	}
+}
+
+func TestServerWebSocketAndTCPTokenAuth(t *testing.T) {
+	srv := startTestServer(t, Options{
+		TCPAddr: "127.0.0.1:0",
+		WSAddr:  "127.0.0.1:0",
+		Token:   "secret-token-42",
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// 1. WebSocket without token should fail.
+	if _, err := client.Dial(ctx, "ws://"+srv.WSAddr(), client.DialOptions{Timeout: 2 * time.Second}); err == nil {
+		t.Fatalf("expected unauthorized WebSocket dial without token to fail")
+	}
+
+	// 2. WebSocket with valid token works for RPC + binary Mirror stream!
+	wsClient, err := client.Dial(ctx, "ws://"+srv.WSAddr(), client.DialOptions{
+		Token:   "secret-token-42",
+		Timeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("WebSocket Dial with token: %v", err)
+	}
+	defer wsClient.Close()
+
+	sess, err := wsClient.CreateSession(ctx, client.CreateSessionParams{
+		Label:   "ws-sess",
+		Command: []string{"/bin/sh", "-c", "echo WS_STREAM_OK; sleep 2"},
+	})
+	if err != nil {
+		t.Fatalf("WS CreateSession: %v", err)
+	}
+	blkID := sess.Windows[0].FocusedBlockID
+
+	mc, err := wsClient.OpenMirror(ctx, blkID)
+	if err != nil {
+		t.Fatalf("WS OpenMirror: %v", err)
+	}
+	defer mc.Close()
+
+	term, err := terminal.New(terminal.Options{Conn: mc, ResizeByConn: true})
+	if err != nil {
+		t.Fatalf("terminal.New on WS mirror: %v", err)
+	}
+	defer term.Close()
+
+	waitUntil(t, 5*time.Second, "WS mirror output", func() bool {
+		return strings.Contains(term.Text(), "WS_STREAM_OK")
+	})
+
+	// 3. TCP with wrong token fails on Bootstrap; valid token succeeds.
+	badTCP, err := client.Dial(ctx, "tcp://"+srv.TCPAddr(), client.DialOptions{
+		Token:   "wrong-token",
+		Timeout: 3 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("TCP dial: %v", err)
+	}
+	defer badTCP.Close()
+	if _, err := badTCP.Bootstrap(ctx, client.BootstrapParams{}); err == nil {
+		t.Fatalf("expected TCP bootstrap with wrong token to fail")
+	}
+
+	goodTCP, err := client.Dial(ctx, "tcp://"+srv.TCPAddr(), client.DialOptions{
+		Token:   "secret-token-42",
+		Timeout: 3 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("TCP dial good: %v", err)
+	}
+	defer goodTCP.Close()
+	if _, err := goodTCP.Bootstrap(ctx, client.BootstrapParams{}); err != nil {
+		t.Fatalf("TCP bootstrap with valid token failed: %v", err)
+	}
+}
+
+func TestServerOSCEventsClientPerformHostsAndExtraBlocks(t *testing.T) {
+	srv := startTestServer(t, Options{})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Client 1 with OnClientPerform handler.
+	c1, err := client.Dial(ctx, "unix://"+srv.SocketPath(), client.DialOptions{
+		ClientInfo: protocol.ClientInfo{Name: "gui-1", Kind: "gui"},
+		OnClientPerform: func(req client.ClientPerformRequest) (any, error) {
+			return map[string]any{"handled": req.Action, "url": req.Args["url"]}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("dial c1: %v", err)
+	}
+	defer c1.Close()
+	boot1, err := c1.Bootstrap(ctx, client.BootstrapParams{CreateIfMissing: true, Command: []string{"/bin/sh"}})
+	if err != nil {
+		t.Fatalf("c1 bootstrap: %v", err)
+	}
+	sessID := boot1.Session.SessionID
+	blkID := boot1.Session.Windows[0].FocusedBlockID
+
+	evCh, unsub := c1.SubscribeEvents()
+	defer unsub()
+
+	// Feed OSC 7501 status, OSC 7577 resume record, and OSC 777 notification via block.event.
+	_, err = c1.RawCall(ctx, "block.event", sessID, map[string]any{
+		"block_id": blkID,
+		"event":    "osc",
+		"data": map[string]any{
+			"data": "\x1b]7501;working;building\x07\x1b]7577;cmd=go test;dir=/tmp\x07\x1b]777;notify;Build;Finished\x07",
+		},
+	})
+	if err != nil {
+		t.Fatalf("block.event osc: %v", err)
+	}
+
+	gotStatus, gotNotif := false, false
+	deadline := time.After(3 * time.Second)
+	for !(gotStatus && gotNotif) {
+		select {
+		case ev := <-evCh:
+			if ev.Type == "block.status_changed" {
+				gotStatus = true
+			}
+			if ev.Type == "block.notification" {
+				gotNotif = true
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for OSC events (status=%v notif=%v)", gotStatus, gotNotif)
+		}
+	}
+
+	ps, err := c1.TerminalProgramStatus(ctx, sessID, blkID)
+	if err != nil || ps.State != protocol.ProgramStateWorking || ps.Message != "building" {
+		t.Fatalf("TerminalProgramStatus: %+v err=%v", ps, err)
+	}
+	recs, err := c1.TerminalResumeRecords(ctx, sessID, blkID)
+	if err != nil || len(recs) != 1 || recs[0].Dir != "/tmp" {
+		t.Fatalf("TerminalResumeRecords: %+v err=%v", recs, err)
+	}
+
+	// Client 2 calls ClientPerform targeting Client 1.
+	c2, err := client.Dial(ctx, "unix://"+srv.SocketPath(), client.DialOptions{
+		ClientInfo: protocol.ClientInfo{Name: "cli-2", Kind: "cli"},
+	})
+	if err != nil {
+		t.Fatalf("dial c2: %v", err)
+	}
+	defer c2.Close()
+
+	rawPerf, err := c2.ClientPerform(ctx, boot1.ClientID, sessID, "client.url.open", map[string]any{"url": "https://example.com"})
+	if err != nil {
+		t.Fatalf("ClientPerform: %v", err)
+	}
+	var perfRes map[string]any
+	if err := json.Unmarshal(rawPerf, &perfRes); err != nil || perfRes["handled"] != "client.url.open" {
+		t.Fatalf("unexpected ClientPerform result: %s", string(rawPerf))
+	}
+
+	// Onboarding block create + methods.
+	onb, err := c1.NewBlock(ctx, sessID, client.NewBlockParams{
+		Creator: CreatorOnboarding,
+		Label:   "welcome",
+	})
+	if err != nil || onb.Flavor != "onboarding" {
+		t.Fatalf("NewBlock onboarding: %+v err=%v", onb, err)
+	}
+	rawStep, err := c1.RawCall(ctx, "block.method", sessID, map[string]any{
+		"block_id": onb.BlockID,
+		"method":   "com.superlogical.onboarding.set_step",
+		"params":   map[string]any{"step": "done"},
+	})
+	if err != nil || !strings.Contains(string(rawStep), `"completed":true`) {
+		t.Fatalf("onboarding set_step: %s err=%v", string(rawStep), err)
+	}
+
+	// Hosts persistence.
+	saved, err := c1.PutHost(ctx, protocol.HostConfig{
+		Name:    "prod",
+		Kind:    "ssh",
+		Address: "ssh://ops@prod.example.com",
+	})
+	if err != nil || saved.HostID == "" {
+		t.Fatalf("PutHost: %+v err=%v", saved, err)
+	}
+	hosts, err := c1.ListHosts(ctx)
+	if err != nil || len(hosts) != 1 || hosts[0].Name != "prod" {
+		t.Fatalf("ListHosts: %+v err=%v", hosts, err)
+	}
+	if err := c1.RemoveHost(ctx, saved.HostID); err != nil {
+		t.Fatalf("RemoveHost: %v", err)
+	}
+
+	// API introspection & help.all.
+	docs, err := c1.APIList(ctx)
+	if err != nil || len(docs) < 40 {
+		t.Fatalf("APIList returned %d docs, err=%v", len(docs), err)
+	}
+	doc, err := c1.APIDescribe(ctx, "session.create")
+	if err != nil || doc.Name != "session.create" {
+		t.Fatalf("APIDescribe: %+v err=%v", doc, err)
+	}
+}
+
+func TestServerServeStdio(t *testing.T) {
+	srv := startTestServer(t, Options{})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	c2sR, c2sW := io.Pipe()
+	s2cR, s2cW := io.Pipe()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.ServeStdio(ctx, c2sR, s2cW)
+	}()
+
+	tr := client.NewNDJSONTransport(&pipePairRWC{r: s2cR, w: c2sW})
+	c := client.NewFromTransport(tr, client.DialOptions{Timeout: 3 * time.Second})
+	defer func() {
+		_ = c.Close()
+		_ = c2sR.Close()
+		_ = s2cW.Close()
+		<-done
+	}()
+
+	st, err := c.ServerStatus(ctx)
+	if err != nil || !st.Running {
+		t.Fatalf("ServeStdio ServerStatus: %+v err=%v", st, err)
+	}
+}
+
+type pipePairRWC struct {
+	r *io.PipeReader
+	w *io.PipeWriter
+}
+
+func (p *pipePairRWC) Read(b []byte) (int, error)  { return p.r.Read(b) }
+func (p *pipePairRWC) Write(b []byte) (int, error) { return p.w.Write(b) }
+func (p *pipePairRWC) Close() error {
+	_ = p.w.Close()
+	return p.r.Close()
+}
+
+func TestServerTunnelListenAndDial(t *testing.T) {
+	srv := startTestServer(t, Options{})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Start a local echo TCP server.
+	echoLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen echo: %v", err)
+	}
+	defer echoLn.Close()
+	go func() {
+		for {
+			conn, err := echoLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_, _ = io.Copy(c, c)
+			}(conn)
+		}
+	}()
+
+	c, err := client.Dial(ctx, "unix://"+srv.SocketPath(), client.DialOptions{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer c.Close()
+
+	// Test com.superlogical.tunnel.dial.
+	raw, err := c.RawCall(ctx, "com.superlogical.tunnel.dial", "", map[string]any{
+		"network": "tcp",
+		"address": echoLn.Addr().String(),
+	})
+	if err != nil {
+		t.Fatalf("tunnel.dial: %v", err)
+	}
+	var dialResp struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := json.Unmarshal(raw, &dialResp); err != nil || dialResp.Ticket == "" {
+		t.Fatalf("invalid dial ticket: %s", string(raw))
+	}
+	bs, err := c.OpenByteStream(ctx, dialResp.Ticket)
+	if err != nil {
+		t.Fatalf("OpenByteStream: %v", err)
+	}
+	defer bs.Close()
+
+	msg := "hello-rex-tunnel"
+	if _, err := bs.Write([]byte(msg)); err != nil {
+		t.Fatalf("write tunnel: %v", err)
+	}
+	_ = bs.SendEOF()
+	got, err := io.ReadAll(bs)
+	if err != nil || string(got) != msg {
+		t.Fatalf("tunnel echo mismatch: got=%q err=%v", string(got), err)
+	}
+}

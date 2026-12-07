@@ -1,0 +1,18 @@
+name: Rex
+id: dev.nsgo.rex
+version: 1.0.0
+
+icon:
+  png: assets/Icon.png
+
+release:
+  github: nsgo-dev/terminal-app
+
+apple:
+  info:
+    LSMinimumSystemVersion: "13.0"
+    MinimumOSVersion: "15.0"
+
+build:
+  output: dist
+  targets: [macos_arm64, windows_x64, linux_x64, web]

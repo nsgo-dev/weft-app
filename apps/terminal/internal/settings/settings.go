@@ -1,0 +1,809 @@
+package settings
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/nsgo-dev/nsgo/base/terminal"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
+	"github.com/nsgo-dev/nsgo/ui"
+	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/i18n"
+	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/state"
+	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/theme"
+)
+
+// View renders the multi-category Rex Settings modal dialog.
+type View struct {
+	Store *state.Store
+}
+
+func (v View) Render(cx *core.Scope) core.Node {
+	store := v.Store
+	themeQuery := core.NewSignal(cx, "")
+	hostName := core.NewSignal(cx, "")
+	hostAddr := core.NewSignal(cx, "")
+
+	cx.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways}, func() {
+		store.SettingsOpen.Set(false)
+	})
+
+	return core.View{
+		TestID: "settings-overlay",
+		Style: core.Style{
+			Position:       core.Absolute,
+			Left:           core.Pt(0),
+			Top:            core.Pt(0),
+			Right:          core.Pt(0),
+			Bottom:         core.Pt(0),
+			ZIndex:         100,
+			AlignItems:     core.AlignCenter,
+			JustifyContent: core.JustifyCenter,
+			Padding:        core.All(20),
+		},
+		Children: []core.Node{
+			// Scrim
+			core.View{
+				OnPress: func(core.PressEvent) { store.SettingsOpen.Set(false) },
+				StyleFunc: func() core.Style {
+					return core.Style{
+						Position:   core.Absolute,
+						Left:       core.Pt(0),
+						Top:        core.Pt(0),
+						Right:      core.Pt(0),
+						Bottom:     core.Pt(0),
+						Background: store.Palette().ModalScrim,
+					}
+				},
+			},
+			// Modal dialog
+			core.View{
+				TestID: "settings-modal",
+				StyleFunc: func() core.Style {
+					p := store.Palette()
+					return core.Style{
+						Width:        core.Pct(100),
+						MaxWidth:     core.Pt(780),
+						Height:       core.Pct(100),
+						MaxHeight:    core.Pt(560),
+						CornerRadius: 12,
+						Overflow:     core.Hidden,
+						Background:   p.ElevatedBG,
+						BorderWidth:  1,
+						BorderColor:  p.Border,
+						Shadows: []core.BoxShadow{
+							{Color: theme.WithAlpha(core.RGB(0x000000), 0.44), Offset: core.Point{Y: 16}, Blur: 40},
+						},
+					}
+				},
+				Children: []core.Node{
+					// Header
+					core.View{
+						StyleFunc: func() core.Style {
+							p := store.Palette()
+							return core.Style{
+								Direction:      core.Row,
+								AlignItems:     core.AlignCenter,
+								JustifyContent: core.JustifySpaceBetween,
+								Height:         core.Pt(44),
+								Padding:        core.Symmetric(0, 16),
+								Borders:        core.Edges{Bottom: 1},
+								BorderColors:   core.EdgeColors{Bottom: p.Hairline},
+								FlexShrink:     core.NoShrink,
+							}
+						},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+								Children: []core.Node{
+									ui.Icon(lucide.Settings, 15, func() core.Color { return store.Palette().Accent }),
+									ui.Textf(func() string { return store.Strings().Settings }, 14, ui.Semibold, func() core.Color { return store.Palette().Text }),
+								},
+							},
+							core.View{
+								TestID: "settings-close",
+								Label:  store.Strings().Close,
+								OnPress: func(core.PressEvent) { store.SettingsOpen.Set(false) },
+								StyleFunc: func() core.Style {
+									p := store.Palette()
+									return core.Style{
+										Width:          core.Pt(26),
+										Height:         core.Pt(26),
+										CornerRadius:   6,
+										AlignItems:     core.AlignCenter,
+										JustifyContent: core.JustifyCenter,
+										Cursor:         core.CursorPointer,
+										Hover:          &core.Style{Background: p.HoverBG},
+									}
+								},
+								Children: []core.Node{
+									ui.Icon(lucide.X, 14, func() core.Color { return store.Palette().TextMuted }),
+								},
+							},
+						},
+					},
+					// Body: Left nav + right scrollable content
+					core.View{
+						Style: core.Style{Direction: core.Row, FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0)},
+						Children: []core.Node{
+							v.renderNav(cx),
+							core.Scroll{
+								Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Padding: core.All(18)},
+								Children: []core.Node{
+									core.Dynamic(func(cx *core.Scope) core.Node {
+										cat := store.SettingsCategory.Get()
+										switch cat {
+										case state.SettingsThemes:
+											return v.renderThemes(cx, themeQuery)
+										case state.SettingsTerminal:
+											return v.renderTerminal(cx)
+										case state.SettingsNotifications:
+											return v.renderNotifications(cx)
+										case state.SettingsHosts:
+											return v.renderHosts(cx, hostName, hostAddr)
+										case state.SettingsKeybindings:
+											return v.renderKeybindings(cx)
+										default:
+											return v.renderInterface(cx)
+										}
+									}),
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+func (v View) renderNav(cx *core.Scope) core.Node {
+	store := v.Store
+	type navSpec struct {
+		cat   state.SettingsCategory
+		icon  func() *core.SVG
+		label func() string
+	}
+	items := []navSpec{
+		{state.SettingsInterface, lucide.SlidersHorizontal, func() string { return store.Strings().CatInterface }},
+		{state.SettingsThemes, lucide.Palette, func() string { return store.Strings().CatThemes }},
+		{state.SettingsTerminal, lucide.Terminal, func() string { return store.Strings().CatTerminal }},
+		{state.SettingsNotifications, lucide.Bell, func() string { return store.Strings().CatNotifications }},
+		{state.SettingsHosts, lucide.Server, func() string { return store.Strings().CatHosts }},
+		{state.SettingsKeybindings, lucide.Keyboard, func() string { return store.Strings().CatKeybindings }},
+	}
+
+	var nodes []core.Node
+	for _, it := range items {
+		it := it
+		nodes = append(nodes, core.View{
+			TestID: "settings-cat-" + string(it.cat),
+			OnPress: func(core.PressEvent) {
+				store.SettingsCategory.Set(it.cat)
+			},
+			StyleFunc: func() core.Style {
+				p := store.Palette()
+				active := store.SettingsCategory.Get() == it.cat
+				bg := core.RGBA(0, 0)
+				if active {
+					bg = p.ActiveBG
+				}
+				return core.Style{
+					Direction:    core.Row,
+					AlignItems:   core.AlignCenter,
+					Gap:          8,
+					Height:       core.Pt(32),
+					Padding:      core.Symmetric(0, 10),
+					CornerRadius: 6,
+					Background:   bg,
+					Cursor:       core.CursorPointer,
+					Hover:        &core.Style{Background: p.HoverBG},
+				}
+			},
+			Children: []core.Node{
+				ui.Icon(it.icon, 14, func() core.Color {
+					p := store.Palette()
+					if store.SettingsCategory.Get() == it.cat {
+						return p.Accent
+					}
+					return p.TextMuted
+				}),
+				ui.Textf(it.label, 12, ui.Medium, func() core.Color {
+					p := store.Palette()
+					if store.SettingsCategory.Get() == it.cat {
+						return p.Text
+					}
+					return p.TextMuted
+				}),
+			},
+		})
+	}
+
+	return core.View{
+		StyleFunc: func() core.Style {
+			p := store.Palette()
+			return core.Style{
+				Width:        core.Pt(164),
+				FlexShrink:   core.NoShrink,
+				Padding:      core.All(10),
+				Gap:          2,
+				Background:   p.SidebarBG,
+				Borders:      core.Edges{Right: 1},
+				BorderColors: core.EdgeColors{Right: p.Hairline},
+			}
+		},
+		Children: nodes,
+	}
+}
+
+func (v View) renderInterface(cx *core.Scope) core.Node {
+	store := v.Store
+	tr := store.Strings()
+	return core.View{
+		Style: core.Style{Gap: 12},
+		Children: []core.Node{
+			settingRow(store, tr.ColorScheme, segmentControl(store,
+				func() string { return store.Settings.Get().ColorScheme },
+				func(val string) { store.UpdateSettings(func(st *state.Settings) { st.ColorScheme = val }) },
+				[]segOpt{{"system", tr.SchemeSystem}, {"dark", tr.SchemeDark}, {"light", tr.SchemeLight}},
+			)),
+			settingRow(store, tr.Language, segmentControl(store,
+				func() string { return string(store.Settings.Get().Language) },
+				func(val string) { store.UpdateSettings(func(st *state.Settings) { st.Language = i18n.Lang(val) }) },
+				[]segOpt{{string(i18n.LangAuto), "Auto"}, {string(i18n.LangEN), "EN"}, {string(i18n.LangZH), "中文"}},
+			)),
+			toggleRow(store, tr.TintWithTheme, "setting-tint",
+				func() bool { return store.Settings.Get().TintWithTheme },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.TintWithTheme = on }) }),
+			stepperRow(store, tr.PanePaddingX,
+				func() string { return fmt.Sprintf("%.0f pt", store.Settings.Get().PanePaddingX) },
+				func() { store.UpdateSettings(func(st *state.Settings) { st.PanePaddingX = max(0, st.PanePaddingX-2) }) },
+				func() { store.UpdateSettings(func(st *state.Settings) { st.PanePaddingX = min(32, st.PanePaddingX+2) }) }),
+			stepperRow(store, tr.PanePaddingY,
+				func() string { return fmt.Sprintf("%.0f pt", store.Settings.Get().PanePaddingY) },
+				func() { store.UpdateSettings(func(st *state.Settings) { st.PanePaddingY = max(0, st.PanePaddingY-2) }) },
+				func() { store.UpdateSettings(func(st *state.Settings) { st.PanePaddingY = min(32, st.PanePaddingY+2) }) }),
+			toggleRow(store, tr.FillPaddingProgram, "setting-fill-padding",
+				func() bool { return store.Settings.Get().FillPaddingWithProgramColor },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.FillPaddingWithProgramColor = on }) }),
+			toggleRow(store, tr.ActivePaneBorder, "setting-active-border",
+				func() bool { return store.Settings.Get().ActivePaneBorder },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.ActivePaneBorder = on }) }),
+			toggleRow(store, tr.InactivePaneDimming, "setting-dim-inactive",
+				func() bool { return store.Settings.Get().InactivePaneDimming },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.InactivePaneDimming = on }) }),
+			settingRow(store, tr.PaneHeaders, segmentControl(store,
+				func() string { return store.Settings.Get().PaneHeaders },
+				func(val string) { store.UpdateSettings(func(st *state.Settings) { st.PaneHeaders = val }) },
+				[]segOpt{{"auto", tr.HeaderAuto}, {"always", tr.HeaderAlways}, {"never", tr.HeaderNever}},
+			)),
+			toggleRow(store, tr.AutobalanceSplits, "setting-autobalance",
+				func() bool { return store.Settings.Get().AutobalanceSplits },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.AutobalanceSplits = on }) }),
+			toggleRow(store, tr.CompactToolbar, "setting-compact-toolbar",
+				func() bool { return store.Settings.Get().CompactToolbar },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.CompactToolbar = on }) }),
+		},
+	}
+}
+
+func (v View) renderThemes(cx *core.Scope, query *core.Signal[string]) core.Node {
+	store := v.Store
+	tr := store.Strings()
+	return core.View{
+		Style: core.Style{Gap: 10},
+		Children: []core.Node{
+			core.View{
+				StyleFunc: func() core.Style {
+					p := store.Palette()
+					return core.Style{
+						Direction:    core.Row,
+						AlignItems:   core.AlignCenter,
+						Gap:          8,
+						Height:       core.Pt(34),
+						Padding:      core.Symmetric(0, 12),
+						CornerRadius: 8,
+						Background:   p.SurfaceBG,
+						BorderWidth:  1,
+						BorderColor:  p.Border,
+					}
+				},
+				Children: []core.Node{
+					ui.Icon(lucide.Search, 14, func() core.Color { return store.Palette().TextMuted }),
+					core.Input{
+						TestID:      "settings-theme-search",
+						Placeholder: tr.ThemeSearch,
+						Value:       query.Get,
+						OnChange:    query.Set,
+						StyleFunc: func() core.Style {
+							return core.Style{
+								FlexGrow: 1,
+								FontSize: 13,
+								Color:    store.Palette().Text,
+							}
+						},
+					},
+				},
+			},
+			core.Dynamic(func(cx *core.Scope) core.Node {
+				q := strings.ToLower(strings.TrimSpace(query.Get()))
+				activeName := store.ActiveThemeName()
+				p := store.Palette()
+
+				names := state.PopularThemes
+				if q != "" {
+					all := terminal.GhosttyThemes()
+					names = nil
+					for _, n := range all {
+						if strings.Contains(strings.ToLower(n), q) {
+							names = append(names, n)
+							if len(names) >= 36 {
+								break
+							}
+						}
+					}
+				}
+
+				var rows []core.Node
+				for _, name := range names {
+					name := name
+					th := theme.ResolveTerminalTheme(name, store.IsDark())
+					isActive := name == activeName
+					testID := "theme-option-" + strings.ToLower(strings.ReplaceAll(name, " ", "-"))
+
+					var swatches []core.Node
+					swatchColors := []core.Color{th.Background, th.Foreground, th.Palette[1], th.Palette[2], th.Palette[4], th.Palette[5], th.Palette[6]}
+					for _, c := range swatchColors {
+						swatches = append(swatches, core.View{
+							Style: core.Style{
+								Width:        core.Pt(12),
+								Height:       core.Pt(12),
+								CornerRadius: 3,
+								Background:   c,
+								BorderWidth:  1,
+								BorderColor:  p.Hairline,
+							},
+						})
+					}
+
+					rows = append(rows, core.View{
+						TestID: testID,
+						OnPress: func(core.PressEvent) {
+							store.Dispatch("client.theme.change", map[string]any{"theme": name})
+						},
+						Style: core.Style{
+							Direction:      core.Row,
+							AlignItems:     core.AlignCenter,
+							JustifyContent: core.JustifySpaceBetween,
+							Height:         core.Pt(36),
+							Padding:        core.Symmetric(0, 10),
+							Margin:         core.Edges{Bottom: 4},
+							CornerRadius:   7,
+							Background: func() core.Color {
+								if isActive {
+									return p.ActiveBG
+								}
+								return p.SurfaceBG
+							}(),
+							BorderWidth: 1,
+							BorderColor: func() core.Color {
+								if isActive {
+									return p.Accent
+								}
+								return p.Hairline
+							}(),
+							Cursor: core.CursorPointer,
+							Hover:  &core.Style{Background: p.HoverBG},
+						},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+								Children: []core.Node{
+									core.Text{
+										Content: name,
+										Style:   core.Style{FontSize: 12, FontWeight: ui.Medium, Color: p.Text},
+									},
+									core.Show{
+										When: func() bool { return isActive },
+										Then: func(*core.Scope) core.Node {
+											return ui.Icon(lucide.Check, 13, ui.Fixed(p.Accent))
+										},
+									},
+								},
+							},
+							core.View{
+								Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 3},
+								Children: swatches,
+							},
+						},
+					})
+				}
+				return core.View{Children: rows}
+			}),
+		},
+	}
+}
+
+func (v View) renderTerminal(cx *core.Scope) core.Node {
+	store := v.Store
+	tr := store.Strings()
+	return core.View{
+		Style: core.Style{Gap: 12},
+		Children: []core.Node{
+			settingRow(store, tr.FontFamily, segmentControl(store,
+				func() string { return store.Settings.Get().FontFamily },
+				func(val string) { store.UpdateSettings(func(st *state.Settings) { st.FontFamily = val }) },
+				[]segOpt{{"", "System Mono"}, {"Menlo", "Menlo"}, {"JetBrains Mono", "JetBrains"}},
+			)),
+			stepperRow(store, tr.FontSize,
+				func() string { return fmt.Sprintf("%.0f pt", store.Settings.Get().FontSize) },
+				func() { store.Dispatch("client.font.decrease", nil) },
+				func() { store.Dispatch("client.font.increase", nil) }),
+			settingRow(store, tr.CursorStyle, segmentControl(store,
+				func() string { return store.Settings.Get().CursorStyle },
+				func(val string) { store.UpdateSettings(func(st *state.Settings) { st.CursorStyle = val }) },
+				[]segOpt{{"block", tr.CursorBlock}, {"bar", tr.CursorBar}, {"underline", tr.CursorUnderline}},
+			)),
+			toggleRow(store, tr.CursorBlink, "setting-cursor-blink",
+				func() bool { return store.Settings.Get().CursorBlink },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.CursorBlink = on }) }),
+			stepperRow(store, tr.MinimumContrast,
+				func() string {
+					mc := store.Settings.Get().MinimumContrast
+					if mc <= 0 {
+						return "Off"
+					}
+					return fmt.Sprintf("%.1f", mc)
+				},
+				func() { store.UpdateSettings(func(st *state.Settings) { st.MinimumContrast = max(0, st.MinimumContrast-0.5) }) },
+				func() { store.UpdateSettings(func(st *state.Settings) { st.MinimumContrast = min(21, st.MinimumContrast+0.5) }) }),
+			toggleRow(store, tr.OptionAsMeta, "setting-option-meta",
+				func() bool { return store.Settings.Get().OptionAsMeta },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.OptionAsMeta = on }) }),
+			toggleRow(store, tr.ClipboardRead, "setting-clip-read",
+				func() bool { return store.Settings.Get().AllowClipboardRead },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.AllowClipboardRead = on }) }),
+			toggleRow(store, tr.ClipboardWrite, "setting-clip-write",
+				func() bool { return store.Settings.Get().AllowClipboardWrite },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.AllowClipboardWrite = on }) }),
+			toggleRow(store, tr.NoLinkHighlight, "setting-no-links",
+				func() bool { return store.Settings.Get().NoLinkHighlight },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.NoLinkHighlight = on }) }),
+			stepperRow(store, tr.ScrollbackMB,
+				func() string { return fmt.Sprintf("%d MB", store.Settings.Get().ScrollbackMB) },
+				func() { store.UpdateSettings(func(st *state.Settings) { st.ScrollbackMB = max(1, st.ScrollbackMB-5) }) },
+				func() { store.UpdateSettings(func(st *state.Settings) { st.ScrollbackMB = min(256, st.ScrollbackMB+5) }) }),
+		},
+	}
+}
+
+func (v View) renderNotifications(cx *core.Scope) core.Node {
+	store := v.Store
+	tr := store.Strings()
+	return core.View{
+		Style: core.Style{Gap: 12},
+		Children: []core.Node{
+			toggleRow(store, tr.ShowTabActivity, "setting-tab-activity",
+				func() bool { return store.Settings.Get().ShowTabActivity },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.ShowTabActivity = on }) }),
+			toggleRow(store, tr.SystemNotifications, "setting-sys-notif",
+				func() bool { return store.Settings.Get().ShowSystemNotifications },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.ShowSystemNotifications = on }) }),
+			toggleRow(store, tr.StatusWorking, "setting-st-working",
+				func() bool { return store.Settings.Get().StatusWorking },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.StatusWorking = on }) }),
+			toggleRow(store, tr.StatusBlocked, "setting-st-blocked",
+				func() bool { return store.Settings.Get().StatusBlocked },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.StatusBlocked = on }) }),
+			toggleRow(store, tr.StatusError, "setting-st-error",
+				func() bool { return store.Settings.Get().StatusError },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.StatusError = on }) }),
+			toggleRow(store, tr.StatusDone, "setting-st-done",
+				func() bool { return store.Settings.Get().StatusDone },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.StatusDone = on }) }),
+		},
+	}
+}
+
+func (v View) renderHosts(cx *core.Scope, nameSig, addrSig *core.Signal[string]) core.Node {
+	store := v.Store
+	tr := store.Strings()
+	return core.View{
+		Style: core.Style{Gap: 12},
+		Children: []core.Node{
+			// Add host form
+			core.View{
+				Style: core.Style{Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter},
+				Children: []core.Node{
+					ui.Input{
+						TestID:      "host-name-input",
+						Placeholder: tr.HostName,
+						Value:       nameSig.Get,
+						OnChange:    nameSig.Set,
+						Style:       core.Style{Width: core.Pt(120)},
+					},
+					ui.Input{
+						TestID:      "host-addr-input",
+						Placeholder: tr.HostAddress,
+						Value:       addrSig.Get,
+						OnChange:    addrSig.Set,
+						Style:       core.Style{FlexGrow: 1},
+					},
+					ui.Button{
+						TestID: "host-add-btn",
+						Text:   tr.AddHost,
+						OnPress: func() {
+							store.AddHost(nameSig.Get(), addrSig.Get())
+							nameSig.Set("")
+							addrSig.Set("")
+						},
+					},
+				},
+			},
+			// Host list
+			core.Dynamic(func(cx *core.Scope) core.Node {
+				store.Rev.Get()
+				p := store.Palette()
+				activeID := store.ConnectedHostID.Get()
+				var rows []core.Node
+				for _, h := range store.Hosts {
+					h := h
+					connected := h.HostID == activeID
+					var actions []core.Node
+					if !connected {
+						actions = append(actions, ui.Button{
+							Text:    tr.Connect,
+							Variant: ui.ButtonSecondary,
+							OnPress: func() { store.ConnectHost(h.HostID) },
+						})
+					} else {
+						actions = append(actions, ui.Text(tr.Connected, 11, ui.Semibold, ui.Fixed(p.StatusDone)))
+					}
+					if h.HostID != "local" {
+						actions = append(actions, ui.Button{
+							Text:    tr.Remove,
+							Variant: ui.ButtonDanger,
+							OnPress: func() { store.RemoveHost(h.HostID) },
+						})
+					}
+					rows = append(rows, core.View{
+						Style: core.Style{
+							Direction:      core.Row,
+							AlignItems:     core.AlignCenter,
+							JustifyContent: core.JustifySpaceBetween,
+							Padding:        core.Symmetric(8, 12),
+							Margin:         core.Edges{Bottom: 6},
+							CornerRadius:   8,
+							Background:     p.SurfaceBG,
+							BorderWidth:    1,
+							BorderColor:    p.Hairline,
+						},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{Gap: 2},
+								Children: []core.Node{
+									core.Text{Content: h.Name, Style: core.Style{FontSize: 12, FontWeight: ui.Semibold, Color: p.Text}},
+									core.Text{Content: h.Address, Style: core.Style{FontSize: 11, FontFamily: ui.Mono, Color: p.TextMuted}},
+								},
+							},
+							core.View{
+								Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+								Children: actions,
+							},
+						},
+					})
+				}
+				return core.View{Children: rows}
+			}),
+		},
+	}
+}
+
+func (v View) renderKeybindings(cx *core.Scope) core.Node {
+	store := v.Store
+	tr := store.Strings()
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		st := store.Settings.Get()
+		p := store.Palette()
+		hash := st.ConfigHash
+		if len(hash) > 12 {
+			hash = hash[:12]
+		}
+		if hash == "" {
+			hash = "builtin"
+		}
+
+		var rows []core.Node
+		// Config info + Reload button
+		rows = append(rows, core.View{
+			Style: core.Style{
+				Direction:      core.Row,
+				AlignItems:     core.AlignCenter,
+				JustifyContent: core.JustifySpaceBetween,
+				Padding:        core.All(10),
+				Margin:         core.Edges{Bottom: 10},
+				CornerRadius:   8,
+				Background:     p.SurfaceBG,
+				BorderWidth:    1,
+				BorderColor:    p.Hairline,
+			},
+			Children: []core.Node{
+				core.View{
+					Style: core.Style{Gap: 2, FlexGrow: 1, MinWidth: core.Pt(0)},
+					Children: []core.Node{
+						core.Text{Content: st.ConfigPath, MaxLines: 1, Style: core.Style{FontSize: 11, FontFamily: ui.Mono, Color: p.Text}},
+						core.Text{
+							Content: fmt.Sprintf("%s #%d · %s", tr.ConfigGeneration, st.ConfigGeneration, hash),
+							Style:   core.Style{FontSize: 10, Color: p.TextMuted},
+						},
+					},
+				},
+				ui.Button{
+					TestID:  "settings-reload-config",
+					Text:    tr.ReloadConfig,
+					Variant: ui.ButtonSecondary,
+					Icon:    lucide.RefreshCw,
+					OnPress: func() { store.Dispatch("client.config.reload", nil) },
+				},
+			},
+		})
+
+		for _, b := range st.KeyBindings {
+			mode := b.Mode
+			if mode == "" {
+				mode = "default"
+			}
+			rows = append(rows, core.View{
+				Style: core.Style{
+					Direction:      core.Row,
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifySpaceBetween,
+					Height:         core.Pt(28),
+					Padding:        core.Symmetric(0, 8),
+					Borders:        core.Edges{Bottom: 1},
+					BorderColors:   core.EdgeColors{Bottom: p.Hairline},
+				},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{
+							Padding:      core.Symmetric(2, 6),
+							CornerRadius: 4,
+							Background:   p.InputBG,
+							BorderWidth:  1,
+							BorderColor:  p.Hairline,
+						},
+						Children: []core.Node{
+							core.Text{Content: b.Display, Style: core.Style{FontSize: 11, FontFamily: ui.Mono, Color: p.Accent}},
+						},
+					},
+					core.Text{Content: b.Action, Style: core.Style{FontSize: 11, FontFamily: ui.Mono, Color: p.Text}},
+					core.Text{Content: mode, Style: core.Style{FontSize: 10, Color: p.TextFaint}},
+				},
+			})
+		}
+
+		return core.View{Children: rows}
+	})
+}
+
+type segOpt struct{ val, label string }
+
+func segmentControl(store *state.Store, get func() string, set func(string), opts []segOpt) core.Node {
+	var children []core.Node
+	for _, o := range opts {
+		o := o
+		children = append(children, core.View{
+			OnPress: func(core.PressEvent) { set(o.val) },
+			StyleFunc: func() core.Style {
+				p := store.Palette()
+				active := get() == o.val
+				bg := core.RGBA(0, 0)
+				if active {
+					bg = p.Accent
+				}
+				return core.Style{
+					Padding:      core.Symmetric(4, 10),
+					CornerRadius: 5,
+					Background:   bg,
+					Cursor:       core.CursorPointer,
+				}
+			},
+			Children: []core.Node{
+				core.Text{
+					Content: o.label,
+					Style:   core.Style{FontSize: 11, FontWeight: ui.Medium},
+					StyleFunc: func() core.Style {
+						p := store.Palette()
+						if get() == o.val {
+							return core.Style{Color: p.OnAccent}
+						}
+						return core.Style{Color: p.TextMuted}
+					},
+				},
+			},
+		})
+	}
+	return core.View{
+		StyleFunc: func() core.Style {
+			p := store.Palette()
+			return core.Style{
+				Direction:    core.Row,
+				Padding:      core.All(2),
+				CornerRadius: 7,
+				Background:   p.InputBG,
+				BorderWidth:  1,
+				BorderColor:  p.Hairline,
+			}
+		},
+		Children: children,
+	}
+}
+
+func settingRow(store *state.Store, label string, control core.Node) core.Node {
+	return core.View{
+		StyleFunc: func() core.Style {
+			p := store.Palette()
+			return core.Style{
+				Direction:      core.Row,
+				AlignItems:     core.AlignCenter,
+				JustifyContent: core.JustifySpaceBetween,
+				MinHeight:      core.Pt(32),
+				Padding:        core.Edges{Bottom: 6},
+				Borders:        core.Edges{Bottom: 1},
+				BorderColors:   core.EdgeColors{Bottom: p.Hairline},
+			}
+		},
+		Children: []core.Node{
+			ui.Text(label, 12, ui.Medium, func() core.Color { return store.Palette().Text }),
+			control,
+		},
+	}
+}
+
+func toggleRow(store *state.Store, label, testID string, checked func() bool, onChange func(bool)) core.Node {
+	return settingRow(store, label, ui.Switch{
+		TestID:   testID,
+		Label:    label,
+		Checked:  checked,
+		OnChange: onChange,
+		Size:     ui.SizeSmall,
+	})
+}
+
+func stepperRow(store *state.Store, label string, value func() string, onDec, onInc func()) core.Node {
+	btn := func(sym string, fn func()) core.Node {
+		return core.View{
+			OnPress: func(core.PressEvent) { fn() },
+			StyleFunc: func() core.Style {
+				p := store.Palette()
+				return core.Style{
+					Width:          core.Pt(24),
+					Height:         core.Pt(24),
+					CornerRadius:   5,
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifyCenter,
+					Background:     p.InputBG,
+					BorderWidth:    1,
+					BorderColor:    p.Hairline,
+					Cursor:         core.CursorPointer,
+					Hover:          &core.Style{Background: p.HoverBG},
+				}
+			},
+			Children: []core.Node{
+				ui.Text(sym, 13, ui.Semibold, func() core.Color { return store.Palette().Text }),
+			},
+		}
+	}
+	return settingRow(store, label, core.View{
+		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+		Children: []core.Node{
+			btn("-", onDec),
+			core.Text{
+				ContentFunc: value,
+				Style:       core.Style{FontSize: 12, FontVariant: core.FontTabularNums, MinWidth: core.Pt(48), TextAlign: core.TextAlignCenter},
+				StyleFunc:   func() core.Style { return core.Style{Color: store.Palette().Text} },
+			},
+			btn("+", onInc),
+		},
+	})
+}

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="rex-bg" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#131722" />
+      <stop offset="100%" stop-color="#0a0c12" />
+    </linearGradient>
+    <linearGradient id="rex-accent" x1="12" y1="14" x2="52" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4da3ff" />
+      <stop offset="100%" stop-color="#8b5cf6" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#rex-bg)" stroke="url(#rex-accent)" stroke-width="2.5" />
+  <line x1="36" y1="10" x2="36" y2="54" stroke="#2c3342" stroke-width="2" stroke-linecap="round" />
+  <line x1="36" y1="32" x2="54" y2="32" stroke="#2c3342" stroke-width="2" stroke-linecap="round" />
+  <path d="M13 24L21 31L13 38" stroke="url(#rex-accent)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+  <line x1="23" y1="38" x2="30" y2="38" stroke="#f3f4f6" stroke-width="3" stroke-linecap="round" />
+  <circle cx="43" cy="21" r="2.6" fill="#22c55e" />
+  <line x1="48" y1="21" x2="52" y2="21" stroke="#64748b" stroke-width="2.4" stroke-linecap="round" />
+  <circle cx="43" cy="43" r="2.6" fill="#f59e0b" />
+  <line x1="48" y1="43" x2="52" y2="43" stroke="#64748b" stroke-width="2.4" stroke-linecap="round" />
+</svg>

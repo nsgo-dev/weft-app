@@ -1,0 +1,1383 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nsgo-dev/terminal-app/pkg/client"
+	"github.com/nsgo-dev/terminal-app/pkg/config"
+	"github.com/nsgo-dev/terminal-app/pkg/protocol"
+)
+
+func (s *runState) defaultConfigPath() string {
+	if env := s.getenv("REX_CONFIG"); env != "" {
+		return env
+	}
+	if runtime.GOOS == "windows" {
+		if appData := s.getenv("AppData"); appData != "" {
+			return filepath.Join(appData, "nsgo-rex", "init.lua")
+		}
+		return config.DefaultConfigPath()
+	}
+	if xdg := s.getenv("XDG_CONFIG_HOME"); xdg != "" {
+		return filepath.Join(xdg, "nsgo-rex", "init.lua")
+	}
+	return config.DefaultConfigPath()
+}
+
+func (s *runState) defaultLogsPath(socketPath string) string {
+	if s.app.ServerHooks.LogsPath != nil {
+		if p := s.app.ServerHooks.LogsPath(socketPath); p != "" {
+			return p
+		}
+	}
+	if socketPath != "" {
+		return filepath.Join(filepath.Dir(socketPath), "server.log")
+	}
+	if dir, err := os.UserCacheDir(); err == nil && dir != "" {
+		return filepath.Join(dir, "nsgo-rex", "server.log")
+	}
+	return filepath.Join(os.TempDir(), "nsgo-rex", "server.log")
+}
+
+// --- rex server ---
+
+func (s *runState) cmdServer(ctx context.Context, args []string) error {
+	sub, rest, err := s.extractLeadingCommand(args)
+	if err != nil {
+		return err
+	}
+	if sub == "" || s.global.Help {
+		s.printCommandHelp("server", nil)
+		return nil
+	}
+
+	switch sub {
+	case "run":
+		return s.cmdServerRun(ctx, rest)
+	case "start":
+		return s.cmdServerStart(ctx, rest)
+	case "status":
+		return s.cmdServerStatus(ctx, rest)
+	case "logs":
+		return s.cmdServerLogs(ctx, rest)
+	case "stop":
+		return s.cmdServerStop(ctx, rest)
+	case "stdio":
+		return s.cmdServerStdio(ctx, rest)
+	default:
+		return errUsage("unknown server subcommand %q (expected run, start, status, logs, stop, stdio)", sub)
+	}
+}
+
+func (s *runState) parseServerRunOpts(args []string) (ServerRunOptions, error) {
+	opts := ServerRunOptions{
+		SocketPath: s.defaultSocketPath(),
+		Token:      s.token(),
+		ConfigPath: s.defaultConfigPath(),
+		Verbose:    s.global.Verbose,
+	}
+	parsed, err := s.parseCommandFlags(args, []flagDef{
+		{name: "tcp", kind: flagString, onString: func(v string) { opts.TCPAddr = v }},
+		{name: "ws", kind: flagString, onString: func(v string) { opts.WSAddr = v }},
+		{name: "config", kind: flagString, onString: func(v string) { opts.ConfigPath = v }},
+	})
+	if err != nil {
+		return opts, err
+	}
+	if s.global.Socket != "" {
+		opts.SocketPath = s.global.Socket
+	}
+	if s.global.Token != "" {
+		opts.Token = s.global.Token
+	}
+	opts.Verbose = s.global.Verbose
+	if !s.global.Help && len(parsed.positionals) > 0 {
+		return opts, errUsage("unexpected positional argument %q", parsed.positionals[0])
+	}
+	return opts, nil
+}
+
+func (s *runState) cmdServerRun(ctx context.Context, args []string) error {
+	opts, err := s.parseServerRunOpts(args)
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("server", nil)
+		return nil
+	}
+	if s.app.ServerHooks.RunForeground == nil {
+		return errors.New("server foreground hook is not configured in this build")
+	}
+	return s.app.ServerHooks.RunForeground(ctx, opts)
+}
+
+func (s *runState) cmdServerStart(ctx context.Context, args []string) error {
+	opts, err := s.parseServerRunOpts(args)
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("server", nil)
+		return nil
+	}
+	if s.app.ServerHooks.StartDaemon == nil {
+		return errors.New("server daemon start hook is not configured in this build")
+	}
+	info, err := s.app.ServerHooks.StartDaemon(ctx, opts)
+	if err != nil {
+		return err
+	}
+	if s.global.JSON {
+		return s.writeJSON(info)
+	}
+	if info.PID > 0 {
+		fmt.Fprintf(s.stdout, "rex server started (pid %d, socket %s)\n", info.PID, info.SocketPath)
+	} else {
+		fmt.Fprintf(s.stdout, "rex server started (%s)\n", info.SocketPath)
+	}
+	return nil
+}
+
+func (s *runState) cmdServerStatus(ctx context.Context, args []string) error {
+	parsed, err := s.parseCommandFlags(args, nil)
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("server", nil)
+		return nil
+	}
+	if len(parsed.positionals) > 0 {
+		return errUsage("server status takes no positional arguments")
+	}
+
+	addr, sockPath, _, err := s.resolveDialTarget()
+	if err != nil {
+		return err
+	}
+
+	c, err := s.dialNoAutostart(ctx)
+	if err != nil {
+		if s.global.JSON {
+			_ = s.writeJSON(protocol.ServerStatus{
+				Running:    false,
+				SocketPath: sockPath,
+			})
+		} else {
+			fmt.Fprintf(s.stdout, "Status:  stopped\nAddress: %s\n", addr)
+		}
+		return &exitError{code: ExitError}
+	}
+	defer c.Close()
+
+	st, err := c.ServerStatus(ctx)
+	if err != nil {
+		return err
+	}
+	if s.global.JSON {
+		return s.writeJSON(st)
+	}
+	state := "stopped"
+	if st.Running {
+		state = "running"
+	}
+	fmt.Fprintf(s.stdout, "Status:   %s\n", state)
+	if st.PID > 0 {
+		fmt.Fprintf(s.stdout, "PID:      %d\n", st.PID)
+	}
+	if st.SocketPath != "" {
+		fmt.Fprintf(s.stdout, "Socket:   %s\n", st.SocketPath)
+	} else {
+		fmt.Fprintf(s.stdout, "Address:  %s\n", addr)
+	}
+	if len(st.ListenAddrs) > 0 {
+		fmt.Fprintf(s.stdout, "Listen:   %s\n", strings.Join(st.ListenAddrs, ", "))
+	}
+	if st.UptimeSeconds > 0 {
+		fmt.Fprintf(s.stdout, "Uptime:   %s\n", (time.Duration(st.UptimeSeconds) * time.Second).String())
+	}
+	fmt.Fprintf(s.stdout, "Sessions: %d\n", st.SessionCount)
+	fmt.Fprintf(s.stdout, "Blocks:   %d\n", st.BlockCount)
+	fmt.Fprintf(s.stdout, "Clients:  %d\n", st.ClientCount)
+	if st.Version.Version != "" {
+		fmt.Fprintf(s.stdout, "Version:  %s\n", st.Version.Version)
+	}
+	return nil
+}
+
+func (s *runState) cmdServerLogs(_ context.Context, args []string) error {
+	lines := 50
+	parsed, err := s.parseCommandFlags(args, []flagDef{
+		{name: "lines", short: "n", kind: flagInt, onInt: func(v int) { lines = v }},
+	})
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("server", nil)
+		return nil
+	}
+	if len(parsed.positionals) > 0 {
+		return errUsage("server logs takes no positional arguments")
+	}
+	if lines < 0 {
+		return errUsage("--lines/-n must be non-negative")
+	}
+
+	logPath := s.defaultLogsPath(s.defaultSocketPath())
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			if s.global.JSON {
+				return s.writeJSON(map[string]any{"path": logPath, "exists": false, "lines": []string{}})
+			}
+			fmt.Fprintf(s.stdout, "No server log found at %s\n", logPath)
+			return nil
+		}
+		return fmt.Errorf("read server logs %q: %w", logPath, err)
+	}
+
+	all := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	if len(all) == 1 && all[0] == "" {
+		all = nil
+	}
+	if lines > 0 && len(all) > lines {
+		all = all[len(all)-lines:]
+	}
+
+	if s.global.JSON {
+		return s.writeJSON(map[string]any{
+			"path":   logPath,
+			"exists": true,
+			"lines":  all,
+		})
+	}
+	for _, line := range all {
+		fmt.Fprintln(s.stdout, line)
+	}
+	return nil
+}
+
+func (s *runState) cmdServerStop(ctx context.Context, args []string) error {
+	var ifIdle bool
+	parsed, err := s.parseCommandFlags(args, []flagDef{
+		{name: "if-idle", kind: flagBool, onBool: func(v bool) { ifIdle = v }},
+	})
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("server", nil)
+		return nil
+	}
+	if len(parsed.positionals) > 0 {
+		return errUsage("server stop takes no positional arguments")
+	}
+
+	c, err := s.dialNoAutostart(ctx)
+	if err != nil {
+		if s.global.JSON {
+			return s.writeJSON(map[string]any{"stopped": false, "reason": "not_running"})
+		}
+		fmt.Fprintln(s.stdout, "rex server is not running")
+		return nil
+	}
+	defer c.Close()
+
+	if ifIdle {
+		st, err := c.ServerStatus(ctx)
+		if err != nil {
+			return err
+		}
+		if st.SessionCount > 0 || st.BlockCount > 0 {
+			if s.global.JSON {
+				return s.writeJSON(map[string]any{
+					"stopped":       false,
+					"reason":        "busy",
+					"session_count": st.SessionCount,
+					"block_count":   st.BlockCount,
+				})
+			}
+			fmt.Fprintf(s.stdout, "rex server busy (%d sessions, %d blocks); not stopped\n", st.SessionCount, st.BlockCount)
+			return nil
+		}
+	}
+
+	if err := c.ServerStop(ctx); err != nil {
+		return err
+	}
+	if s.global.JSON {
+		return s.writeJSON(map[string]any{"stopped": true})
+	}
+	fmt.Fprintln(s.stdout, "rex server stopped")
+	return nil
+}
+
+func (s *runState) cmdServerStdio(ctx context.Context, args []string) error {
+	parsed, err := s.parseCommandFlags(args, nil)
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("server", nil)
+		return nil
+	}
+	if len(parsed.positionals) > 0 {
+		return errUsage("server stdio takes no positional arguments")
+	}
+	if s.app.ServerHooks.RunStdio == nil {
+		return errors.New("server stdio hook is not configured in this build")
+	}
+	return s.app.ServerHooks.RunStdio(ctx, s.defaultSocketPath())
+}
+
+// --- rex config ---
+
+func (s *runState) cmdConfig(ctx context.Context, args []string) error {
+	sub, rest, err := s.extractLeadingCommand(args)
+	if err != nil {
+		return err
+	}
+	if sub == "" || s.global.Help {
+		s.printCommandHelp("config", nil)
+		return nil
+	}
+
+	switch sub {
+	case "check", "validate":
+		return s.cmdConfigCheck(rest)
+	case "reload":
+		return s.cmdConfigReload(ctx, rest)
+	case "path":
+		return s.cmdConfigPath(rest)
+	default:
+		return errUsage("unknown config subcommand %q (expected check, reload, path)", sub)
+	}
+}
+
+func (s *runState) cmdConfigPath(args []string) error {
+	parsed, err := s.parseCommandFlags(args, nil)
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("config", nil)
+		return nil
+	}
+	if len(parsed.positionals) > 0 {
+		return errUsage("config path takes no positional arguments")
+	}
+	p := s.defaultConfigPath()
+	_, statErr := os.Stat(p)
+	exists := statErr == nil
+	if s.global.JSON {
+		return s.writeJSON(map[string]any{"path": p, "exists": exists})
+	}
+	fmt.Fprintln(s.stdout, p)
+	return nil
+}
+
+func (s *runState) cmdConfigCheck(args []string) error {
+	parsed, err := s.parseCommandFlags(args, nil)
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("config", nil)
+		return nil
+	}
+	if len(parsed.positionals) > 1 {
+		return errUsage("config check accepts at most one PATH argument")
+	}
+	path := s.defaultConfigPath()
+	if len(parsed.positionals) == 1 {
+		path = parsed.positionals[0]
+	}
+
+	snap, err := config.Check(path)
+	if err != nil {
+		return err
+	}
+	if s.global.JSON {
+		return s.writeJSON(snap)
+	}
+
+	existsLabel := "not found (using defaults)"
+	if snap.Exists {
+		existsLabel = "exists"
+	}
+	fmt.Fprintf(s.stdout, "Config:   %s (%s)\n", snap.Path, existsLabel)
+	fmt.Fprintf(s.stdout, "SHA-256:  %s\n", snap.Hash)
+	fmt.Fprintf(s.stdout, "Bindings: %d\n", len(snap.Bindings))
+	fmt.Fprintf(s.stdout, "Modes:    %d\n", len(snap.Modes))
+	fmt.Fprintf(s.stdout, "Actions:  %d\n", len(snap.Actions))
+	for _, w := range snap.Warnings {
+		fmt.Fprintf(s.stdout, "Warning:  %s\n", w)
+	}
+	fmt.Fprintln(s.stdout, "Status:   ok")
+	return nil
+}
+
+func (s *runState) cmdConfigReload(ctx context.Context, args []string) error {
+	parsed, err := s.parseCommandFlags(args, nil)
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("config", nil)
+		return nil
+	}
+	if len(parsed.positionals) > 0 {
+		return errUsage("config reload takes no positional arguments")
+	}
+
+	c, err := s.dial(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+
+	if err := c.ConfigReload(ctx); err != nil {
+		return err
+	}
+	if s.global.JSON {
+		return s.writeJSON(map[string]any{"reloaded": true})
+	}
+	fmt.Fprintln(s.stdout, "config reloaded")
+	return nil
+}
+
+// --- rex keymap ---
+
+func (s *runState) cmdKeymap(_ context.Context, args []string) error {
+	var (
+		configPath string
+		modeFilter string
+	)
+	parsed, err := s.parseCommandFlags(args, []flagDef{
+		{name: "config", kind: flagString, onString: func(v string) { configPath = v }},
+		{name: "mode", kind: flagString, onString: func(v string) { modeFilter = v }},
+	})
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("keymap", nil)
+		return nil
+	}
+	if len(parsed.positionals) > 0 {
+		return errUsage("keymap takes no positional arguments")
+	}
+
+	if configPath == "" {
+		configPath = s.defaultConfigPath()
+	}
+
+	snap, err := config.Check(configPath)
+	if err != nil {
+		return err
+	}
+
+	bindings := snap.Bindings
+	if modeFilter != "" {
+		filtered := make([]config.Binding, 0, len(bindings))
+		for _, b := range bindings {
+			if strings.EqualFold(b.Mode, modeFilter) {
+				filtered = append(filtered, b)
+			}
+		}
+		bindings = filtered
+	}
+
+	if s.global.JSON {
+		return s.writeJSON(map[string]any{
+			"path":       snap.Path,
+			"exists":     snap.Exists,
+			"generation": snap.Generation,
+			"hash":       snap.Hash,
+			"modes":      snap.Modes,
+			"bindings":   bindings,
+			"warnings":   snap.Warnings,
+		})
+	}
+
+	existsLabel := "not found"
+	if snap.Exists {
+		existsLabel = "exists"
+	}
+	fmt.Fprintf(s.stdout, "Config:     %s (%s)\n", snap.Path, existsLabel)
+	fmt.Fprintf(s.stdout, "Generation: %d\n", snap.Generation)
+	fmt.Fprintf(s.stdout, "SHA-256:    %s\n", snap.Hash)
+
+	if len(snap.Modes) > 0 {
+		fmt.Fprintln(s.stdout, "\nModes:")
+		modeNames := make([]string, 0, len(snap.Modes))
+		for name := range snap.Modes {
+			modeNames = append(modeNames, name)
+		}
+		sort.Strings(modeNames)
+		modeRows := make([][]string, 0, len(modeNames))
+		for _, name := range modeNames {
+			m := snap.Modes[name]
+			blocked := "-"
+			if len(m.Blocked) > 0 {
+				blocked = strings.Join(m.Blocked, ", ")
+			}
+			src := m.Source
+			if src == "" {
+				src = "-"
+			}
+			modeRows = append(modeRows, []string{
+				m.Name,
+				strconv.FormatBool(m.Exclusive),
+				blocked,
+				src,
+			})
+		}
+		if err := s.writeTable([]string{"MODE", "EXCLUSIVE", "BLOCKED", "SOURCE"}, modeRows); err != nil {
+			return err
+		}
+	}
+
+	fmt.Fprintln(s.stdout, "\nBindings:")
+	rows := make([][]string, 0, len(bindings))
+	for _, b := range bindings {
+		mode := b.Mode
+		if mode == "" {
+			mode = "default"
+		}
+		argsStr := "-"
+		if len(b.Args) > 0 {
+			if raw, err := json.Marshal(b.Args); err == nil {
+				argsStr = string(raw)
+			}
+		}
+		src := b.Source
+		if src == "" {
+			src = "-"
+		}
+		keyLabel := b.Display
+		if keyLabel == "" {
+			keyLabel = b.Key
+		}
+		rows = append(rows, []string{keyLabel, mode, b.Action, argsStr, src})
+	}
+	return s.writeTable([]string{"KEY", "MODE", "ACTION", "ARGS", "SOURCE"}, rows)
+}
+
+// --- rex hosts ---
+
+func (s *runState) cmdHosts(_ context.Context, args []string) error {
+	sub, rest, err := s.extractLeadingCommand(args)
+	if err != nil {
+		return err
+	}
+	if sub == "" || s.global.Help {
+		s.printCommandHelp("hosts", nil)
+		return nil
+	}
+
+	switch sub {
+	case "ls", "list":
+		return s.cmdHostsList(rest)
+	case "add":
+		return s.cmdHostsAdd(rest)
+	case "remove", "rm":
+		return s.cmdHostsRemove(rest)
+	default:
+		return errUsage("unknown hosts subcommand %q (expected ls, add, remove)", sub)
+	}
+}
+
+func (s *runState) cmdHostsList(args []string) error {
+	parsed, err := s.parseCommandFlags(args, nil)
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("hosts", nil)
+		return nil
+	}
+	if len(parsed.positionals) > 0 {
+		return errUsage("hosts ls takes no positional arguments")
+	}
+
+	hosts, err := s.loadHosts()
+	if err != nil {
+		return err
+	}
+	if hosts == nil {
+		hosts = []hostEntry{}
+	}
+	if s.global.JSON {
+		return s.writeJSON(hosts)
+	}
+	if len(hosts) == 0 {
+		fmt.Fprintln(s.stdout, "No hosts configured.")
+		return nil
+	}
+	rows := make([][]string, 0, len(hosts))
+	for _, h := range hosts {
+		scheme := h.Scheme
+		if scheme == "" {
+			scheme = "-"
+		}
+		rows = append(rows, []string{shortID(h.ID), h.Label, scheme, h.Address})
+	}
+	return s.writeTable([]string{"ID", "LABEL", "SCHEME", "ADDRESS"}, rows)
+}
+
+func (s *runState) cmdHostsAdd(args []string) error {
+	parsed, err := s.parseCommandFlags(args, nil)
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("hosts", nil)
+		return nil
+	}
+	if len(parsed.positionals) != 2 {
+		return errUsage("hosts add requires LABEL and ADDRESS")
+	}
+
+	label := strings.TrimSpace(parsed.positionals[0])
+	address := strings.TrimSpace(parsed.positionals[1])
+	if label == "" || strings.ContainsAny(label, " \t\n\r") {
+		return errUsage("invalid host label %q", label)
+	}
+	parsedAddr, err := client.ParseAddress(address)
+	if err != nil {
+		return errUsage("invalid host address %q: %v", address, err)
+	}
+
+	hosts, err := s.loadHosts()
+	if err != nil {
+		return err
+	}
+
+	updated := false
+	var saved hostEntry
+	for i := range hosts {
+		if hosts[i].Label == label {
+			hosts[i].Address = address
+			hosts[i].Scheme = string(parsedAddr.Scheme)
+			saved = hosts[i]
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		saved = hostEntry{
+			ID:      protocol.NewHostID(),
+			Label:   label,
+			Address: address,
+			Scheme:  string(parsedAddr.Scheme),
+		}
+		hosts = append(hosts, saved)
+	}
+
+	if err := s.saveHosts(hosts); err != nil {
+		return err
+	}
+	if s.global.JSON {
+		return s.writeJSON(saved)
+	}
+	fmt.Fprintf(s.stdout, "saved host %s (%s)\n", saved.Label, saved.Address)
+	return nil
+}
+
+func (s *runState) cmdHostsRemove(args []string) error {
+	parsed, err := s.parseCommandFlags(args, nil)
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("hosts", nil)
+		return nil
+	}
+	if len(parsed.positionals) != 1 {
+		return errUsage("hosts remove requires LABEL_OR_ID")
+	}
+	query := strings.TrimSpace(parsed.positionals[0])
+
+	hosts, err := s.loadHosts()
+	if err != nil {
+		return err
+	}
+
+	var kept []hostEntry
+	var removed *hostEntry
+	for _, h := range hosts {
+		if removed == nil && (h.Label == query || h.ID == query || matchIDOrSuffix(h.ID, protocol.PrefixHost, query)) {
+			cp := h
+			removed = &cp
+			continue
+		}
+		kept = append(kept, h)
+	}
+	if removed == nil {
+		return fmt.Errorf("host %q not found", query)
+	}
+	if err := s.saveHosts(kept); err != nil {
+		return err
+	}
+	if s.global.JSON {
+		return s.writeJSON(map[string]any{"removed": removed})
+	}
+	fmt.Fprintf(s.stdout, "removed host %s\n", removed.Label)
+	return nil
+}
+
+// --- rex whoami ---
+
+type whoamiReport struct {
+	Principal  *protocol.Principal `json:"principal,omitempty"`
+	ClientID   string              `json:"client_id,omitempty"`
+	Endpoint   string              `json:"endpoint"`
+	PID        int                 `json:"pid,omitempty"`
+	InstanceID string              `json:"instance_id,omitempty"`
+	HostID     string              `json:"host_id,omitempty"`
+	Version    string              `json:"version,omitempty"`
+	SessionID  string              `json:"session_id,omitempty"`
+	WindowID   string              `json:"window_id,omitempty"`
+	BlockID    string              `json:"block_id,omitempty"`
+}
+
+func (s *runState) cmdWhoAmI(ctx context.Context, args []string) error {
+	parsed, err := s.parseCommandFlags(args, nil)
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("whoami", nil)
+		return nil
+	}
+	if len(parsed.positionals) > 0 {
+		return errUsage("whoami takes no positional arguments")
+	}
+
+	endpoint, _, _, err := s.resolveDialTarget()
+	if err != nil {
+		return err
+	}
+
+	c, err := s.dial(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+
+	who, err := c.WhoAmI(ctx)
+	if err != nil {
+		return err
+	}
+
+	report := whoamiReport{
+		Principal: who.Principal,
+		ClientID:  who.ClientID,
+		Endpoint:  endpoint,
+		Version:   s.version(),
+		SessionID: firstNonEmpty(s.global.Session, s.getenv("REX_SESSION"), who.SessionID),
+		WindowID:  firstNonEmpty(s.global.Window, s.getenv("REX_WINDOW")),
+		BlockID:   firstNonEmpty(s.global.Block, s.getenv("REX_BLOCK")),
+	}
+	if who.Info.Metadata != nil {
+		report.InstanceID = who.Info.Metadata["instance_id"]
+		report.HostID = who.Info.Metadata["host_id"]
+	}
+	if hostname, err := os.Hostname(); err == nil && report.HostID == "" {
+		report.HostID = hostname
+	}
+
+	if st, stErr := c.ServerStatus(ctx); stErr == nil && st != nil {
+		report.PID = st.PID
+		if st.Version.Version != "" {
+			report.Version = st.Version.Version
+		}
+		if report.InstanceID == "" && st.PID > 0 {
+			report.InstanceID = fmt.Sprintf("pid:%d", st.PID)
+		}
+	}
+
+	if s.global.JSON {
+		return s.writeJSON(report)
+	}
+
+	principalStr := "-"
+	if report.Principal != nil {
+		if report.Principal.Name != "" && report.Principal.ID != "" {
+			principalStr = fmt.Sprintf("%s (%s)", report.Principal.Name, report.Principal.ID)
+		} else if report.Principal.ID != "" {
+			principalStr = report.Principal.ID
+		} else if report.Principal.Name != "" {
+			principalStr = report.Principal.Name
+		}
+	}
+
+	fmt.Fprintf(s.stdout, "Principal:   %s\n", principalStr)
+	if report.ClientID != "" {
+		fmt.Fprintf(s.stdout, "Client ID:   %s\n", report.ClientID)
+	}
+	fmt.Fprintf(s.stdout, "Endpoint:    %s\n", report.Endpoint)
+	if report.PID > 0 {
+		fmt.Fprintf(s.stdout, "PID:         %d\n", report.PID)
+	}
+	if report.InstanceID != "" {
+		fmt.Fprintf(s.stdout, "Instance ID: %s\n", report.InstanceID)
+	}
+	if report.HostID != "" {
+		fmt.Fprintf(s.stdout, "Host ID:     %s\n", report.HostID)
+	}
+	fmt.Fprintf(s.stdout, "Version:     %s\n", report.Version)
+	if report.SessionID != "" {
+		fmt.Fprintf(s.stdout, "Session:     %s\n", report.SessionID)
+	}
+	if report.WindowID != "" {
+		fmt.Fprintf(s.stdout, "Window:      %s\n", report.WindowID)
+	}
+	if report.BlockID != "" {
+		fmt.Fprintf(s.stdout, "Block:       %s\n", report.BlockID)
+	}
+	return nil
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+// --- rex terminfo ---
+
+const rexTerminfoSource = `# Rex terminal description (xterm-256color compatible)
+xterm-256color|rex|Rex terminal emulator (256 colors + truecolor),
+	use=xterm-256color,
+`
+
+func (s *runState) cmdTerminfo(ctx context.Context, args []string) error {
+	sub, rest, err := s.extractLeadingCommand(args)
+	if err != nil {
+		return err
+	}
+	if sub == "" || s.global.Help {
+		s.printCommandHelp("terminfo", nil)
+		return nil
+	}
+	if _, err := s.parseCommandFlags(rest, nil); err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("terminfo", nil)
+		return nil
+	}
+
+	switch sub {
+	case "show":
+		if s.global.JSON {
+			return s.writeJSON(map[string]any{
+				"term":        "xterm-256color",
+				"truecolor":   true,
+				"description": rexTerminfoSource,
+			})
+		}
+		fmt.Fprintf(s.stdout, "TERM=xterm-256color\n%s", rexTerminfoSource)
+		return nil
+
+	case "install":
+		if runtime.GOOS == "windows" {
+			if s.global.JSON {
+				return s.writeJSON(map[string]any{"term": "xterm-256color", "installed": true, "note": "windows uses native VT sequences"})
+			}
+			fmt.Fprintln(s.stdout, "xterm-256color is built-in on Windows (no terminfo installation required).")
+			return nil
+		}
+		// Check if xterm-256color is already available via infocmp.
+		if _, err := exec.LookPath("infocmp"); err == nil {
+			if err := exec.CommandContext(ctx, "infocmp", "xterm-256color").Run(); err == nil {
+				if s.global.JSON {
+					return s.writeJSON(map[string]any{"term": "xterm-256color", "installed": true, "already_present": true})
+				}
+				fmt.Fprintln(s.stdout, "terminfo for xterm-256color is already installed.")
+				return nil
+			}
+		}
+		ticPath, err := exec.LookPath("tic")
+		if err != nil {
+			return fmt.Errorf("tic not found in PATH; install ncurses or use standard TERM=xterm-256color")
+		}
+		cmd := exec.CommandContext(ctx, ticPath, "-x", "-")
+		cmd.Stdin = strings.NewReader(rexTerminfoSource)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("tic failed: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		if s.global.JSON {
+			return s.writeJSON(map[string]any{"term": "xterm-256color", "installed": true})
+		}
+		fmt.Fprintln(s.stdout, "installed terminfo for xterm-256color")
+		return nil
+
+	default:
+		return errUsage("unknown terminfo subcommand %q (expected show, install)", sub)
+	}
+}
+
+// --- rex completion ---
+
+var topLevelCommands = []string{
+	"new", "ls", "list", "run", "split", "do", "send", "send-key", "capture",
+	"kill", "open", "cp", "forward", "fwd",
+	"focus", "zoom", "move", "swap", "resize",
+	"session", "window", "block", "client",
+	"events", "wait", "api", "actions",
+	"server", "config", "keymap", "hosts", "whoami", "terminfo", "completion", "skill", "version", "help",
+}
+
+func (s *runState) cmdCompletion(_ context.Context, args []string) error {
+	parsed, err := s.parseCommandFlags(args, nil)
+	if err != nil {
+		return err
+	}
+	if s.global.Help || len(parsed.positionals) == 0 {
+		s.printCommandHelp("completion", nil)
+		return nil
+	}
+	if len(parsed.positionals) > 1 {
+		return errUsage("completion accepts exactly one shell name (bash, zsh, or fish)")
+	}
+
+	shell := strings.ToLower(parsed.positionals[0])
+	var script string
+	switch shell {
+	case "bash":
+		script = generateBashCompletion()
+	case "zsh":
+		script = generateZshCompletion()
+	case "fish":
+		script = generateFishCompletion()
+	default:
+		return errUsage("unsupported shell %q (expected bash, zsh, or fish)", shell)
+	}
+	if s.global.JSON {
+		return s.writeJSON(map[string]any{"shell": shell, "script": script})
+	}
+	fmt.Fprint(s.stdout, script)
+	return nil
+}
+
+func generateBashCompletion() string {
+	cmds := strings.Join(topLevelCommands, " ")
+	return fmt.Sprintf(`# bash completion for rex
+_rex_completions() {
+    local cur prev words cword
+    cur="${COMP_WORDS[COMP_CWORD]}"
+    prev="${COMP_WORDS[COMP_CWORD-1]}"
+
+    local global_flags="-S --server --socket -C --client -s --session -b --block -w --window --json --autostart --no-autostart --timeout --color -v --verbose -h --help"
+    local commands="%s"
+
+    if [[ ${COMP_CWORD} -eq 1 ]]; then
+        COMPREPLY=( $(compgen -W "${commands} ${global_flags}" -- "${cur}") )
+        return 0
+    fi
+
+    local cmd="${COMP_WORDS[1]}"
+    case "${cmd}" in
+        session)
+            COMPREPLY=( $(compgen -W "new ls list inspect rename move kill undo-close ${global_flags}" -- "${cur}") )
+            ;;
+        window)
+            COMPREPLY=( $(compgen -W "new ls list inspect focus move rename close ${global_flags}" -- "${cur}") )
+            ;;
+        block)
+            COMPREPLY=( $(compgen -W "new ls list inspect focus types send send-key capture zoom move swap stream call rename close ${global_flags}" -- "${cur}") )
+            ;;
+        client)
+            COMPREPLY=( $(compgen -W "ls list inspect rename ${global_flags}" -- "${cur}") )
+            ;;
+        api)
+            COMPREPLY=( $(compgen -W "list ls describe call ${global_flags}" -- "${cur}") )
+            ;;
+        server)
+            COMPREPLY=( $(compgen -W "run start status logs stop stdio ${global_flags}" -- "${cur}") )
+            ;;
+        config)
+            COMPREPLY=( $(compgen -W "check validate reload path ${global_flags}" -- "${cur}") )
+            ;;
+        hosts)
+            COMPREPLY=( $(compgen -W "ls list add remove ${global_flags}" -- "${cur}") )
+            ;;
+        terminfo)
+            COMPREPLY=( $(compgen -W "show install ${global_flags}" -- "${cur}") )
+            ;;
+        completion)
+            COMPREPLY=( $(compgen -W "bash zsh fish" -- "${cur}") )
+            ;;
+        skill)
+            COMPREPLY=( $(compgen -W "show setup remove ${global_flags}" -- "${cur}") )
+            ;;
+        *)
+            COMPREPLY=( $(compgen -W "${global_flags}" -- "${cur}") )
+            ;;
+    esac
+}
+complete -F _rex_completions rex
+`, cmds)
+}
+
+func generateZshCompletion() string {
+	return `#compdef rex
+
+_rex() {
+    local -a commands
+    commands=(
+        'new:Create a new session'
+        'ls:List sessions'
+        'list:List sessions'
+        'run:Run a command in a new window/block'
+        'split:Split the target or focused block'
+        'do:Perform an action or run Lua snippet'
+        'send:Send text or paste to a terminal block'
+        'send-key:Send named keys to a terminal block'
+        'capture:Capture terminal screen or scrollback'
+        'kill:Destroy session(s)'
+        'open:Open URL or file on client'
+        'cp:Copy files to/from a remote Rex server'
+        'forward:Forward TCP or Unix ports'
+        'fwd:Forward TCP or Unix ports'
+        'focus:Focus a block, window, or direction'
+        'zoom:Toggle or set block zoom'
+        'move:Move a block beside another block'
+        'swap:Swap two blocks'
+        'resize:Resize a pane'
+        'session:Manage sessions'
+        'window:Manage windows'
+        'block:Manage blocks'
+        'client:Manage connected clients'
+        'events:Stream live server events'
+        'wait:Wait until target ends/exits'
+        'api:Inspect and invoke RPC methods'
+        'actions:List available actions'
+        'server:Manage Rex server daemon'
+        'config:Check or reload configuration'
+        'keymap:Display active keybindings and modes'
+        'hosts:Manage remote host shortcuts'
+        'whoami:Display caller and server identity'
+        'terminfo:Show or install terminfo'
+        'completion:Generate shell completions'
+        'skill:Manage AI coding agent guide'
+        'version:Print CLI version and API revision'
+        'help:Show help'
+    )
+
+    _arguments -C \
+        '(-S --server)'{-S,--server}'[Target server host label or address]:server:' \
+        '--socket[Unix socket path]:file:_files' \
+        '(-C --client)'{-C,--client}'[Target client ID or label]:client:' \
+        '(-s --session)'{-s,--session}'[Target session ID or label]:session:' \
+        '(-b --block)'{-b,--block}'[Target block ID or label]:block:' \
+        '(-w --window)'{-w,--window}'[Target window ID or label]:window:' \
+        '--json[Emit structured JSON output]' \
+        '--autostart[Auto-start local server]' \
+        '--no-autostart[Disable local server auto-start]' \
+        '--timeout[RPC timeout]:duration:' \
+        '--color[Color output]:mode:(auto always never)' \
+        '(-v --verbose)'{-v,--verbose}'[Enable verbose output]' \
+        '(-h --help)'{-h,--help}'[Show help]' \
+        '1:command:->cmd' \
+        '*::arg:->args'
+
+    case $state in
+        cmd)
+            _describe -t commands 'rex command' commands
+            ;;
+        args)
+            case $words[1] in
+                session) _values 'subcommand' new ls list inspect rename move kill undo-close ;;
+                window) _values 'subcommand' new ls list inspect focus move rename close ;;
+                block) _values 'subcommand' new ls list inspect focus types send send-key capture zoom move swap stream call rename close ;;
+                client) _values 'subcommand' ls list inspect rename ;;
+                api) _values 'subcommand' list ls describe call ;;
+                server) _values 'subcommand' run start status logs stop stdio ;;
+                config) _values 'subcommand' check validate reload path ;;
+                hosts) _values 'subcommand' ls list add remove ;;
+                terminfo) _values 'subcommand' show install ;;
+                completion) _values 'shell' bash zsh fish ;;
+                skill) _values 'subcommand' show setup remove ;;
+            esac
+            ;;
+    esac
+}
+
+_rex "$@"
+`
+}
+
+func generateFishCompletion() string {
+	var b strings.Builder
+	b.WriteString("# fish completion for rex\n")
+	b.WriteString("complete -c rex -f\n")
+	b.WriteString("complete -c rex -s S -l server -r -d 'Target server host label or address'\n")
+	b.WriteString("complete -c rex -l socket -r -F -d 'Explicit Unix socket path'\n")
+	b.WriteString("complete -c rex -s C -l client -r -d 'Target client ID or label'\n")
+	b.WriteString("complete -c rex -s s -l session -r -d 'Target session ID or label'\n")
+	b.WriteString("complete -c rex -s b -l block -r -d 'Target block ID or label'\n")
+	b.WriteString("complete -c rex -s w -l window -r -d 'Target window ID or label'\n")
+	b.WriteString("complete -c rex -l json -d 'Emit structured JSON output'\n")
+	b.WriteString("complete -c rex -l autostart -d 'Auto-start local server'\n")
+	b.WriteString("complete -c rex -l no-autostart -d 'Disable auto-start'\n")
+	b.WriteString("complete -c rex -l timeout -r -d 'RPC timeout duration'\n")
+	b.WriteString("complete -c rex -l color -r -a 'auto always never' -d 'Color output mode'\n")
+	b.WriteString("complete -c rex -s v -l verbose -d 'Verbose output'\n")
+	b.WriteString("complete -c rex -s h -l help -d 'Show help'\n")
+	for _, cmd := range topLevelCommands {
+		fmt.Fprintf(&b, "complete -c rex -n '__fish_use_subcommand' -a '%s'\n", cmd)
+	}
+	subMap := map[string][]string{
+		"session":    {"new", "ls", "list", "inspect", "rename", "move", "kill", "undo-close"},
+		"window":     {"new", "ls", "list", "inspect", "focus", "move", "rename", "close"},
+		"block":      {"new", "ls", "list", "inspect", "focus", "types", "send", "send-key", "capture", "zoom", "move", "swap", "stream", "call", "rename", "close"},
+		"client":     {"ls", "list", "inspect", "rename"},
+		"api":        {"list", "ls", "describe", "call"},
+		"server":     {"run", "start", "status", "logs", "stop", "stdio"},
+		"config":     {"check", "validate", "reload", "path"},
+		"hosts":      {"ls", "list", "add", "remove"},
+		"terminfo":   {"show", "install"},
+		"completion": {"bash", "zsh", "fish"},
+		"skill":      {"show", "setup", "remove"},
+	}
+	keys := make([]string, 0, len(subMap))
+	for k := range subMap {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		for _, sub := range subMap[k] {
+			fmt.Fprintf(&b, "complete -c rex -n '__fish_seen_subcommand_from %s' -a '%s'\n", k, sub)
+		}
+	}
+	return b.String()
+}
+
+// --- rex skill & __internal skill ---
+
+const rexAgentSkillGuide = `# Rex CLI Guide for AI Coding Agents
+
+Use the ` + "`rex`" + ` CLI to manage persistent Rex sessions, tabs (windows), split panes (blocks), run commands, inspect terminal output, and control connected Rex apps.
+
+## Core Principles
+
+1. Always pass ` + "`--json`" + ` when parsing output programmatically.
+2. Start by inspecting context with ` + "`rex whoami --json`" + ` and listing workspaces with ` + "`rex ls --json`" + `.
+3. Target resources explicitly via ` + "`-s/--session`" + `, ` + "`-w/--window`" + `, ` + "`-b/--block`" + `, or ` + "`-C/--client`" + `. Inside a Rex PTY, ` + "`$REX_BLOCK`" + ` is automatically used as the default target.
+4. Prefer ` + "`rex run --wait --json -- <cmd>`" + ` for non-interactive commands so you get deterministic exit status.
+5. For interactive tools (servers, REPLs, TUI debuggers), launch in a split or window and inspect with ` + "`rex capture`" + `, ` + "`rex send`" + `, and ` + "`rex send-key`" + `.
+
+## Essential Commands
+
+### Sessions, Windows & Blocks
+- ` + "`rex new [NAME] -- <cmd>`" + ` — create a session
+- ` + "`rex ls --json`" + ` — list sessions
+- ` + "`rex session inspect [SESSION] --json`" + ` — full window/layer/block tree
+- ` + "`rex window new [NAME] -- <cmd>`" + ` — open a new tab
+- ` + "`rex split --split=right|left|above|below [-b BLOCK] [--dir DIR] -- <cmd>`" + ` — split a pane
+- ` + "`rex block ls --json`" + ` / ` + "`rex block inspect [BLOCK] --json`" + ` — list or inspect panes
+
+### Running & Controlling Terminals
+- ` + "`rex run --wait [--dir DIR] [--label NAME] -- <cmd>`" + ` — run and wait for exit code
+- ` + "`rex send [-b BLOCK] --newline \"command\"`" + ` — type input into a pane
+- ` + "`rex send-key [-b BLOCK] ctrl+c`" + ` — send control or navigation keys
+- ` + "`rex capture [-b BLOCK] [--lines N] [--scrollback] [--trim] [--format text|ansi|html]`" + ` — read terminal screen
+- ` + "`rex wait [-b BLOCK] [--status done,blocked,error] [--timeout 5m]`" + ` — wait for exit or OSC 7501 status
+- ` + "`rex events [-s SESSION] [--type TYPE] --json`" + ` — stream NDJSON server events
+
+### Layout, Actions & Remote Operations
+- ` + "`rex focus [TARGET | --direction left|right|up|down|next|prev]`" + `
+- ` + "`rex zoom [BLOCK] [--on | --off | --toggle]`" + `
+- ` + "`rex move BLOCK --beside TARGET --split=right|left|above|below`" + `
+- ` + "`rex swap BLOCK_A BLOCK_B`" + `
+- ` + "`rex resize [-b BLOCK] --direction right --amount 10`" + `
+- ` + "`rex do ACTION [key=val...]`" + ` / ` + "`rex do --lua \"rex.call('session.list')\"`" + `
+- ` + "`rex cp [-r] HOST:/remote/path ./local`" + ` — copy files over Rex binary streams
+- ` + "`rex forward -L 8080:127.0.0.1:8080`" + ` — tunnel TCP/Unix ports
+- ` + "`rex api list --json`" + ` / ` + "`rex api describe METHOD`" + ` / ` + "`rex api call METHOD k=v`" + `
+
+### Configuration & Daemon
+- ` + "`rex config check --json`" + ` / ` + "`rex config reload`" + `
+- ` + "`rex keymap --json`" + `
+- ` + "`rex server status --json`" + ` / ` + "`rex server logs -n 100`" + `
+`
+
+const rexSkillStub = `---
+name: rex
+description: Use the rex CLI to manage Rex sessions, open tabs, arrange panes, run commands, inspect terminal output, and control connected Rex apps.
+metadata:
+  rex-stub: "2"
+---
+<!-- Installed by "rex skill setup". Remove it with "rex skill remove". -->
+
+Run ` + "`rex __internal skill`" + ` and follow the guide it prints. The guide comes from
+the installed Rex CLI, so it describes the commands available in that version.
+
+If the command fails, the installed Rex version predates the guide. Start with
+` + "`rex whoami --json`" + `, then use ` + "`rex --help`" + ` and ` + "`rex COMMAND --help`" + `.
+`
+
+func (s *runState) defaultSkillDir() string {
+	if env := s.getenv("REX_SKILL_DIR"); env != "" {
+		return env
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".agents", "skills", "rex")
+	}
+	return filepath.Join(".agents", "skills", "rex")
+}
+
+func (s *runState) cmdSkill(_ context.Context, args []string) error {
+	sub, rest, err := s.extractLeadingCommand(args)
+	if err != nil {
+		return err
+	}
+	if sub == "" || s.global.Help {
+		s.printCommandHelp("skill", nil)
+		return nil
+	}
+
+	var dirOverride string
+	parsed, err := s.parseCommandFlags(rest, []flagDef{
+		{name: "dir", kind: flagString, onString: func(v string) { dirOverride = v }},
+	})
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("skill", nil)
+		return nil
+	}
+	if len(parsed.positionals) > 0 {
+		return errUsage("skill %s takes no positional arguments", sub)
+	}
+
+	switch sub {
+	case "show":
+		if s.global.JSON {
+			return s.writeJSON(map[string]any{"guide": rexAgentSkillGuide})
+		}
+		fmt.Fprint(s.stdout, rexAgentSkillGuide)
+		return nil
+
+	case "setup":
+		dir := dirOverride
+		if dir == "" {
+			dir = s.defaultSkillDir()
+		}
+		skillFile := filepath.Join(dir, "SKILL.md")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("create skill directory %q: %w", dir, err)
+		}
+		if err := os.WriteFile(skillFile, []byte(rexSkillStub), 0o644); err != nil {
+			return fmt.Errorf("write skill file %q: %w", skillFile, err)
+		}
+		if s.global.JSON {
+			return s.writeJSON(map[string]any{"installed": true, "path": skillFile})
+		}
+		fmt.Fprintf(s.stdout, "installed Rex skill stub at %s\n", skillFile)
+		return nil
+
+	case "remove", "rm":
+		dir := dirOverride
+		if dir == "" {
+			dir = s.defaultSkillDir()
+		}
+		skillFile := filepath.Join(dir, "SKILL.md")
+		existed := true
+		if err := os.Remove(skillFile); err != nil {
+			if os.IsNotExist(err) {
+				existed = false
+			} else {
+				return fmt.Errorf("remove skill file %q: %w", skillFile, err)
+			}
+		}
+		// Remove directory if empty.
+		_ = os.Remove(dir)
+		if s.global.JSON {
+			return s.writeJSON(map[string]any{"removed": existed, "path": skillFile})
+		}
+		if existed {
+			fmt.Fprintf(s.stdout, "removed Rex skill stub at %s\n", skillFile)
+		} else {
+			fmt.Fprintf(s.stdout, "no Rex skill stub found at %s\n", skillFile)
+		}
+		return nil
+
+	default:
+		return errUsage("unknown skill subcommand %q (expected show, setup, remove)", sub)
+	}
+}
+
+func (s *runState) cmdInternal(_ context.Context, args []string) error {
+	sub, rest, err := s.extractLeadingCommand(args)
+	if err != nil {
+		return err
+	}
+	if _, err := s.parseCommandFlags(rest, nil); err != nil {
+		return err
+	}
+	switch sub {
+	case "skill":
+		if s.global.JSON {
+			return s.writeJSON(map[string]any{"guide": rexAgentSkillGuide})
+		}
+		fmt.Fprint(s.stdout, rexAgentSkillGuide)
+		return nil
+	default:
+		return errUsage("unknown __internal subcommand %q", sub)
+	}
+}
+
+// --- rex version ---
+
+func (s *runState) cmdVersion(_ context.Context, args []string) error {
+	parsed, err := s.parseCommandFlags(args, nil)
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("version", nil)
+		return nil
+	}
+	if len(parsed.positionals) > 0 {
+		return errUsage("version takes no positional arguments")
+	}
+
+	info := map[string]any{
+		"version":      s.version(),
+		"commit":       s.commit(),
+		"built_at":     s.builtAt(),
+		"api_revision": APIRevision,
+		"go_version":   runtime.Version(),
+		"os":           runtime.GOOS,
+		"arch":         runtime.GOARCH,
+	}
+	if s.global.JSON {
+		return s.writeJSON(info)
+	}
+	fmt.Fprintf(s.stdout, "rex %s (commit %s, built %s, api %s, %s %s/%s)\n",
+		s.version(), s.commit(), s.builtAt(), APIRevision, runtime.Version(), runtime.GOOS, runtime.GOARCH)
+	return nil
+}

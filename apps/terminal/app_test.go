@@ -1,0 +1,387 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/app"
+	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/state"
+	"github.com/nsgo-dev/terminal-app/pkg/protocol"
+)
+
+func TestMain(m *testing.M) {
+	nsgotest.Main(m)
+}
+
+func startDesktopTestApp(t *testing.T) (*nsgotest.App, *state.Store) {
+	t.Helper()
+	var store *state.Store
+	apple := true
+	a := nsgotest.Start(
+		t,
+		app.NewRoot(state.Options{
+			DemoMode:  true,
+			AppleKeys: &apple,
+		}, func(s *state.Store) {
+			store = s
+		}),
+		nsgotest.Idiom(core.IdiomDesktop),
+		nsgotest.Size(1280, 800),
+		nsgotest.Locale("en-US"),
+	)
+	if store == nil {
+		t.Fatal("store was not initialized")
+	}
+	return a, store
+}
+
+func TestBootAndInitialRender(t *testing.T) {
+	a, store := startDesktopTestApp(t)
+	a.Find("id:rex-root")
+	a.Find("id:sidebar")
+	a.Find("id:tabbar")
+	a.Find("id:workspace")
+	a.Find("id:terminal-active")
+
+	if len(store.Sessions) != 1 {
+		t.Fatalf("expected 1 initial session, got %d", len(store.Sessions))
+	}
+	if store.ActiveBlock() == nil || store.ActiveBlock().Terminal == nil {
+		t.Fatal("expected active block with live terminal")
+	}
+}
+
+func TestSessionsCreateAndSwitch(t *testing.T) {
+	a, store := startDesktopTestApp(t)
+	firstID := store.ActiveSessionID.Get()
+
+	a.Press("id:sidebar-new-session")
+	if len(store.Sessions) != 2 {
+		t.Fatalf("expected 2 sessions after new session, got %d", len(store.Sessions))
+	}
+	secondID := store.ActiveSessionID.Get()
+	if secondID == firstID {
+		t.Fatal("expected new session to become active")
+	}
+
+	// Switch back to first session via sidebar row.
+	a.Press("id:sidebar-session-0")
+	if store.ActiveSessionID.Get() != firstID {
+		t.Fatalf("expected session %s to be active, got %s", firstID, store.ActiveSessionID.Get())
+	}
+}
+
+func TestTabsCreateSwitchAndClose(t *testing.T) {
+	a, store := startDesktopTestApp(t)
+
+	a.Press("id:toolbar-new-tab")
+	sess := store.ActiveSession()
+	if len(sess.Windows) != 2 {
+		t.Fatalf("expected 2 tabs, got %d", len(sess.Windows))
+	}
+	secondTabID := sess.ActiveWindowID
+
+	// Switch back to tab 0.
+	a.Press("id:tab-0")
+	if sess.ActiveWindowID == secondTabID {
+		t.Fatal("expected tab 0 to become active")
+	}
+
+	// Close tab 1.
+	a.Press("id:tab-1-close")
+	if len(sess.Windows) != 1 {
+		t.Fatalf("expected 1 tab after close, got %d", len(sess.Windows))
+	}
+}
+
+func TestSplitsFocusZoomAndBalance(t *testing.T) {
+	a, store := startDesktopTestApp(t)
+	win := store.ActiveWindow()
+	origBlock := win.Layout.FocusedBlockID
+
+	// Split right, then split down.
+	a.Press("id:toolbar-split-right")
+	a.Press("id:toolbar-split-down")
+
+	order := win.Layout.Tiled.Tree.BlockOrder()
+	if len(order) != 3 {
+		t.Fatalf("expected 3 panes after splits, got %d", len(order))
+	}
+	if win.Layout.FocusedBlockID == origBlock {
+		t.Fatal("expected focus to move to newly split pane")
+	}
+
+	// Focus left back toward original pane.
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.focus", map[string]any{"direction": "left"})
+	})
+	if win.Layout.FocusedBlockID != origBlock {
+		t.Fatalf("expected focus on %s, got %s", origBlock, win.Layout.FocusedBlockID)
+	}
+
+	// Zoom and unzoom.
+	a.Press("id:toolbar-zoom")
+	a.Find("id:zoomed-badge")
+	if win.Layout.ZoomedBlockID != origBlock {
+		t.Fatalf("expected zoomed block %s, got %s", origBlock, win.Layout.ZoomedBlockID)
+	}
+	a.Press("id:zoomed-badge")
+	if win.Layout.ZoomedBlockID != "" {
+		t.Fatalf("expected unzoomed, got %s", win.Layout.ZoomedBlockID)
+	}
+
+	// Resize then balance splits.
+	scopeRun(a, store, func() {
+		store.SetSplitRatio(win.WindowID, "", 0.25)
+		store.Dispatch("pane.balance", nil)
+	})
+	if r := win.Layout.Tiled.Tree.Root.Ratio; r < 0.45 || r > 0.55 {
+		t.Fatalf("expected balanced root ratio ~0.5, got %.2f", r)
+	}
+}
+
+func TestFindBar(t *testing.T) {
+	a, store := startDesktopTestApp(t)
+	blk := store.ActiveBlock()
+	blk.Terminal.Feed([]byte("hello rex searchable token\r\nsecond rex token\r\n"))
+
+	scopeRun(a, store, func() {
+		store.Dispatch("client.find.open", nil)
+	})
+	a.Find("id:find-bar")
+	a.Type("id:find-input", "rex")
+	if blk.FindQuery != "rex" {
+		t.Fatalf("expected find query 'rex', got %q", blk.FindQuery)
+	}
+
+	a.Press("id:find-next")
+	a.Press("id:find-prev")
+	a.Press("id:find-close")
+	if blk.FindOpen {
+		t.Fatal("expected find bar to close")
+	}
+}
+
+func TestCommandPaletteSearchAndAction(t *testing.T) {
+	a, store := startDesktopTestApp(t)
+
+	a.Press("id:toolbar-palette")
+	a.Find("id:palette-modal")
+	a.Type("id:palette-input", "Split Right")
+	a.Press("id:palette-item-0")
+
+	if store.PaletteOpen.Get() {
+		t.Fatal("expected palette to close after action")
+	}
+	win := store.ActiveWindow()
+	if n := len(win.Layout.Tiled.Tree.BlockOrder()); n != 2 {
+		t.Fatalf("expected 2 panes after palette Split Right, got %d", n)
+	}
+}
+
+func TestSettingsAndThemeSwitching(t *testing.T) {
+	a, store := startDesktopTestApp(t)
+
+	a.Press("id:toolbar-settings")
+	a.Find("id:settings-modal")
+	a.Press("id:settings-cat-themes")
+	a.Press("id:theme-option-dracula")
+
+	if got := store.Settings.Get().DarkTheme; got != "Dracula" {
+		t.Fatalf("expected dark theme Dracula, got %q", got)
+	}
+
+	a.Press("id:theme-option-nord")
+	if got := store.Settings.Get().DarkTheme; got != "Nord" {
+		t.Fatalf("expected dark theme Nord, got %q", got)
+	}
+
+	a.Press("id:settings-close")
+	if store.SettingsOpen.Get() {
+		t.Fatal("expected settings modal to close")
+	}
+}
+
+func TestCopyModeEnterMoveAndExit(t *testing.T) {
+	a, store := startDesktopTestApp(t)
+	blk := store.ActiveBlock()
+	blk.Terminal.Feed([]byte("alpha beta gamma\r\nline two here\r\n"))
+
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.copy_mode.enter", nil)
+	})
+	a.Find("id:copy-mode-banner")
+	if !blk.CopyMode.Active {
+		t.Fatal("expected copy mode active")
+	}
+
+	a.Key("k")
+	a.Key("v")
+	a.Key("l")
+	a.Key("y")
+
+	if blk.CopyMode.Active {
+		t.Fatal("expected copy mode to exit after yank")
+	}
+}
+
+func TestOSC7501StatusUpdates(t *testing.T) {
+	a, store := startDesktopTestApp(t)
+	a.Press("id:toolbar-split-right")
+	win := store.ActiveWindow()
+	blocks := win.Layout.Tiled.Tree.BlockOrder()
+	b0, b1 := blocks[0], blocks[1]
+
+	prog := 0.65
+	scopeRun(a, store, func() {
+		store.UpdateBlockStatus(b0, protocol.ProgramStatus{
+			State:    protocol.ProgramStateWorking,
+			Message:  "Compiling crates",
+			Progress: &prog,
+		})
+		store.UpdateBlockStatus(b1, protocol.ProgramStatus{
+			State:   protocol.ProgramStateBlocked,
+			Message: "Needs approval",
+		})
+	})
+
+	a.Find("id:pane-status-working")
+	a.Find("id:pane-status-blocked")
+	a.Find("id:sidebar-activity-count")
+
+	// Switch to Activity tab and verify both items render.
+	a.Press("id:sidebar-tab-activity")
+	a.Find("id:activity-item-0")
+	a.Find("id:activity-item-1")
+
+	// Transition b1 to done.
+	scopeRun(a, store, func() {
+		store.UpdateBlockStatus(b1, protocol.ProgramStatus{
+			State:   protocol.ProgramStateDone,
+			Message: "Tests passed",
+		})
+	})
+	a.Find("id:pane-status-done")
+}
+
+func TestChordKeybindingAndKeyHintsHUD(t *testing.T) {
+	a, store := startDesktopTestApp(t)
+	win := store.ActiveWindow()
+	if n := len(win.Layout.Tiled.Tree.BlockOrder()); n != 1 {
+		t.Fatalf("expected 1 initial pane, got %d", n)
+	}
+
+	// First stroke ctrl+a enters pending chord and shows Key Sequence Hints HUD.
+	a.Key("ctrl+a")
+	a.Find("id:key-hints-hud")
+	if len(store.PendingChord.Get()) != 1 {
+		t.Fatalf("expected pending chord of len 1, got %v", store.PendingChord.Get())
+	}
+
+	// Second stroke shift+\ (|) splits pane right and dismisses HUD.
+	a.Key("shift+\\")
+	if len(store.PendingChord.Get()) != 0 {
+		t.Fatalf("expected pending chord cleared, got %v", store.PendingChord.Get())
+	}
+	if n := len(win.Layout.Tiled.Tree.BlockOrder()); n != 2 {
+		t.Fatalf("expected 2 panes after ctrl+a shift+\\, got %d", n)
+	}
+}
+
+func TestNarrowMobileViewportLayout(t *testing.T) {
+	var store *state.Store
+	a := nsgotest.Start(
+		t,
+		app.NewRoot(state.Options{DemoMode: true}, func(s *state.Store) {
+			store = s
+		}),
+		nsgotest.Idiom(core.IdiomPhone),
+		nsgotest.Size(390, 844),
+		nsgotest.Locale("en-US"),
+	)
+	a.Find("id:rex-root")
+	a.Find("id:tabbar")
+	a.Find("id:workspace")
+	if store.SidebarOpen.Get() {
+		t.Fatal("expected sidebar initially collapsed on phone viewport")
+	}
+
+	// Open sidebar as overlay drawer.
+	a.Press("id:toolbar-sidebar-toggle")
+	a.Find("id:sidebar-drawer-backdrop")
+	a.Find("id:sidebar")
+}
+
+func TestVisualAcceptanceDesktop(t *testing.T) {
+	a, store := startDesktopTestApp(t)
+	// Trigger CapturePNG early: skips automatically under headless runs, runs on `nsgo test -target macos`.
+	_ = a.CapturePNG()
+
+	outDir := os.Getenv("REX_VISUAL_OUT")
+	if outDir == "" {
+		outDir = filepath.Join("testdata", "visual")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir visual out: %v", err)
+	}
+	save := func(name string) {
+		data := a.CapturePNG()
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), data, 0o644); err != nil {
+			t.Fatalf("write screenshot %s: %v", name, err)
+		}
+		a.Screenshot(name)
+	}
+
+	// 1. Multi-pane workspace with live OSC 7501 agent statuses
+	a.Press("id:toolbar-split-right")
+	a.Press("id:toolbar-split-down")
+	win := store.ActiveWindow()
+	blocks := win.Layout.Tiled.Tree.BlockOrder()
+	prog := 0.72
+	scopeRun(a, store, func() {
+		store.Blocks[blocks[0]].Terminal.Feed([]byte("\x1b[1;34m~/workspace/rex\x1b[0m $ go test ./...\r\nok  \tgithub.com/nsgo-dev/terminal-app/pkg/protocol\t0.12s\r\nok  \tgithub.com/nsgo-dev/terminal-app/pkg/layout\t0.04s\r\n"))
+		store.UpdateBlockStatus(blocks[0], protocol.ProgramStatus{State: protocol.ProgramStateDone, Message: "All tests passed"})
+		store.Blocks[blocks[1]].Terminal.Feed([]byte("\x1b[1;36magent\x1b[0m refactoring split layout renderer...\r\n[72%] updating workspace.go\r\n"))
+		store.UpdateBlockStatus(blocks[1], protocol.ProgramStatus{State: protocol.ProgramStateWorking, Message: "Refactoring UI", Progress: &prog})
+		store.Blocks[blocks[2]].Terminal.Feed([]byte("\x1b[33mwaiting for approval:\x1b[0m run migration?\r\n"))
+		store.UpdateBlockStatus(blocks[2], protocol.ProgramStatus{State: protocol.ProgramStateBlocked, Message: "Approval needed"})
+	})
+	time.Sleep(50 * time.Millisecond)
+	save("01_workspace_splits_status")
+
+	// 2. Command Palette open
+	a.Press("id:toolbar-palette")
+	a.Type("id:palette-input", "theme")
+	save("02_command_palette")
+	a.Key("escape")
+
+	// 3. Settings dialog on Themes page
+	a.Press("id:toolbar-settings")
+	a.Press("id:settings-cat-themes")
+	save("03_settings_themes")
+}
+
+// ScopeRun helper posts fn onto the store's engine loop and waits briefly so tests
+// remain safe on both headless and native target runners.
+func scopeRun(a *nsgotest.App, store *state.Store, fn func()) {
+	done := make(chan struct{})
+	store.Scope().Post(func() {
+		fn()
+		close(done)
+	})
+	a.WaitUntil(2*time.Second, func() bool {
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
+	})
+}
+
+// Attach method-like call helper via package-local wrapper type is avoided; call scopeRun directly.
+func init() { _ = scopeRun }

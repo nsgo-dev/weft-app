@@ -1,0 +1,1167 @@
+package state
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nsgo-dev/nsgo/base/terminal"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/i18n"
+	"github.com/nsgo-dev/terminal-app/apps/terminal/internal/theme"
+	"github.com/nsgo-dev/terminal-app/pkg/config"
+	"github.com/nsgo-dev/terminal-app/pkg/layout"
+	"github.com/nsgo-dev/terminal-app/pkg/osc"
+	"github.com/nsgo-dev/terminal-app/pkg/protocol"
+)
+
+// SidebarTab selects the sidebar mode.
+type SidebarTab string
+
+const (
+	SidebarSessions SidebarTab = "sessions"
+	SidebarActivity SidebarTab = "activity"
+)
+
+// ActivitySort selects activity sorting mode.
+type ActivitySort string
+
+const (
+	ActivityBySession  ActivitySort = "by_session"
+	ActivityByPriority ActivitySort = "by_priority"
+)
+
+// SettingsCategory selects the active category tab in the Settings modal.
+type SettingsCategory string
+
+const (
+	SettingsInterface     SettingsCategory = "interface"
+	SettingsThemes        SettingsCategory = "themes"
+	SettingsTerminal      SettingsCategory = "terminal"
+	SettingsNotifications SettingsCategory = "notifications"
+	SettingsHosts         SettingsCategory = "hosts"
+	SettingsKeybindings   SettingsCategory = "keybindings"
+)
+
+// CopyModeState tracks Vim-style copy mode inside a terminal block.
+type CopyModeState struct {
+	Active    bool
+	Mode      string // "normal", "visual", "line"
+	Lines     []string
+	Row       int
+	Col       int
+	AnchorRow int
+	AnchorCol int
+}
+
+// BlockState holds live runtime state for one terminal pane/block.
+type BlockState struct {
+	BlockID   string
+	Label     string
+	Title     string
+	Pwd       string
+	Status    protocol.ProgramStatus
+	Exited    bool
+	ExitCode  int
+	Terminal  *terminal.Terminal
+	Ref       *terminal.Ref
+	OSCParser *osc.Parser
+
+	FindOpen     bool
+	FindQuery    string
+	SearchStatus terminal.SearchStatus
+	CopyMode     CopyModeState
+	CreatedAt    time.Time
+}
+
+// WindowState represents one tab/window inside a session.
+type WindowState struct {
+	WindowID string
+	Label    string
+	Unread   bool
+	Muted    bool
+	Layout   *layout.WindowLayout
+}
+
+// SessionState represents one Rex session containing tabs/windows.
+type SessionState struct {
+	SessionID      string
+	Label          string
+	ActiveWindowID string
+	Windows        []*WindowState
+}
+
+// UndoEntry captures a closed pane or tab for session.undo_close.
+type UndoEntry struct {
+	SessionID string
+	WindowID  string
+	Label     string
+	IsTab     bool
+	Direction layout.Direction
+}
+
+// Options configures a new Store instance.
+type Options struct {
+	ServerAddr  string
+	ServerToken string
+	DemoMode    bool
+	ConfigPath  string
+	AppleKeys   *bool
+	OnNewWindow func()
+}
+
+// Store is the central reactive state store for Rex Terminal.
+type Store struct {
+	cx   *core.Scope
+	opts Options
+
+	mu      sync.Mutex
+	backend Backend
+	unsubEv func()
+
+	// Core reactive signals
+	Rev              *core.Signal[uint64]
+	StatusRev        *core.Signal[uint64]
+	KeymapRev        *core.Signal[uint64]
+	ActiveSessionID  *core.Signal[string]
+	SidebarOpen      *core.Signal[bool]
+	SidebarWidth     *core.Signal[float64]
+	SidebarTab       *core.Signal[SidebarTab]
+	ActivitySort     *core.Signal[ActivitySort]
+	SidebarFilter    *core.Signal[string]
+	PaletteOpen      *core.Signal[bool]
+	SettingsOpen     *core.Signal[bool]
+	SettingsCategory *core.Signal[SettingsCategory]
+	ActiveMode       *core.Signal[string]
+	PendingChord     *core.Signal[[]string]
+	KeyHints         *core.Signal[[]config.KeyHint]
+	ToastMessage     *core.Signal[string]
+	Settings         *core.Signal[Settings]
+	ConnectedHostID  *core.Signal[string]
+	ConnectionStatus *core.Signal[string]
+
+	// Structured domain state (mutated on UI thread, notifications via Rev/StatusRev)
+	Sessions          []*SessionState
+	Blocks            map[string]*BlockState
+	CollapsedSessions map[string]bool
+	Hosts             []protocol.HostConfig
+	UndoStack         []UndoEntry
+	FocusHistory      []string
+
+	// Config & Keymap engine
+	configMgr *config.Manager
+	matcher   *config.Matcher
+
+	sessionSeq int
+	tabSeq     int
+	blockSeq   int
+	toastSeq   uint64
+}
+
+// NewStore initializes a Store bound to cx, booting either ClientBackend or LocalBackend.
+func NewStore(cx *core.Scope, opts Options) *Store {
+	s := &Store{
+		cx:               cx,
+		opts:             opts,
+		Rev:              core.NewSignal(cx, uint64(0)),
+		StatusRev:        core.NewSignal(cx, uint64(0)),
+		KeymapRev:        core.NewSignal(cx, uint64(0)),
+		ActiveSessionID:  core.NewSignal(cx, ""),
+		SidebarOpen:      core.NewSignal(cx, true),
+		SidebarWidth:     core.NewSignal(cx, 240.0),
+		SidebarTab:       core.NewSignal(cx, SidebarSessions),
+		ActivitySort:     core.NewSignal(cx, ActivityBySession),
+		SidebarFilter:    core.NewSignal(cx, ""),
+		PaletteOpen:      core.NewSignal(cx, false),
+		SettingsOpen:     core.NewSignal(cx, false),
+		SettingsCategory: core.NewSignal(cx, SettingsInterface),
+		ActiveMode:       core.NewSignal(cx, ""),
+		PendingChord:     core.NewSignalFunc[[]string](cx, nil, nil),
+		KeyHints:         core.NewSignalFunc[[]config.KeyHint](cx, nil, nil),
+		ToastMessage:     core.NewSignal(cx, ""),
+		Settings:         core.NewSignalFunc(cx, DefaultSettings(), nil),
+		ConnectedHostID:  core.NewSignal(cx, "local"),
+		ConnectionStatus: core.NewSignal(cx, "connected"),
+
+		Blocks:            make(map[string]*BlockState),
+		CollapsedSessions: make(map[string]bool),
+		Hosts: []protocol.HostConfig{
+			{HostID: "local", Name: "Local", Kind: "local", Address: "local"},
+		},
+	}
+
+	s.initConfig()
+	s.initBackend()
+
+	cx.Cleanup(func() {
+		s.Close()
+	})
+	return s
+}
+
+func (s *Store) initConfig() {
+	var cfgOpts []config.Option
+	if s.opts.AppleKeys != nil {
+		cfgOpts = append(cfgOpts, config.WithAppleKeys(*s.opts.AppleKeys))
+	}
+	cfgPath := s.opts.ConfigPath
+	if cfgPath == "" && s.opts.DemoMode {
+		// In demo/test mode, don't read a developer's personal ~/.config/nsgo-rex/init.lua.
+		cfgPath = filepath.Join(os.TempDir(), "rex-test-nonexistent-init.lua")
+	}
+	s.configMgr = config.NewManager(cfgPath, cfgOpts...)
+	snap, err := s.configMgr.Reload()
+	if err != nil || snap == nil {
+		snap = &config.Snapshot{
+			Path:     s.configMgr.Path(),
+			Bindings: config.DefaultBindings(),
+			Modes:    map[string]config.ModeConfig{},
+			Actions:  map[string]config.ActionSpec{},
+			Settings: map[string]any{},
+		}
+	}
+	s.applyConfigSnapshot(snap)
+}
+
+func (s *Store) applyConfigSnapshot(snap *config.Snapshot) {
+	enriched := enrichDefaultChords(snap, s.isAppleKeys())
+	if s.matcher == nil {
+		s.matcher = config.NewMatcherWith(enriched, s.isAppleKeys())
+	} else {
+		s.matcher.Update(enriched)
+	}
+	st := core.Untracked(s.cx, s.Settings.Get)
+	st.ConfigPath = enriched.Path
+	st.ConfigGeneration = enriched.Generation
+	st.ConfigHash = enriched.Hash
+	st.KeyBindings = append([]config.Binding(nil), enriched.Bindings...)
+	s.Settings.Set(st)
+	s.KeymapRev.Update(func(v uint64) uint64 { return v + 1 })
+}
+
+func (s *Store) isAppleKeys() bool {
+	if s.opts.AppleKeys != nil {
+		return *s.opts.AppleKeys
+	}
+	return config.DefaultAppleKeys()
+}
+
+// enrichDefaultChords ensures standard Rex prefix chords (ctrl+a ...) and repeat mode
+// exist alongside pkg/config defaults when not explicitly overridden by user init.lua.
+func enrichDefaultChords(snap *config.Snapshot, apple bool) *config.Snapshot {
+	cp := snap.Clone()
+	if cp.Modes == nil {
+		cp.Modes = map[string]config.ModeConfig{}
+	}
+	if cp.Actions == nil {
+		cp.Actions = map[string]config.ActionSpec{}
+	}
+	if _, ok := cp.Modes["repeat"]; !ok {
+		cp.Modes["repeat"] = config.ModeConfig{Name: "repeat", Exclusive: true, Source: "builtin"}
+	}
+	existing := make(map[string]bool, len(cp.Bindings))
+	for _, b := range cp.Bindings {
+		existing[b.Key] = true
+	}
+
+	type chordSpec struct {
+		key    string
+		action string
+		title  string
+		args   map[string]any
+	}
+	chords := []chordSpec{
+		{key: "ctrl+a h", action: "pane.focus", title: "Focus Left", args: map[string]any{"direction": "left"}},
+		{key: "ctrl+a j", action: "pane.focus", title: "Focus Down", args: map[string]any{"direction": "down"}},
+		{key: "ctrl+a k", action: "pane.focus", title: "Focus Up", args: map[string]any{"direction": "up"}},
+		{key: "ctrl+a l", action: "pane.focus", title: "Focus Right", args: map[string]any{"direction": "right"}},
+		{key: "ctrl+a |", action: "pane.split", title: "Split Right", args: map[string]any{"direction": "right"}},
+		{key: "ctrl+a -", action: "pane.split", title: "Split Down", args: map[string]any{"direction": "down"}},
+		{key: "ctrl+a z", action: "pane.zoom", title: "Zoom Pane"},
+		{key: "ctrl+a x", action: "pane.close", title: "Close Pane"},
+		{key: "ctrl+a b", action: "pane.balance", title: "Balance Splits"},
+		{key: "ctrl+a f", action: "pane.float", title: "Float Pane"},
+		{key: "ctrl+a c", action: "client.tab.new", title: "New Tab"},
+		{key: "ctrl+a n", action: "client.tab.next", title: "Next Tab"},
+		{key: "ctrl+a p", action: "client.tab.previous", title: "Previous Tab"},
+		{key: "ctrl+a [", action: "pane.copy_mode.enter", title: "Copy Mode"},
+		{key: "ctrl+a ctrl+r", action: "client.mode.enter", title: "Repeat Mode", args: map[string]any{"mode": "repeat"}},
+		{key: "repeat/h", action: "pane.resize", title: "Resize Left", args: map[string]any{"direction": "left", "amount": 0.05}},
+		{key: "repeat/j", action: "pane.resize", title: "Resize Down", args: map[string]any{"direction": "down", "amount": 0.05}},
+		{key: "repeat/k", action: "pane.resize", title: "Resize Up", args: map[string]any{"direction": "up", "amount": 0.05}},
+		{key: "repeat/l", action: "pane.resize", title: "Resize Right", args: map[string]any{"direction": "right", "amount": 0.05}},
+		{key: "repeat/escape", action: "client.mode.exit", title: "Exit Mode"},
+	}
+
+	for _, c := range chords {
+		ks, err := config.ParseKeySpecWith(c.key, apple)
+		if err != nil {
+			continue
+		}
+		canon := ks.Canonical()
+		if existing[canon] {
+			continue
+		}
+		cp.Bindings = append(cp.Bindings, config.Binding{
+			Key:     canon,
+			Display: ks.Display(),
+			Mode:    ks.Mode,
+			Strokes: ks.Strokes,
+			Action:  c.action,
+			Args:    c.args,
+			Source:  "builtin",
+			RawKey:  c.key,
+		})
+		if _, hasAct := cp.Actions[c.action]; !hasAct && c.title != "" {
+			cp.Actions[c.action] = config.ActionSpec{Name: c.action, Title: c.title}
+		}
+	}
+	return cp
+}
+
+func (s *Store) initBackend() {
+	if s.opts.ServerAddr != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		cb, err := DialClientBackend(ctx, s.opts.ServerAddr, s.opts.ServerToken)
+		cancel()
+		if err == nil {
+			s.useBackend(cb, s.opts.ServerAddr)
+			if s.bootstrapFromRemote(cb) {
+				return
+			}
+		}
+	}
+	s.useBackend(NewLocalBackend(s.opts.DemoMode), "local")
+	s.CreateSession("Main")
+}
+
+func (s *Store) useBackend(b Backend, hostID string) {
+	if s.unsubEv != nil {
+		s.unsubEv()
+		s.unsubEv = nil
+	}
+	if s.backend != nil {
+		_ = s.backend.Close()
+	}
+	s.backend = b
+	s.ConnectedHostID.Set(hostID)
+	if b.Connected() {
+		s.ConnectionStatus.Set("connected")
+	} else {
+		s.ConnectionStatus.Set("disconnected")
+	}
+	if rs, ok := b.(RemoteSyncer); ok {
+		ch, unsub := rs.SubscribeEvents()
+		s.unsubEv = unsub
+		go s.consumeRemoteEvents(ch)
+	}
+}
+
+func (s *Store) bootstrapFromRemote(rs RemoteSyncer) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	views, err := rs.Bootstrap(ctx)
+	if err != nil || len(views) == 0 {
+		return false
+	}
+	s.Sessions = nil
+	for _, sv := range views {
+		sess := s.sessionFromView(sv)
+		s.Sessions = append(s.Sessions, sess)
+	}
+	if len(s.Sessions) > 0 {
+		s.ActiveSessionID.Set(s.Sessions[0].SessionID)
+	}
+	s.bump()
+	return true
+}
+
+func (s *Store) sessionFromView(sv protocol.SessionView) *SessionState {
+	sess := &SessionState{
+		SessionID:      sv.SessionID,
+		Label:          sv.Label,
+		ActiveWindowID: sv.ActiveWindowID,
+	}
+	if sess.Label == "" {
+		sess.Label = "Session"
+	}
+	for _, wv := range sv.Windows {
+		win := &WindowState{
+			WindowID: wv.WindowID,
+			Label:    wv.Label,
+			Unread:   wv.Unread,
+			Muted:    wv.Muted,
+		}
+		if win.Label == "" {
+			win.Label = "Tab"
+		}
+		var tiled *layout.Layer
+		var floating []*layout.Layer
+		for _, lv := range wv.Layers {
+			for _, bv := range lv.Blocks {
+				if _, exists := s.Blocks[bv.BlockID]; !exists {
+					blk := s.createBlockWithID(bv.BlockID, bv.Label)
+					if bv.Title != "" {
+						blk.Title = bv.Title
+					}
+					if bv.Pwd != "" {
+						blk.Pwd = bv.Pwd
+					}
+					if bv.Status != nil {
+						blk.Status = *bv.Status
+					}
+				}
+			}
+			l := &layout.Layer{
+				LayerID:   lv.LayerID,
+				Kind:      lv.Kind,
+				Bounds:    lv.Bounds,
+				Minimized: lv.Minimized,
+				ZIndex:    lv.ZIndex,
+				Tree:      &layout.Tree{Root: nodeFromView(lv.Layout)},
+			}
+			if lv.Kind == protocol.LayerKindFloating {
+				floating = append(floating, l)
+			} else {
+				tiled = l
+			}
+		}
+		if tiled == nil {
+			blk := s.newBlock("shell")
+			tiled = &layout.Layer{
+				LayerID: protocol.NewLayerID(),
+				Kind:    protocol.LayerKindTiled,
+				Bounds:  [4]float64{0, 0, 1, 1},
+				Tree:    layout.NewTree(blk.BlockID),
+			}
+		}
+		win.Layout = &layout.WindowLayout{
+			Tiled:          tiled,
+			Floating:       floating,
+			FocusedBlockID: wv.FocusedBlockID,
+			ZoomedBlockID:  wv.ZoomedBlockID,
+		}
+		if win.Layout.FocusedBlockID == "" && tiled.Tree != nil {
+			if order := tiled.Tree.BlockOrder(); len(order) > 0 {
+				win.Layout.FocusedBlockID = order[0]
+			}
+		}
+		sess.Windows = append(sess.Windows, win)
+	}
+	if sess.ActiveWindowID == "" && len(sess.Windows) > 0 {
+		sess.ActiveWindowID = sess.Windows[0].WindowID
+	}
+	return sess
+}
+
+func nodeFromView(v *protocol.LayoutNodeView) *layout.Node {
+	if v == nil {
+		return nil
+	}
+	if v.BlockID != "" {
+		return &layout.Node{BlockID: v.BlockID}
+	}
+	return &layout.Node{
+		Axis:   layout.Axis(v.Axis),
+		Ratio:  v.Ratio,
+		First:  nodeFromView(v.First),
+		Second: nodeFromView(v.Second),
+	}
+}
+
+func (s *Store) consumeRemoteEvents(ch <-chan protocol.Event) {
+	for ev := range ch {
+		ev := ev
+		s.post(func() {
+			s.handleRemoteEvent(ev)
+		})
+	}
+}
+
+func (s *Store) handleRemoteEvent(ev protocol.Event) {
+	switch ev.Type {
+	case "terminal.status", "block.status", "program.status":
+		if ev.BlockID == "" || len(ev.Data) == 0 {
+			return
+		}
+		var st protocol.ProgramStatus
+		if err := json.Unmarshal(ev.Data, &st); err == nil {
+			s.UpdateBlockStatus(ev.BlockID, st)
+		}
+	case "terminal.title":
+		if blk := s.Blocks[ev.BlockID]; blk != nil {
+			var payload struct{ Title string `json:"title"` }
+			if err := json.Unmarshal(ev.Data, &payload); err == nil && payload.Title != "" {
+				blk.Title = payload.Title
+				s.bumpStatus()
+			}
+		}
+	case "terminal.pwd":
+		if blk := s.Blocks[ev.BlockID]; blk != nil {
+			var payload struct{ Pwd string `json:"pwd"` }
+			if err := json.Unmarshal(ev.Data, &payload); err == nil && payload.Pwd != "" {
+				blk.Pwd = payload.Pwd
+				s.bumpStatus()
+			}
+		}
+	}
+}
+
+// Close releases all open terminals, config VM, and backend connections.
+func (s *Store) Close() {
+	if s.unsubEv != nil {
+		s.unsubEv()
+		s.unsubEv = nil
+	}
+	for _, blk := range s.Blocks {
+		if blk.Terminal != nil {
+			_ = blk.Terminal.Close()
+		}
+	}
+	if s.configMgr != nil {
+		s.configMgr.Close()
+	}
+	if s.backend != nil {
+		_ = s.backend.Close()
+	}
+}
+
+// Scope returns the store's owning core.Scope.
+func (s *Store) Scope() *core.Scope { return s.cx }
+
+// Matcher returns the active key chord / modal keymap matcher.
+func (s *Store) Matcher() *config.Matcher { return s.matcher }
+
+// ConfigManager returns the Lua configuration manager.
+func (s *Store) ConfigManager() *config.Manager { return s.configMgr }
+
+// Strings returns localized UI strings for the active language setting.
+func (s *Store) Strings() i18n.Strings {
+	return i18n.Resolve(s.cx, s.Settings.Get().Language)
+}
+
+// IsDark reports whether Rex is currently rendering in dark mode.
+func (s *Store) IsDark() bool {
+	scheme := s.Settings.Get().ColorScheme
+	switch scheme {
+	case "dark":
+		return true
+	case "light":
+		return false
+	default:
+		if s.cx != nil {
+			return s.cx.Env().Dark()
+		}
+		return true
+	}
+}
+
+// ActiveThemeName returns the active Ghostty theme name for the current color scheme.
+func (s *Store) ActiveThemeName() string {
+	st := s.Settings.Get()
+	if s.IsDark() {
+		return st.DarkTheme
+	}
+	return st.LightTheme
+}
+
+// Palette computes the current theme-tinted Rex chrome palette.
+func (s *Store) Palette() theme.ChromePalette {
+	st := s.Settings.Get()
+	dark := s.IsDark()
+	name := st.LightTheme
+	if dark {
+		name = st.DarkTheme
+	}
+	return theme.Compute(s.cx, dark, name, st.TintWithTheme)
+}
+
+// PassKeys returns all key strokes the terminal view should forward to Rex.
+func (s *Store) PassKeys() []string {
+	if s.matcher == nil {
+		return nil
+	}
+	return s.matcher.PassKeys()
+}
+
+func (s *Store) post(fn func()) {
+	if s.cx != nil {
+		s.cx.Post(fn)
+	}
+}
+
+func (s *Store) bump() {
+	s.Rev.Update(func(v uint64) uint64 { return v + 1 })
+}
+
+func (s *Store) bumpStatus() {
+	s.StatusRev.Update(func(v uint64) uint64 { return v + 1 })
+}
+
+// Notify shows a brief non-intrusive toast message.
+func (s *Store) Notify(msg string) {
+	s.toastSeq++
+	seq := s.toastSeq
+	s.ToastMessage.Set(msg)
+	go func() {
+		time.Sleep(2400 * time.Millisecond)
+		s.post(func() {
+			if s.toastSeq == seq {
+				s.ToastMessage.Set("")
+			}
+		})
+	}()
+}
+
+// ActiveSession returns the currently selected session.
+func (s *Store) ActiveSession() *SessionState {
+	id := s.ActiveSessionID.Get()
+	for _, sess := range s.Sessions {
+		if sess.SessionID == id {
+			return sess
+		}
+	}
+	if len(s.Sessions) > 0 {
+		return s.Sessions[0]
+	}
+	return nil
+}
+
+// ActiveWindow returns the active window/tab of the active session.
+func (s *Store) ActiveWindow() *WindowState {
+	sess := s.ActiveSession()
+	if sess == nil {
+		return nil
+	}
+	for _, w := range sess.Windows {
+		if w.WindowID == sess.ActiveWindowID {
+			return w
+		}
+	}
+	if len(sess.Windows) > 0 {
+		return sess.Windows[0]
+	}
+	return nil
+}
+
+// ActiveBlock returns the currently focused block of the active window.
+func (s *Store) ActiveBlock() *BlockState {
+	win := s.ActiveWindow()
+	if win == nil || win.Layout == nil {
+		return nil
+	}
+	if blk := s.Blocks[win.Layout.FocusedBlockID]; blk != nil {
+		return blk
+	}
+	if win.Layout.Tiled != nil && win.Layout.Tiled.Tree != nil {
+		if order := win.Layout.Tiled.Tree.BlockOrder(); len(order) > 0 {
+			return s.Blocks[order[0]]
+		}
+	}
+	return nil
+}
+
+// newBlock allocates a new BlockState with a live terminal and OSC parser.
+func (s *Store) newBlock(label string) *BlockState {
+	s.blockSeq++
+	if label == "" {
+		label = fmt.Sprintf("shell %d", s.blockSeq)
+	}
+	return s.createBlockWithID(protocol.NewBlockID(), label)
+}
+
+func (s *Store) createBlockWithID(blockID, label string) *BlockState {
+	blk := &BlockState{
+		BlockID:   blockID,
+		Label:     label,
+		Title:     label,
+		Pwd:       "~",
+		Status:    protocol.ProgramStatus{State: protocol.ProgramStateIdle},
+		Ref:       &terminal.Ref{},
+		CreatedAt: time.Now(),
+	}
+	blk.OSCParser = osc.NewParser(osc.Callbacks{
+		OnStatus: func(st protocol.ProgramStatus) {
+			s.post(func() {
+				s.UpdateBlockStatus(blockID, st)
+			})
+		},
+		OnNotification: func(n protocol.TerminalNotification) {
+			s.post(func() {
+				if core.Untracked(s.cx, s.Settings.Get).ShowSystemNotifications {
+					msg := n.Body
+					if n.Title != "" && msg != "" {
+						msg = n.Title + ": " + msg
+					} else if n.Title != "" {
+						msg = n.Title
+					}
+					if msg != "" {
+						s.Notify(msg)
+					}
+				}
+			})
+		},
+		OnDir: func(dir string) {
+			s.post(func() {
+				if b := s.Blocks[blockID]; b != nil && dir != "" {
+					b.Pwd = dir
+					s.bumpStatus()
+				}
+			})
+		},
+		OnTitle: func(title string) {
+			s.post(func() {
+				if b := s.Blocks[blockID]; b != nil && title != "" {
+					b.Title = title
+					s.bumpStatus()
+				}
+			})
+		},
+	})
+
+	cb := BlockCallbacks{
+		OnTitle: func(id, title string) {
+			s.post(func() {
+				if b := s.Blocks[id]; b != nil && title != "" {
+					b.Title = title
+					s.bumpStatus()
+				}
+			})
+		},
+		OnDir: func(id, dir string) {
+			s.post(func() {
+				if b := s.Blocks[id]; b != nil && dir != "" {
+					b.Pwd = dir
+					s.bumpStatus()
+				}
+			})
+		},
+		OnExit: func(id string, code int) {
+			s.post(func() {
+				if b := s.Blocks[id]; b != nil {
+					b.Exited = true
+					b.ExitCode = code
+					s.bumpStatus()
+				}
+			})
+		},
+		OnOutput: func(id string, data []byte) {
+			if blk.OSCParser != nil {
+				blk.OSCParser.Feed(data)
+			}
+		},
+		OnSearch: func(id string, st terminal.SearchStatus) {
+			s.post(func() {
+				if b := s.Blocks[id]; b != nil {
+					b.SearchStatus = st
+					s.bumpStatus()
+				}
+			})
+		},
+	}
+
+	settings := core.Untracked(s.cx, s.Settings.Get)
+	if term, err := s.backend.OpenBlockTerminal(context.Background(), blockID, settings, cb); err == nil {
+		blk.Terminal = term
+	}
+	s.Blocks[blockID] = blk
+	return blk
+}
+
+// UpdateBlockStatus updates a block's OSC 7501 program status and marks background tabs unread if appropriate.
+func (s *Store) UpdateBlockStatus(blockID string, st protocol.ProgramStatus) {
+	blk := s.Blocks[blockID]
+	if blk == nil {
+		return
+	}
+	if st.UpdatedAt.IsZero() {
+		st.UpdatedAt = time.Now()
+	}
+	blk.Status = st
+	// Mark background tab unread when an agent transitions to blocked/error/done.
+	if st.State == protocol.ProgramStateBlocked || st.State == protocol.ProgramStateError || st.State == protocol.ProgramStateDone {
+		activeWin := s.ActiveWindow()
+		for _, sess := range s.Sessions {
+			for _, w := range sess.Windows {
+				if w.Layout != nil && w.Layout.FindLayer(blockID) != nil {
+					if !w.Muted && (activeWin == nil || activeWin.WindowID != w.WindowID) {
+						w.Unread = true
+					}
+				}
+			}
+		}
+	}
+	s.bumpStatus()
+}
+
+// WindowStatus computes the highest-priority OSC 7501 status among all blocks in a window.
+func (s *Store) WindowStatus(w *WindowState) protocol.ProgramStatus {
+	if w == nil || w.Layout == nil {
+		return protocol.ProgramStatus{State: protocol.ProgramStateIdle}
+	}
+	best := protocol.ProgramStatus{State: protocol.ProgramStateIdle}
+	bestPrio := 0
+	for _, layer := range w.Layout.AllLayers() {
+		if layer.Tree == nil {
+			continue
+		}
+		for _, bid := range layer.Tree.BlockOrder() {
+			blk := s.Blocks[bid]
+			if blk == nil {
+				continue
+			}
+			p := statusPriority(blk.Status.State)
+			if p > bestPrio {
+				bestPrio = p
+				best = blk.Status
+			}
+		}
+	}
+	return best
+}
+
+// ActivityItem represents an active (non-idle) block for the Sidebar Activity tab.
+type ActivityItem struct {
+	SessionID    string
+	SessionLabel string
+	WindowID     string
+	WindowLabel  string
+	Block        *BlockState
+	Priority     int
+}
+
+// ActiveItems returns all blocks with non-idle OSC 7501 statuses, sorted by the active sort mode.
+func (s *Store) ActiveItems() []ActivityItem {
+	var out []ActivityItem
+	st := s.Settings.Get()
+	for _, sess := range s.Sessions {
+		for _, w := range sess.Windows {
+			if w.Layout == nil {
+				continue
+			}
+			for _, layer := range w.Layout.AllLayers() {
+				if layer.Tree == nil {
+					continue
+				}
+				for _, bid := range layer.Tree.BlockOrder() {
+					blk := s.Blocks[bid]
+					if blk == nil {
+						continue
+					}
+					if !statusEnabled(st, blk.Status.State) {
+						continue
+					}
+					out = append(out, ActivityItem{
+						SessionID:    sess.SessionID,
+						SessionLabel: sess.Label,
+						WindowID:     w.WindowID,
+						WindowLabel:  w.Label,
+						Block:        blk,
+						Priority:     statusPriority(blk.Status.State),
+					})
+				}
+			}
+		}
+	}
+	if s.ActivitySort.Get() == ActivityByPriority {
+		sort.SliceStable(out, func(i, j int) bool {
+			if out[i].Priority != out[j].Priority {
+				return out[i].Priority > out[j].Priority
+			}
+			return out[i].Block.Status.UpdatedAt.After(out[j].Block.Status.UpdatedAt)
+		})
+	}
+	return out
+}
+
+func statusPriority(state string) int {
+	switch state {
+	case protocol.ProgramStateError:
+		return 5
+	case protocol.ProgramStateBlocked:
+		return 4
+	case protocol.ProgramStateWorking:
+		return 3
+	case protocol.ProgramStateDone:
+		return 2
+	default:
+		return 0
+	}
+}
+
+func statusEnabled(st Settings, state string) bool {
+	switch state {
+	case protocol.ProgramStateWorking:
+		return st.StatusWorking
+	case protocol.ProgramStateBlocked:
+		return st.StatusBlocked
+	case protocol.ProgramStateError:
+		return st.StatusError
+	case protocol.ProgramStateDone:
+		return st.StatusDone
+	default:
+		return false
+	}
+}
+
+// CreateSession adds a new session with an initial tab and terminal block, and selects it.
+func (s *Store) CreateSession(label string) *SessionState {
+	s.sessionSeq++
+	if strings.TrimSpace(label) == "" {
+		label = fmt.Sprintf("Session %d", s.sessionSeq)
+	}
+	blk := s.newBlock("zsh")
+	winID := protocol.NewWindowID()
+	s.tabSeq++
+	win := &WindowState{
+		WindowID: winID,
+		Label:    fmt.Sprintf("Tab %d", s.tabSeq),
+		Layout:   layout.NewWindowLayout(protocol.NewLayerID(), blk.BlockID),
+	}
+	sess := &SessionState{
+		SessionID:      protocol.NewSessionID(),
+		Label:          label,
+		ActiveWindowID: winID,
+		Windows:        []*WindowState{win},
+	}
+	s.Sessions = append(s.Sessions, sess)
+	s.ActiveSessionID.Set(sess.SessionID)
+	s.recordFocus(blk.BlockID)
+	s.bump()
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		go func() { _, _ = rs.SyncCreateSession(context.Background(), label) }()
+	}
+	return sess
+}
+
+// SelectSession activates a session by ID.
+func (s *Store) SelectSession(sessionID string) {
+	for _, sess := range s.Sessions {
+		if sess.SessionID == sessionID {
+			s.ActiveSessionID.Set(sessionID)
+			if w := s.ActiveWindow(); w != nil {
+				w.Unread = false
+			}
+			s.bump()
+			return
+		}
+	}
+}
+
+// SelectWindow activates a specific tab inside a session.
+func (s *Store) SelectWindow(sessionID, windowID string) {
+	for _, sess := range s.Sessions {
+		if sess.SessionID != sessionID {
+			continue
+		}
+		for _, w := range sess.Windows {
+			if w.WindowID == windowID {
+				sess.ActiveWindowID = windowID
+				w.Unread = false
+				s.ActiveSessionID.Set(sessionID)
+				if w.Layout != nil {
+					s.focusBlockRef(w.Layout.FocusedBlockID)
+				}
+				s.bump()
+				return
+			}
+		}
+	}
+}
+
+// FocusBlock focuses blockID (switching session/window if needed).
+func (s *Store) FocusBlock(blockID string) {
+	for _, sess := range s.Sessions {
+		for _, w := range sess.Windows {
+			if w.Layout != nil && w.Layout.FindLayer(blockID) != nil {
+				sess.ActiveWindowID = w.WindowID
+				w.Unread = false
+				w.Layout.FocusedBlockID = blockID
+				s.ActiveSessionID.Set(sess.SessionID)
+				s.recordFocus(blockID)
+				s.focusBlockRef(blockID)
+				s.bump()
+				return
+			}
+		}
+	}
+}
+
+func (s *Store) focusBlockRef(blockID string) {
+	if blk := s.Blocks[blockID]; blk != nil && blk.Ref != nil {
+		blk.Ref.Focus()
+	}
+}
+
+func (s *Store) recordFocus(blockID string) {
+	if blockID == "" {
+		return
+	}
+	if len(s.FocusHistory) > 0 && s.FocusHistory[len(s.FocusHistory)-1] == blockID {
+		return
+	}
+	s.FocusHistory = append(s.FocusHistory, blockID)
+	if len(s.FocusHistory) > 64 {
+		s.FocusHistory = s.FocusHistory[len(s.FocusHistory)-64:]
+	}
+}
+
+// SetSplitRatio updates a tiled split divider ratio in real time.
+func (s *Store) SetSplitRatio(windowID, path string, ratio float64) {
+	for _, sess := range s.Sessions {
+		for _, w := range sess.Windows {
+			if w.WindowID == windowID && w.Layout != nil && w.Layout.Tiled != nil && w.Layout.Tiled.Tree != nil {
+				if err := w.Layout.Tiled.Tree.SetSplitRatio(path, ratio); err == nil {
+					s.bump()
+				}
+				return
+			}
+		}
+	}
+}
+
+// ToggleSessionCollapsed toggles a session group's collapse state in the sidebar.
+func (s *Store) ToggleSessionCollapsed(sessionID string) {
+	s.CollapsedSessions[sessionID] = !s.CollapsedSessions[sessionID]
+	s.bump()
+}
+
+// AddHost registers a remote host target.
+func (s *Store) AddHost(name, address string) {
+	name = strings.TrimSpace(name)
+	address = strings.TrimSpace(address)
+	if address == "" {
+		return
+	}
+	if name == "" {
+		name = address
+	}
+	host := protocol.HostConfig{
+		HostID:  protocol.NewHostID(),
+		Name:    name,
+		Kind:    "remote",
+		Address: address,
+	}
+	s.Hosts = append(s.Hosts, host)
+	s.bump()
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		go func() { _ = rs.SyncPutHost(context.Background(), host) }()
+	}
+}
+
+// RemoveHost removes a non-local host configuration.
+func (s *Store) RemoveHost(hostID string) {
+	if hostID == "local" {
+		return
+	}
+	kept := s.Hosts[:0]
+	for _, h := range s.Hosts {
+		if h.HostID != hostID {
+			kept = append(kept, h)
+		}
+	}
+	s.Hosts = kept
+	if s.ConnectedHostID.Get() == hostID {
+		s.ConnectHost("local")
+	}
+	s.bump()
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		go func() { _ = rs.SyncRemoveHost(context.Background(), hostID) }()
+	}
+}
+
+// ConnectHost switches the active backend to the selected host (local or remote).
+func (s *Store) ConnectHost(hostID string) {
+	if hostID == "local" {
+		s.useBackend(NewLocalBackend(s.opts.DemoMode), "local")
+		s.Notify("Connected to Local")
+		s.bump()
+		return
+	}
+	var target *protocol.HostConfig
+	for i := range s.Hosts {
+		if s.Hosts[i].HostID == hostID {
+			target = &s.Hosts[i]
+			break
+		}
+	}
+	if target == nil {
+		return
+	}
+	s.ConnectionStatus.Set("connecting")
+	addr := target.Address
+	name := target.Name
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		cb, err := DialClientBackend(ctx, addr, "")
+		cancel()
+		s.post(func() {
+			if err != nil {
+				s.ConnectionStatus.Set("disconnected")
+				s.Notify(fmt.Sprintf("Failed to connect to %s: %v", name, err))
+				return
+			}
+			s.useBackend(cb, hostID)
+			_ = s.bootstrapFromRemote(cb)
+			s.Notify("Connected to " + name)
+			s.bump()
+		})
+	}()
+}
+
+// UpdateSettings atomically replaces settings and propagates cursor/appearance changes.
+func (s *Store) UpdateSettings(fn func(*Settings)) {
+	st := core.Untracked(s.cx, s.Settings.Get)
+	prevCursor := st.CursorStyle
+	prevScheme := st.ColorScheme
+	fn(&st)
+	s.Settings.Set(st)
+	if st.CursorStyle != prevCursor {
+		cs := st.TerminalCursorStyle()
+		for _, blk := range s.Blocks {
+			if blk.Terminal != nil {
+				blk.Terminal.SetCursor(cs)
+			}
+		}
+	}
+	if st.ColorScheme != prevScheme && s.cx != nil {
+		switch st.ColorScheme {
+		case "dark":
+			s.cx.SetAppearance(core.AppearanceDark)
+		case "light":
+			s.cx.SetAppearance(core.AppearanceLight)
+		default:
+			s.cx.SetAppearance(core.AppearanceSystem)
+		}
+	}
+	s.bumpStatus()
+}
+
+// ApplyPendingChord updates the Key Sequence Hints HUD signals from a Matcher result.
+func (s *Store) SyncMatcherHUD() {
+	if s.matcher == nil {
+		return
+	}
+	s.ActiveMode.Set(s.matcher.ActiveMode())
+	prefix := s.matcher.PendingPrefix()
+	s.PendingChord.Set(prefix)
+	if len(prefix) > 0 {
+		s.KeyHints.Set(s.matcher.PendingHints())
+	} else if s.matcher.ActiveMode() != "" {
+		s.KeyHints.Set(s.matcher.ModeHints())
+	} else {
+		s.KeyHints.Set(nil)
+	}
+	s.KeymapRev.Update(func(v uint64) uint64 { return v + 1 })
+}
+
+// HasModalOpen reports whether Palette or Settings modal is open.
+func (s *Store) HasModalOpen() bool {
+	return s.PaletteOpen.Get() || s.SettingsOpen.Get()
+}

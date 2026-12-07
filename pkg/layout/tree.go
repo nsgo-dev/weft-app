@@ -1,0 +1,615 @@
+package layout
+
+import (
+	"errors"
+	"math"
+	"strings"
+
+	"github.com/nsgo-dev/terminal-app/pkg/protocol"
+)
+
+// Axis identifies how a split node divides its rectangle.
+type Axis string
+
+const (
+	// AxisHorizontal splits a region left (First) and right (Second).
+	AxisHorizontal Axis = protocol.AxisHorizontal
+	// AxisVertical splits a region top (First) and bottom (Second).
+	AxisVertical Axis = protocol.AxisVertical
+)
+
+// Direction specifies spatial intent for splits, moves, resizes, and focus navigation.
+type Direction string
+
+const (
+	DirLeft  Direction = "left"
+	DirRight Direction = "right"
+	DirUp    Direction = "up"
+	DirDown  Direction = "down"
+	DirAuto  Direction = "auto"
+)
+
+const (
+	MinRatio     = 0.1
+	MaxRatio     = 0.9
+	DefaultRatio = 0.5
+)
+
+const geomEps = 1e-9
+
+var (
+	ErrBlockNotFound        = errors.New("layout: block not found")
+	ErrDuplicateBlock       = errors.New("layout: block already exists in tree")
+	ErrInvalidBlockID       = errors.New("layout: invalid empty block id")
+	ErrInvalidDirection     = errors.New("layout: invalid direction")
+	ErrInvalidPath          = errors.New("layout: invalid split path")
+	ErrNoMatchingSplit      = errors.New("layout: no ancestor split matches axis")
+	ErrSameBlock            = errors.New("layout: source and target blocks are identical")
+	ErrLayerNotFound        = errors.New("layout: layer not found")
+	ErrInvalidBounds        = errors.New("layout: invalid layer bounds")
+	ErrCannotModifyTiled    = errors.New("layout: operation not allowed on tiled layer")
+)
+
+// Rect represents a normalized rectangle in [0, 1] x [0, 1].
+type Rect struct {
+	X float64
+	Y float64
+	W float64
+	H float64
+}
+
+// ToArray returns the rectangle as [x, y, w, h].
+func (r Rect) ToArray() [4]float64 {
+	return [4]float64{r.X, r.Y, r.W, r.H}
+}
+
+// Node is either a leaf holding BlockID or an internal split node with First and Second children.
+type Node struct {
+	BlockID string
+	Axis    Axis
+	Ratio   float64
+	First   *Node
+	Second  *Node
+}
+
+// IsLeaf reports whether n is a leaf block node.
+func (n *Node) IsLeaf() bool {
+	return n != nil && n.BlockID != ""
+}
+
+// Tree represents a binary space partitioning layout tree.
+type Tree struct {
+	Root *Node
+}
+
+// NewTree creates a layout tree containing a single root block (or an empty tree if blockID is empty).
+func NewTree(blockID string) *Tree {
+	if blockID == "" {
+		return &Tree{}
+	}
+	return &Tree{
+		Root: &Node{BlockID: blockID},
+	}
+}
+
+// clampRatio constrains a split ratio to [MinRatio, MaxRatio].
+func clampRatio(r float64) float64 {
+	if math.IsNaN(r) {
+		return DefaultRatio
+	}
+	if r < MinRatio {
+		return MinRatio
+	}
+	if r > MaxRatio {
+		return MaxRatio
+	}
+	return r
+}
+
+// Contains reports whether blockID exists in the tree.
+func (t *Tree) Contains(blockID string) bool {
+	return t.findLeaf(t.Root, blockID) != nil
+}
+
+func (t *Tree) findLeaf(n *Node, blockID string) *Node {
+	if n == nil || blockID == "" {
+		return nil
+	}
+	if n.IsLeaf() {
+		if n.BlockID == blockID {
+			return n
+		}
+		return nil
+	}
+	if found := t.findLeaf(n.First, blockID); found != nil {
+		return found
+	}
+	return t.findLeaf(n.Second, blockID)
+}
+
+// Split splits targetBlockID in direction dir, inserting newBlockID alongside it.
+// DirLeft and DirUp place newBlockID in First; DirRight and DirDown place it in Second.
+// DirAuto chooses DirRight when the target's rect is at least as wide as tall, and DirDown otherwise.
+func (t *Tree) Split(targetBlockID string, dir Direction, newBlockID string) error {
+	if newBlockID == "" {
+		return ErrInvalidBlockID
+	}
+	if t.Contains(newBlockID) {
+		return ErrDuplicateBlock
+	}
+	target := t.findLeaf(t.Root, targetBlockID)
+	if target == nil {
+		return ErrBlockNotFound
+	}
+
+	resolvedDir := dir
+	if dir == DirAuto {
+		r, ok := t.Rects()[targetBlockID]
+		if !ok || r.W+geomEps >= r.H {
+			resolvedDir = DirRight
+		} else {
+			resolvedDir = DirDown
+		}
+	}
+
+	var axis Axis
+	var newFirst bool
+	switch resolvedDir {
+	case DirLeft:
+		axis = AxisHorizontal
+		newFirst = true
+	case DirRight:
+		axis = AxisHorizontal
+		newFirst = false
+	case DirUp:
+		axis = AxisVertical
+		newFirst = true
+	case DirDown:
+		axis = AxisVertical
+		newFirst = false
+	default:
+		return ErrInvalidDirection
+	}
+
+	oldLeaf := &Node{BlockID: target.BlockID}
+	newLeaf := &Node{BlockID: newBlockID}
+
+	target.BlockID = ""
+	target.Axis = axis
+	target.Ratio = DefaultRatio
+	if newFirst {
+		target.First = newLeaf
+		target.Second = oldLeaf
+	} else {
+		target.First = oldLeaf
+		target.Second = newLeaf
+	}
+	return nil
+}
+
+// Remove deletes blockID from the tree and promotes its sibling.
+// It returns the nearest neighbor block ID to focus next, whether the tree is now empty, and any error.
+func (t *Tree) Remove(blockID string) (nextFocus string, empty bool, err error) {
+	if t.Root == nil {
+		return "", true, ErrBlockNotFound
+	}
+	if t.Root.IsLeaf() {
+		if t.Root.BlockID != blockID {
+			return "", false, ErrBlockNotFound
+		}
+		t.Root = nil
+		return "", true, nil
+	}
+
+	var removed bool
+	t.Root, nextFocus, removed = removeNode(t.Root, blockID)
+	if !removed {
+		return "", false, ErrBlockNotFound
+	}
+	return nextFocus, t.Root == nil, nil
+}
+
+func removeNode(n *Node, blockID string) (replacement *Node, nextFocus string, removed bool) {
+	if n == nil || n.IsLeaf() {
+		return n, "", false
+	}
+
+	if n.First != nil && n.First.IsLeaf() && n.First.BlockID == blockID {
+		return n.Second, firstLeafID(n.Second), true
+	}
+	if n.Second != nil && n.Second.IsLeaf() && n.Second.BlockID == blockID {
+		return n.First, lastLeafID(n.First), true
+	}
+
+	if rep, nf, ok := removeNode(n.First, blockID); ok {
+		n.First = rep
+		return n, nf, true
+	}
+	if rep, nf, ok := removeNode(n.Second, blockID); ok {
+		n.Second = rep
+		return n, nf, true
+	}
+	return n, "", false
+}
+
+func firstLeafID(n *Node) string {
+	for n != nil {
+		if n.IsLeaf() {
+			return n.BlockID
+		}
+		n = n.First
+	}
+	return ""
+}
+
+func lastLeafID(n *Node) string {
+	for n != nil {
+		if n.IsLeaf() {
+			return n.BlockID
+		}
+		n = n.Second
+	}
+	return ""
+}
+
+// Swap exchanges the positions of blockA and blockB in place.
+func (t *Tree) Swap(blockA, blockB string) error {
+	nodeA := t.findLeaf(t.Root, blockA)
+	if nodeA == nil {
+		return ErrBlockNotFound
+	}
+	nodeB := t.findLeaf(t.Root, blockB)
+	if nodeB == nil {
+		return ErrBlockNotFound
+	}
+	if blockA == blockB {
+		return nil
+	}
+	nodeA.BlockID, nodeB.BlockID = nodeB.BlockID, nodeA.BlockID
+	return nil
+}
+
+// Move detaches srcID from its current position and splits targetID in direction dir.
+func (t *Tree) Move(srcID, targetID string, dir Direction) error {
+	if srcID == targetID {
+		return ErrSameBlock
+	}
+	switch dir {
+	case DirLeft, DirRight, DirUp, DirDown, DirAuto:
+	default:
+		return ErrInvalidDirection
+	}
+	if !t.Contains(srcID) || !t.Contains(targetID) {
+		return ErrBlockNotFound
+	}
+	if _, _, err := t.Remove(srcID); err != nil {
+		return err
+	}
+	return t.Split(targetID, dir, srcID)
+}
+
+// Resize walks up ancestors from blockID to find the nearest split matching dir's axis
+// and adjusts its ratio by amount (positive toward DirRight/DirDown, negative toward DirLeft/DirUp),
+// clamped to [MinRatio, MaxRatio].
+func (t *Tree) Resize(blockID string, dir Direction, amount float64) error {
+	var axis Axis
+	var sign float64
+	switch dir {
+	case DirLeft:
+		axis = AxisHorizontal
+		sign = -1
+	case DirRight:
+		axis = AxisHorizontal
+		sign = 1
+	case DirUp:
+		axis = AxisVertical
+		sign = -1
+	case DirDown:
+		axis = AxisVertical
+		sign = 1
+	default:
+		return ErrInvalidDirection
+	}
+
+	ancestors, found := findAncestors(t.Root, blockID)
+	if !found {
+		return ErrBlockNotFound
+	}
+
+	for i := len(ancestors) - 1; i >= 0; i-- {
+		if ancestors[i].Axis == axis {
+			ancestors[i].Ratio = clampRatio(ancestors[i].Ratio + sign*amount)
+			return nil
+		}
+	}
+	return ErrNoMatchingSplit
+}
+
+func findAncestors(n *Node, blockID string) ([]*Node, bool) {
+	if n == nil {
+		return nil, false
+	}
+	if n.IsLeaf() {
+		return nil, n.BlockID == blockID
+	}
+	if path, ok := findAncestors(n.First, blockID); ok {
+		return append([]*Node{n}, path...), true
+	}
+	if path, ok := findAncestors(n.Second, blockID); ok {
+		return append([]*Node{n}, path...), true
+	}
+	return nil, false
+}
+
+// SetSplitRatio directly sets the ratio of the split node identified by path
+// ("" for root, "0" for First, "1" for Second, "0.1" for First.Second, etc.).
+func (t *Tree) SetSplitRatio(path string, ratio float64) error {
+	if t.Root == nil {
+		return ErrInvalidPath
+	}
+	cur := t.Root
+	if path != "" {
+		segments := strings.Split(path, ".")
+		for _, seg := range segments {
+			if cur == nil || cur.IsLeaf() {
+				return ErrInvalidPath
+			}
+			switch seg {
+			case "0":
+				cur = cur.First
+			case "1":
+				cur = cur.Second
+			default:
+				return ErrInvalidPath
+			}
+		}
+	}
+	if cur == nil || cur.IsLeaf() {
+		return ErrInvalidPath
+	}
+	cur.Ratio = clampRatio(ratio)
+	return nil
+}
+
+// Balance recursively sets split ratios proportionally to subtree leaf weight
+// along each split's axis so N panes in a row or column receive equal space.
+func (t *Tree) Balance() {
+	balanceNode(t.Root)
+}
+
+func balanceNode(n *Node) {
+	if n == nil || n.IsLeaf() {
+		return
+	}
+	balanceNode(n.First)
+	balanceNode(n.Second)
+	w1 := axisWeight(n.First, n.Axis)
+	w2 := axisWeight(n.Second, n.Axis)
+	total := w1 + w2
+	if total > 0 {
+		n.Ratio = clampRatio(float64(w1) / float64(total))
+	} else {
+		n.Ratio = DefaultRatio
+	}
+}
+
+func axisWeight(n *Node, axis Axis) int {
+	if n == nil {
+		return 0
+	}
+	if n.IsLeaf() {
+		return 1
+	}
+	w1 := axisWeight(n.First, axis)
+	w2 := axisWeight(n.Second, axis)
+	if n.Axis == axis {
+		return w1 + w2
+	}
+	if w1 >= w2 {
+		return w1
+	}
+	return w2
+}
+
+// Rects returns the normalized [0, 1] bounding rectangle for every leaf block in the tree.
+func (t *Tree) Rects() map[string]Rect {
+	out := make(map[string]Rect)
+	if t.Root == nil {
+		return out
+	}
+	collectRects(t.Root, Rect{X: 0, Y: 0, W: 1, H: 1}, out)
+	return out
+}
+
+func collectRects(n *Node, r Rect, out map[string]Rect) {
+	if n == nil {
+		return
+	}
+	if n.IsLeaf() {
+		out[n.BlockID] = r
+		return
+	}
+	r1, r2 := splitRect(r, n.Axis, clampRatio(n.Ratio))
+	collectRects(n.First, r1, out)
+	collectRects(n.Second, r2, out)
+}
+
+func splitRect(r Rect, axis Axis, ratio float64) (Rect, Rect) {
+	if axis == AxisVertical {
+		h1 := r.H * ratio
+		return Rect{X: r.X, Y: r.Y, W: r.W, H: h1},
+			Rect{X: r.X, Y: r.Y + h1, W: r.W, H: r.H - h1}
+	}
+	w1 := r.W * ratio
+	return Rect{X: r.X, Y: r.Y, W: w1, H: r.H},
+		Rect{X: r.X + w1, Y: r.Y, W: r.W - w1, H: r.H}
+}
+
+// ToView converts the tree into a protocol.LayoutNodeView with computed normalized rects on every node.
+func (t *Tree) ToView() *protocol.LayoutNodeView {
+	if t.Root == nil {
+		return nil
+	}
+	return toNodeView(t.Root, Rect{X: 0, Y: 0, W: 1, H: 1})
+}
+
+func toNodeView(n *Node, r Rect) *protocol.LayoutNodeView {
+	if n == nil {
+		return nil
+	}
+	if n.IsLeaf() {
+		return &protocol.LayoutNodeView{
+			Rect:    r.ToArray(),
+			BlockID: n.BlockID,
+		}
+	}
+	ratio := clampRatio(n.Ratio)
+	r1, r2 := splitRect(r, n.Axis, ratio)
+	return &protocol.LayoutNodeView{
+		Rect:   r.ToArray(),
+		Axis:   string(n.Axis),
+		Ratio:  ratio,
+		First:  toNodeView(n.First, r1),
+		Second: toNodeView(n.Second, r2),
+	}
+}
+
+type focusCandidate struct {
+	id         string
+	rect       Rect
+	overlaps   bool
+	primaryGap float64
+	perpGap    float64
+	centerDist float64
+	overlapLen float64
+}
+
+// FocusDirection selects the geometric nearest neighbor from fromID in direction dir.
+// Candidates overlapping the perpendicular span of fromID are strictly preferred over non-overlapping ones.
+func (t *Tree) FocusDirection(fromID string, dir Direction) (string, bool) {
+	rects := t.Rects()
+	src, ok := rects[fromID]
+	if !ok {
+		return "", false
+	}
+
+	srcCX := src.X + src.W/2
+	srcCY := src.Y + src.H/2
+
+	var best *focusCandidate
+	for id, cand := range rects {
+		if id == fromID {
+			continue
+		}
+
+		var primaryGap, overlapLen, perpGap, centerDist float64
+		switch dir {
+		case DirLeft:
+			if cand.X+cand.W > src.X+geomEps {
+				continue
+			}
+			primaryGap = math.Max(0, src.X-(cand.X+cand.W))
+			overlapLen = math.Min(src.Y+src.H, cand.Y+cand.H) - math.Max(src.Y, cand.Y)
+			perpGap = math.Max(0, -overlapLen)
+			centerDist = math.Abs((cand.Y + cand.H/2) - srcCY)
+		case DirRight:
+			if cand.X < src.X+src.W-geomEps {
+				continue
+			}
+			primaryGap = math.Max(0, cand.X-(src.X+src.W))
+			overlapLen = math.Min(src.Y+src.H, cand.Y+cand.H) - math.Max(src.Y, cand.Y)
+			perpGap = math.Max(0, -overlapLen)
+			centerDist = math.Abs((cand.Y + cand.H/2) - srcCY)
+		case DirUp:
+			if cand.Y+cand.H > src.Y+geomEps {
+				continue
+			}
+			primaryGap = math.Max(0, src.Y-(cand.Y+cand.H))
+			overlapLen = math.Min(src.X+src.W, cand.X+cand.W) - math.Max(src.X, cand.X)
+			perpGap = math.Max(0, -overlapLen)
+			centerDist = math.Abs((cand.X + cand.W/2) - srcCX)
+		case DirDown:
+			if cand.Y < src.Y+src.H-geomEps {
+				continue
+			}
+			primaryGap = math.Max(0, cand.Y-(src.Y+src.H))
+			overlapLen = math.Min(src.X+src.W, cand.X+cand.W) - math.Max(src.X, cand.X)
+			perpGap = math.Max(0, -overlapLen)
+			centerDist = math.Abs((cand.X + cand.W/2) - srcCX)
+		default:
+			return "", false
+		}
+
+		c := &focusCandidate{
+			id:         id,
+			rect:       cand,
+			overlaps:   overlapLen > geomEps,
+			primaryGap: primaryGap,
+			perpGap:    perpGap,
+			centerDist: centerDist,
+			overlapLen: overlapLen,
+		}
+
+		if best == nil || isBetterFocusCandidate(c, best) {
+			best = c
+		}
+	}
+
+	if best == nil {
+		return "", false
+	}
+	return best.id, true
+}
+
+func isBetterFocusCandidate(a, b *focusCandidate) bool {
+	if a.overlaps != b.overlaps {
+		return a.overlaps
+	}
+	if a.overlaps {
+		if math.Abs(a.primaryGap-b.primaryGap) > geomEps {
+			return a.primaryGap < b.primaryGap
+		}
+		if math.Abs(a.centerDist-b.centerDist) > geomEps {
+			return a.centerDist < b.centerDist
+		}
+		if math.Abs(a.overlapLen-b.overlapLen) > geomEps {
+			return a.overlapLen > b.overlapLen
+		}
+	} else {
+		distA := a.primaryGap + a.perpGap
+		distB := b.primaryGap + b.perpGap
+		if math.Abs(distA-distB) > geomEps {
+			return distA < distB
+		}
+		if math.Abs(a.primaryGap-b.primaryGap) > geomEps {
+			return a.primaryGap < b.primaryGap
+		}
+	}
+	// Deterministic top-left tie-breaker, then lexicographic ID.
+	if math.Abs(a.rect.Y-b.rect.Y) > geomEps {
+		return a.rect.Y < b.rect.Y
+	}
+	if math.Abs(a.rect.X-b.rect.X) > geomEps {
+		return a.rect.X < b.rect.X
+	}
+	return a.id < b.id
+}
+
+// BlockOrder returns all leaf block IDs in deterministic depth-first (First then Second) order.
+func (t *Tree) BlockOrder() []string {
+	var order []string
+	collectOrder(t.Root, &order)
+	return order
+}
+
+func collectOrder(n *Node, order *[]string) {
+	if n == nil {
+		return
+	}
+	if n.IsLeaf() {
+		*order = append(*order, n.BlockID)
+		return
+	}
+	collectOrder(n.First, order)
+	collectOrder(n.Second, order)
+}

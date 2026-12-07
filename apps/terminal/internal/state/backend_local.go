@@ -1,0 +1,87 @@
+package state
+
+import (
+	"context"
+	"runtime"
+
+	"github.com/nsgo-dev/nsgo/base/terminal"
+)
+
+// LocalBackend runs terminals locally via base/terminal.New on desktop,
+// or falls back to interactive in-process DemoConn on mobile/Web/test mode.
+type LocalBackend struct {
+	demoMode bool
+	seq      int
+}
+
+// NewLocalBackend constructs a standalone local backend.
+func NewLocalBackend(demoMode bool) *LocalBackend {
+	return &LocalBackend{demoMode: demoMode}
+}
+
+func (b *LocalBackend) Kind() string    { return "local" }
+func (b *LocalBackend) Address() string { return "local" }
+func (b *LocalBackend) Connected() bool { return true }
+func (b *LocalBackend) Close() error    { return nil }
+
+func (b *LocalBackend) useDemo() bool {
+	if b.demoMode {
+		return true
+	}
+	return runtime.GOOS == "ios" || runtime.GOOS == "android" || runtime.GOOS == "js"
+}
+
+func (b *LocalBackend) OpenBlockTerminal(_ context.Context, blockID string, settings Settings, cb BlockCallbacks) (*terminal.Terminal, error) {
+	b.seq++
+	sb := settings.ScrollbackMB
+	if sb <= 0 {
+		sb = 10
+	}
+	var term *terminal.Terminal
+	opts := terminal.Options{
+		Scrollback:  sb << 20,
+		Cursor:      settings.TerminalCursorStyle(),
+		CursorBlink: settings.CursorBlink,
+		OnTitle: func(title string) {
+			if cb.OnTitle != nil {
+				cb.OnTitle(blockID, title)
+			}
+			if cb.OnDir != nil && term != nil {
+				if d := term.Dir(); d != "" {
+					cb.OnDir(blockID, d)
+				}
+			}
+		},
+		OnExit: func(code int) {
+			if cb.OnExit != nil {
+				cb.OnExit(blockID, code)
+			}
+		},
+		OnSearch: func(s terminal.SearchStatus) {
+			if cb.OnSearch != nil {
+				cb.OnSearch(blockID, s)
+			}
+		},
+	}
+	wrapDemo := func() {
+		opts.Conn = &tapConn{
+			inner: NewDemoConn("shell"),
+			onOutput: func(p []byte) {
+				if cb.OnOutput != nil {
+					cb.OnOutput(blockID, p)
+				}
+			},
+		}
+	}
+	if b.useDemo() {
+		wrapDemo()
+	}
+	var err error
+	term, err = terminal.New(opts)
+	if err != nil && !b.useDemo() {
+		// Graceful fallback to DemoConn if PTY spawn fails in restricted sandbox.
+		wrapDemo()
+		term, err = terminal.New(opts)
+	}
+	return term, err
+}

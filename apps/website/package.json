@@ -1,0 +1,21 @@
+{
+	"name": "rex-website",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "bun --bun vite dev",
+		"build": "bun --bun vite build",
+		"preview": "bun --bun vite preview",
+		"check": "tsc --noEmit",
+		"share-cards": "nsgo-website-share-cards"
+	},
+	"dependencies": {
+		"nsgo-website": "github:nsgo-dev/nsgo-website",
+		"solid-js": "^2.0.4",
+		"vite": "^8.3.8"
+	},
+	"devDependencies": {
+		"@types/bun": "^1.4.5",
+		"typescript": "^6"
+	}
+}

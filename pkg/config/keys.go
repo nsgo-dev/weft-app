@@ -1,0 +1,530 @@
+package config
+
+import (
+	"fmt"
+	"runtime"
+	"strings"
+	"unicode"
+)
+
+// DefaultAppleKeys reports whether the current platform uses Apple-style
+// modifier mapping ("mod" -> "cmd").
+func DefaultAppleKeys() bool {
+	return runtime.GOOS == "darwin"
+}
+
+// KeySpec represents a parsed, canonically normalized Rex key binding
+// specification with an optional mode prefix and one or more chord strokes.
+type KeySpec struct {
+	Mode    string   `json:"mode,omitempty"`
+	Strokes []string `json:"strokes"`
+}
+
+// Canonical returns the canonical key specification string using full key names
+// (e.g. "ctrl+a shift+\\", "repeat/escape", "shift+cmd+z").
+func (k KeySpec) Canonical() string {
+	seq := strings.Join(k.Strokes, " ")
+	if k.Mode != "" {
+		return k.Mode + "/" + seq
+	}
+	return seq
+}
+
+// Display returns the Rex CLI display representation matching `rex keymap`
+// (e.g. "ctrl+a shift+\\", "repeat/esc", "shift+cmd+z").
+func (k KeySpec) Display() string {
+	parts := make([]string, len(k.Strokes))
+	for i, s := range k.Strokes {
+		parts[i] = FormatStrokeDisplay(s)
+	}
+	seq := strings.Join(parts, " ")
+	if k.Mode != "" {
+		return k.Mode + "/" + seq
+	}
+	return seq
+}
+
+// Equal reports whether two KeySpecs have the same mode and canonical strokes.
+func (k KeySpec) Equal(other KeySpec) bool {
+	if k.Mode != other.Mode || len(k.Strokes) != len(other.Strokes) {
+		return false
+	}
+	for i := range k.Strokes {
+		if k.Strokes[i] != other.Strokes[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// Canonical modifier order matching Rex: ctrl, alt, shift, cmd.
+var canonicalModOrder = []string{"ctrl", "alt", "shift", "cmd"}
+
+// keyAliases maps common key aliases to their canonical lower-case key names.
+var keyAliases = map[string]string{
+	"esc":          "escape",
+	"escape":       "escape",
+	"return":       "enter",
+	"ret":          "enter",
+	"cr":           "enter",
+	"enter":        "enter",
+	"bs":           "backspace",
+	"backspace":    "backspace",
+	"del":          "delete",
+	"delete":       "delete",
+	"spc":          "space",
+	"space":        "space",
+	"tab":          "tab",
+	"up":           "up",
+	"arrowup":      "up",
+	"down":         "down",
+	"arrowdown":    "down",
+	"left":         "left",
+	"arrowleft":    "left",
+	"right":        "right",
+	"arrowright":   "right",
+	"home":         "home",
+	"end":          "end",
+	"pgup":         "pageup",
+	"pageup":       "pageup",
+	"page_up":      "pageup",
+	"page-up":      "pageup",
+	"pgdn":         "pagedown",
+	"pgdown":       "pagedown",
+	"pagedown":     "pagedown",
+	"page_down":    "pagedown",
+	"page-down":    "pagedown",
+	"ins":          "insert",
+	"insert":       "insert",
+	"plus":         "+",
+	"minus":        "-",
+	"dash":         "-",
+	"equal":        "=",
+	"equals":       "=",
+	"comma":        ",",
+	"period":       ".",
+	"dot":          ".",
+	"slash":        "/",
+	"backslash":    "\\",
+	"semicolon":    ";",
+	"quote":        "'",
+	"apostrophe":   "'",
+	"backquote":    "`",
+	"grave":        "`",
+	"backtick":     "`",
+	"lbracket":     "[",
+	"bracketleft":  "[",
+	"rbracket":     "]",
+	"bracketright": "]",
+}
+
+// shiftedSymbols maps shifted US-layout punctuation characters to their
+// unshifted base key, implicitly adding the "shift" modifier.
+var shiftedSymbols = map[string]string{
+	"|":  "\\",
+	"~":  "`",
+	"!":  "1",
+	"@":  "2",
+	"#":  "3",
+	"$":  "4",
+	"%":  "5",
+	"^":  "6",
+	"&":  "7",
+	"*":  "8",
+	"(":  "9",
+	")":  "0",
+	"_":  "-",
+	"{":  "[",
+	"}":  "]",
+	":":  ";",
+	"\"": "'",
+	"<":  ",",
+	">":  ".",
+	"?":  "/",
+}
+
+// displayKeyAliases maps canonical key names to their compact display names
+// used by `rex keymap`.
+var displayKeyAliases = map[string]string{
+	"escape": "esc",
+}
+
+// FormatStrokeDisplay formats a canonical stroke for display in `rex keymap`
+// and Key Sequence Hints HUDs.
+func FormatStrokeDisplay(canonicalStroke string) string {
+	if canonicalStroke == "" {
+		return ""
+	}
+	mods, key := splitStrokeParts(canonicalStroke)
+	if disp, ok := displayKeyAliases[key]; ok {
+		key = disp
+	}
+	if len(mods) == 0 {
+		return key
+	}
+	return strings.Join(append(mods, key), "+")
+}
+
+// FormatDisplay parses a key specification and returns its `rex keymap` display
+// string using the current platform's AppleKeys default.
+func FormatDisplay(spec string) (string, error) {
+	return FormatDisplayWith(spec, DefaultAppleKeys())
+}
+
+// FormatDisplayWith parses a key specification with the given AppleKeys flag
+// and returns its `rex keymap` display string.
+func FormatDisplayWith(spec string, apple bool) (string, error) {
+	ks, err := ParseKeySpecWith(spec, apple)
+	if err != nil {
+		return "", err
+	}
+	return ks.Display(), nil
+}
+
+// ParseKeySpec parses and normalizes a Rex key specification (optional
+// `<mode>/` prefix and `>` or space-separated chord strokes) using the current
+// platform's AppleKeys default.
+func ParseKeySpec(spec string) (KeySpec, error) {
+	return ParseKeySpecWith(spec, DefaultAppleKeys())
+}
+
+// ParseKeySpecWith parses and normalizes a Rex key specification with explicit
+// AppleKeys control ("mod" -> "cmd" when apple is true, "ctrl" otherwise).
+func ParseKeySpecWith(spec string, apple bool) (KeySpec, error) {
+	trimmed := strings.TrimSpace(spec)
+	if trimmed == "" {
+		return KeySpec{}, fmt.Errorf("empty key specification")
+	}
+
+	var mode string
+	seqPart := trimmed
+	if idx := strings.IndexByte(trimmed, '/'); idx > 0 {
+		prefix := trimmed[:idx]
+		if isValidModeName(prefix) {
+			mode = strings.ToLower(prefix)
+			seqPart = strings.TrimSpace(trimmed[idx+1:])
+			if seqPart == "" {
+				return KeySpec{}, fmt.Errorf("empty key sequence after mode %q in %q", mode, spec)
+			}
+		}
+	}
+
+	rawTokens, err := splitChordTokens(seqPart)
+	if err != nil {
+		return KeySpec{}, fmt.Errorf("invalid key spec %q: %w", spec, err)
+	}
+	if len(rawTokens) == 0 {
+		return KeySpec{}, fmt.Errorf("empty key specification %q", spec)
+	}
+
+	strokes := make([]string, 0, len(rawTokens))
+	for _, raw := range rawTokens {
+		norm, err := NormalizeStrokeWith(raw, apple)
+		if err != nil {
+			return KeySpec{}, fmt.Errorf("invalid key spec %q: %w", spec, err)
+		}
+		strokes = append(strokes, norm)
+	}
+
+	return KeySpec{
+		Mode:    mode,
+		Strokes: strokes,
+	}, nil
+}
+
+// NormalizeStroke normalizes a single key stroke using the current platform's
+// AppleKeys default.
+func NormalizeStroke(raw string) (string, error) {
+	return NormalizeStrokeWith(raw, DefaultAppleKeys())
+}
+
+// NormalizeStrokeWith normalizes a single key stroke (e.g. "Ctrl+Shift+P",
+// "mod+t", "esc", "|") into canonical modifier order ("ctrl", "alt", "shift",
+// "cmd") plus canonical key name.
+func NormalizeStrokeWith(raw string, apple bool) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", fmt.Errorf("empty key stroke")
+	}
+
+	modTokens, keyToken, err := parseStrokeParts(s)
+	if err != nil {
+		return "", err
+	}
+
+	hasMod := make(map[string]bool, 4)
+	for _, m := range modTokens {
+		canon, ok := normalizeModifier(m, apple)
+		if !ok {
+			return "", fmt.Errorf("unknown modifier %q in stroke %q", m, raw)
+		}
+		hasMod[canon] = true
+	}
+
+	// Check shifted punctuation before lowercasing so symbols map accurately.
+	if unshifted, ok := shiftedSymbols[keyToken]; ok {
+		hasMod["shift"] = true
+		keyToken = unshifted
+	} else {
+		keyToken = strings.ToLower(keyToken)
+		if alias, ok := keyAliases[keyToken]; ok {
+			keyToken = alias
+		}
+	}
+
+	// Reject bare modifier names used as the key itself.
+	if _, isMod := normalizeModifier(keyToken, apple); isMod {
+		return "", fmt.Errorf("modifier %q cannot be used without a key in stroke %q", keyToken, raw)
+	}
+	if !isValidCanonicalKey(keyToken) {
+		return "", fmt.Errorf("invalid key %q in stroke %q", keyToken, raw)
+	}
+
+	parts := make([]string, 0, 5)
+	for _, m := range canonicalModOrder {
+		if hasMod[m] {
+			parts = append(parts, m)
+		}
+	}
+	parts = append(parts, keyToken)
+	return strings.Join(parts, "+"), nil
+}
+
+// isValidCanonicalKey reports whether key is a valid canonical non-modifier key name.
+func isValidCanonicalKey(key string) bool {
+	if key == "" {
+		return false
+	}
+	switch key {
+	case "escape", "enter", "backspace", "delete", "space", "tab",
+		"up", "down", "left", "right",
+		"home", "end", "pageup", "pagedown", "insert":
+		return true
+	}
+	// Function keys f1..f24.
+	if len(key) >= 2 && len(key) <= 3 && key[0] == 'f' {
+		n := 0
+		valid := true
+		for i := 1; i < len(key); i++ {
+			if key[i] < '0' || key[i] > '9' {
+				valid = false
+				break
+			}
+			n = n*10 + int(key[i]-'0')
+		}
+		if valid && n >= 1 && n <= 24 {
+			return true
+		}
+	}
+	// Single printable non-whitespace rune.
+	runes := []rune(key)
+	return len(runes) == 1 && unicode.IsPrint(runes[0]) && !unicode.IsSpace(runes[0])
+}
+
+// isValidModeName reports whether s is a valid Rex mode identifier
+// ([a-zA-Z_][a-zA-Z0-9_-]*).
+func isValidModeName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i, r := range s {
+		if i == 0 {
+			if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_') {
+				return false
+			}
+			continue
+		}
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeModifier(tok string, apple bool) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(tok)) {
+	case "ctrl", "control", "ctl":
+		return "ctrl", true
+	case "alt", "opt", "option":
+		return "alt", true
+	case "shift":
+		return "shift", true
+	case "cmd", "command", "super", "meta", "win", "logo", "gui":
+		return "cmd", true
+	case "mod", "primary":
+		if apple {
+			return "cmd", true
+		}
+		return "ctrl", true
+	default:
+		return "", false
+	}
+}
+
+func isModifierToken(tok string) bool {
+	_, ok := normalizeModifier(tok, true)
+	return ok
+}
+
+func endsWithModifier(tok string) bool {
+	s := tok
+	if idx := strings.LastIndexByte(s, '+'); idx >= 0 {
+		s = s[idx+1:]
+	}
+	return isModifierToken(s)
+}
+
+// parseStrokeParts splits a single stroke like "ctrl+shift+p", "cmd++", or "+"
+// into its modifier tokens and final key token.
+func parseStrokeParts(s string) ([]string, string, error) {
+	if s == "+" {
+		return nil, "+", nil
+	}
+
+	var mods []string
+	// Handle trailing "++" which denotes modifier(s) followed by the "+" key.
+	if strings.HasSuffix(s, "++") {
+		prefix := s[:len(s)-2]
+		if prefix == "" {
+			return nil, "", fmt.Errorf("malformed stroke %q", s)
+		}
+		for _, part := range strings.Split(prefix, "+") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				return nil, "", fmt.Errorf("empty modifier in stroke %q", s)
+			}
+			mods = append(mods, part)
+		}
+		return mods, "+", nil
+	}
+
+	if strings.HasSuffix(s, "+") {
+		return nil, "", fmt.Errorf("dangling '+' in stroke %q", s)
+	}
+
+	parts := strings.Split(s, "+")
+	if len(parts) == 1 {
+		return nil, parts[0], nil
+	}
+	for _, part := range parts[:len(parts)-1] {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return nil, "", fmt.Errorf("empty modifier in stroke %q", s)
+		}
+		mods = append(mods, part)
+	}
+	key := strings.TrimSpace(parts[len(parts)-1])
+	if key == "" {
+		return nil, "", fmt.Errorf("missing key in stroke %q", s)
+	}
+	return mods, key, nil
+}
+
+// splitStrokeParts splits an already-canonical stroke into modifiers and key.
+func splitStrokeParts(canonical string) ([]string, string) {
+	if canonical == "+" {
+		return nil, "+"
+	}
+	if strings.HasSuffix(canonical, "++") {
+		prefix := canonical[:len(canonical)-2]
+		return strings.Split(prefix, "+"), "+"
+	}
+	parts := strings.Split(canonical, "+")
+	if len(parts) == 1 {
+		return nil, parts[0]
+	}
+	return parts[:len(parts)-1], parts[len(parts)-1]
+}
+
+// splitChordTokens splits a key sequence on '>' and whitespace while preserving
+// spaces around '+' joining modifiers to keys and allowing '>' as a key after
+// '+' or as a standalone/post-separator key.
+func splitChordTokens(s string) ([]string, error) {
+	var raw []string
+	var sepBefore []bool
+	var cur strings.Builder
+
+	expectStroke := false
+	pendingSep := false
+
+	flush := func() {
+		if cur.Len() > 0 {
+			raw = append(raw, cur.String())
+			sepBefore = append(sepBefore, pendingSep)
+			cur.Reset()
+			pendingSep = false
+		}
+	}
+
+	for i := 0; i < len(s); {
+		b := s[i]
+		if unicode.IsSpace(rune(b)) {
+			flush()
+			i++
+			for i < len(s) && unicode.IsSpace(rune(s[i])) {
+				i++
+			}
+			continue
+		}
+
+		if b == '>' {
+			curStr := cur.String()
+			// Case 1: '>' immediately follows '+' (e.g. "cmd+>"), so it's the key.
+			if len(curStr) > 0 && curStr[len(curStr)-1] == '+' {
+				cur.WriteByte(b)
+				expectStroke = false
+				i++
+				continue
+			}
+			// Case 2: Standalone '>' at start of sequence, or '>' right after a '>'
+			// chord separator (e.g. "ctrl+a>>").
+			if len(curStr) == 0 && (len(raw) == 0 || expectStroke) {
+				if len(raw) == 0 && i+1 < len(s) && !unicode.IsSpace(rune(s[i+1])) {
+					return nil, fmt.Errorf("unexpected leading '>'")
+				}
+				cur.WriteByte(b)
+				expectStroke = false
+				i++
+				continue
+			}
+			// Case 3: Chord separator '>'.
+			flush()
+			expectStroke = true
+			pendingSep = true
+			i++
+			continue
+		}
+
+		cur.WriteByte(b)
+		expectStroke = false
+		i++
+	}
+	flush()
+
+	if expectStroke {
+		return nil, fmt.Errorf("dangling chord separator '>'")
+	}
+
+	// Merge whitespace-separated modifier joins such as "ctrl + a" or "shift + cmd + p"
+	// without merging across an explicit '>' chord separator.
+	merged := make([]string, 0, len(raw))
+	for i := 0; i < len(raw); i++ {
+		tok := raw[i]
+		for i+1 < len(raw) && !sepBefore[i+1] {
+			next := raw[i+1]
+			if strings.HasSuffix(tok, "+") && tok != "+" && !strings.HasSuffix(tok, "++") {
+				tok += next
+				i++
+				continue
+			}
+			if strings.HasPrefix(next, "+") && endsWithModifier(tok) {
+				tok += next
+				i++
+				continue
+			}
+			break
+		}
+		merged = append(merged, tok)
+	}
+	return merged, nil
+}

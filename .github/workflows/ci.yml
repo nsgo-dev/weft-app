@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  go-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+      - name: Vet all targets
+        run: |
+          go vet ./...
+          GOOS=windows CGO_ENABLED=0 go vet ./pkg/... ./cmd/... ./apps/terminal/...
+          GOOS=js GOARCH=wasm go vet ./pkg/protocol/... ./pkg/layout/... ./pkg/osc/... ./pkg/config/... ./pkg/client/... ./apps/terminal/...
+      - name: Test packages and CLI
+        run: go test -race ./pkg/... ./cmd/...
+      - name: Test NSGo app headless
+        run: go tool nsgo test ./apps/terminal/...
+
+  website:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Build and typecheck website
+        working-directory: apps/website
+        run: |
+          bun install --frozen-lockfile || bun install
+          bun run check
+          bun run build

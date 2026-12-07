@@ -1,0 +1,1007 @@
+package state
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/nsgo-dev/nsgo/base/terminal"
+	"github.com/nsgo-dev/terminal-app/pkg/config"
+	"github.com/nsgo-dev/terminal-app/pkg/layout"
+	"github.com/nsgo-dev/terminal-app/pkg/protocol"
+)
+
+// Dispatch executes any Rex action centrally, supporting both canonical Rex action names
+// (e.g. "client.tab.new", "client.sidebar.toggle") and short config defaults ("tab.create", "ui.sidebar.toggle").
+func (s *Store) Dispatch(action string, args map[string]any) {
+	if args == nil {
+		args = map[string]any{}
+	}
+
+	// Check Lua custom actions first if defined in user's init.lua.
+	if s.configMgr != nil {
+		if snap := s.configMgr.Snapshot(); snap != nil {
+			if spec, ok := snap.Actions[action]; ok && spec.HasRunner {
+				actCtx := config.ActionContext{
+					Mode: s.ActiveMode.Get(),
+				}
+				if sess := s.ActiveSession(); sess != nil {
+					actCtx.SessionID = sess.SessionID
+				}
+				if win := s.ActiveWindow(); win != nil {
+					actCtx.TabID = win.WindowID
+				}
+				if blk := s.ActiveBlock(); blk != nil {
+					actCtx.PaneID = blk.BlockID
+				}
+				_ = s.configMgr.ExecuteLuaAction(action, actCtx, args, config.HostBridge{
+					Queue: func(act string, a map[string]any) {
+						s.post(func() { s.Dispatch(act, a) })
+					},
+				})
+				return
+			}
+		}
+	}
+
+	switch action {
+	// --- Sessions ---
+	case "session.new":
+		s.CreateSession(strArg(args, "label", ""))
+
+	case "session.select":
+		if id := strArg(args, "session_id", ""); id != "" {
+			s.SelectSession(id)
+		}
+
+	case "session.next":
+		s.cycleSession(1)
+
+	case "session.previous":
+		s.cycleSession(-1)
+
+	case "session.rename":
+		if sess := s.ActiveSession(); sess != nil {
+			if lbl := strings.TrimSpace(strArg(args, "label", "")); lbl != "" {
+				sess.Label = lbl
+				s.bump()
+				if rs, ok := s.backend.(RemoteSyncer); ok {
+					go func() { _ = rs.SyncRenameSession(context.Background(), sess.SessionID, lbl) }()
+				}
+			}
+		}
+
+	case "session.close":
+		id := strArg(args, "session_id", "")
+		if id == "" {
+			if sess := s.ActiveSession(); sess != nil {
+				id = sess.SessionID
+			}
+		}
+		s.closeSession(id)
+
+	case "session.undo_close", "pane.undo_close":
+		s.undoClose()
+
+	// --- Tabs / Windows ---
+	case "client.tab.new", "tab.create":
+		s.newTab(strArg(args, "label", ""))
+
+	case "client.tab.close", "tab.close":
+		id := strArg(args, "window_id", "")
+		if id == "" {
+			if w := s.ActiveWindow(); w != nil {
+				id = w.WindowID
+			}
+		}
+		s.closeTab(id)
+
+	case "client.tab.close_others":
+		s.closeOtherTabs()
+
+	case "client.tab.next", "tab.next":
+		s.cycleTab(1)
+
+	case "client.tab.previous", "tab.prev":
+		s.cycleTab(-1)
+
+	case "client.tab.goto", "tab.select":
+		idx := intArg(args, "index", 1) - 1
+		if sess := s.ActiveSession(); sess != nil && idx >= 0 && idx < len(sess.Windows) {
+			s.SelectWindow(sess.SessionID, sess.Windows[idx].WindowID)
+		}
+
+	case "client.tab.move":
+		delta := intArg(args, "delta", 0)
+		s.moveActiveTab(delta)
+
+	case "client.tab.mute":
+		if w := s.findWindowArg(args); w != nil {
+			w.Muted = !w.Muted
+			s.bump()
+		}
+
+	case "client.tab.unread":
+		if w := s.findWindowArg(args); w != nil {
+			w.Unread = !w.Unread
+			s.bump()
+		}
+
+	// --- Panes / Splits / Floating ---
+	case "pane.split":
+		dir := parseDirection(strArg(args, "direction", "right"))
+		s.splitPane(dir)
+
+	case "pane.focus":
+		dir := strArg(args, "direction", "")
+		switch dir {
+		case "next":
+			s.cyclePane(1)
+		case "prev", "previous":
+			s.cyclePane(-1)
+		default:
+			if id := strArg(args, "block_id", ""); id != "" {
+				s.FocusBlock(id)
+			} else if dir != "" {
+				s.focusDirection(parseDirection(dir))
+			}
+		}
+
+	case "pane.focus_next":
+		s.cyclePane(1)
+
+	case "pane.focus_previous":
+		s.cyclePane(-1)
+
+	case "pane.resize":
+		dir := parseDirection(strArg(args, "direction", "right"))
+		amt := floatArg(args, "amount", 0.05)
+		s.resizePane(dir, amt)
+
+	case "pane.balance":
+		s.balanceSplits()
+
+	case "pane.zoom":
+		s.toggleZoom(strArg(args, "block_id", ""))
+
+	case "pane.close":
+		s.closePane(strArg(args, "block_id", ""))
+
+	case "pane.close_others":
+		s.closeOtherPanes()
+
+	case "pane.float":
+		s.floatPane(strArg(args, "block_id", ""))
+
+	case "pane.new_floating":
+		s.newFloatingPane()
+
+	case "pane.minimize_floating":
+		s.toggleMinimizeFloating(strArg(args, "layer_id", ""))
+
+	// --- Clipboard & Copy Mode ---
+	case "pane.copy":
+		if blk := s.ActiveBlock(); blk != nil && blk.Ref != nil {
+			blk.Ref.Copy()
+		}
+
+	case "pane.paste":
+		if blk := s.ActiveBlock(); blk != nil && blk.Ref != nil {
+			blk.Ref.Paste()
+		}
+
+	case "pane.select_all":
+		if blk := s.ActiveBlock(); blk != nil && blk.Ref != nil {
+			blk.Ref.SelectAll()
+		}
+
+	case "pane.copy_mode.enter":
+		s.enterCopyMode()
+
+	case "pane.copy_mode.exit":
+		s.exitCopyMode()
+
+	// --- Find ---
+	case "client.find.open", "pane.find":
+		if blk := s.ActiveBlock(); blk != nil {
+			blk.FindOpen = true
+			s.bump()
+		}
+
+	case "client.find.close":
+		if blk := s.ActiveBlock(); blk != nil {
+			blk.FindOpen = false
+			blk.FindQuery = ""
+			if blk.Terminal != nil {
+				blk.Terminal.EndSearch()
+			}
+			s.bump()
+		}
+
+	case "client.find.next":
+		if blk := s.ActiveBlock(); blk != nil && blk.Terminal != nil {
+			blk.Terminal.SearchNext()
+		}
+
+	case "client.find.previous":
+		if blk := s.ActiveBlock(); blk != nil && blk.Terminal != nil {
+			blk.Terminal.SearchPrevious()
+		}
+
+	// --- Font ---
+	case "client.font.increase", "ui.font.increase":
+		s.UpdateSettings(func(st *Settings) {
+			st.FontSize = min(st.FontSize+1, 32)
+		})
+
+	case "client.font.decrease", "ui.font.decrease":
+		s.UpdateSettings(func(st *Settings) {
+			st.FontSize = max(st.FontSize-1, 8)
+		})
+
+	case "client.font.reset", "ui.font.reset":
+		s.UpdateSettings(func(st *Settings) {
+			st.FontSize = 13
+		})
+
+	// --- UI Chrome ---
+	case "client.sidebar.toggle", "ui.sidebar.toggle":
+		s.SidebarOpen.Update(func(v bool) bool { return !v })
+
+	case "client.sidebar.activity.toggle":
+		if !s.SidebarOpen.Get() {
+			s.SidebarOpen.Set(true)
+			s.SidebarTab.Set(SidebarActivity)
+		} else if s.SidebarTab.Get() == SidebarActivity {
+			s.SidebarTab.Set(SidebarSessions)
+		} else {
+			s.SidebarTab.Set(SidebarActivity)
+		}
+
+	case "client.palette.toggle", "ui.palette.toggle":
+		open := !s.PaletteOpen.Get()
+		if open {
+			s.SettingsOpen.Set(false)
+		}
+		s.PaletteOpen.Set(open)
+
+	case "client.settings", "ui.settings.open":
+		open := !s.SettingsOpen.Get()
+		if cat := strArg(args, "category", ""); cat != "" {
+			s.SettingsCategory.Set(SettingsCategory(cat))
+			open = true
+		}
+		if open {
+			s.PaletteOpen.Set(false)
+		}
+		s.SettingsOpen.Set(open)
+
+	case "client.window.new", "window.create":
+		if s.opts.OnNewWindow != nil {
+			s.opts.OnNewWindow()
+		}
+
+	case "client.config.reload":
+		if s.configMgr != nil {
+			if snap, err := s.configMgr.Reload(); err == nil && snap != nil {
+				s.applyConfigSnapshot(snap)
+				s.Notify(s.Strings().ConfigReloaded)
+			} else if err != nil {
+				s.Notify("Config error: " + err.Error())
+			}
+		}
+
+	case "client.theme.change":
+		name := strArg(args, "theme", "")
+		if name != "" {
+			dark := s.IsDark()
+			s.UpdateSettings(func(st *Settings) {
+				if dark {
+					st.DarkTheme = name
+				} else {
+					st.LightTheme = name
+				}
+			})
+		}
+
+	case "client.appearance.switch_mode":
+		mode := strArg(args, "mode", "")
+		s.UpdateSettings(func(st *Settings) {
+			if mode != "" {
+				st.ColorScheme = mode
+				return
+			}
+			if st.ColorScheme == "dark" {
+				st.ColorScheme = "light"
+			} else {
+				st.ColorScheme = "dark"
+			}
+		})
+
+	// --- Terminal operations ---
+	case "com.superlogical.terminal.clear":
+		if blk := s.ActiveBlock(); blk != nil && blk.Terminal != nil {
+			blk.Terminal.ClearScreen()
+		}
+
+	case "com.superlogical.terminal.reset":
+		if blk := s.ActiveBlock(); blk != nil && blk.Terminal != nil {
+			blk.Terminal.Feed([]byte("\x1bc"))
+			blk.Terminal.ClearScrollback()
+		}
+
+	case "client.prompt.previous":
+		if blk := s.ActiveBlock(); blk != nil && blk.Terminal != nil {
+			blk.Terminal.PreviousCommandMark()
+		}
+
+	case "client.prompt.next":
+		if blk := s.ActiveBlock(); blk != nil && blk.Terminal != nil {
+			blk.Terminal.NextCommandMark()
+		}
+
+	// --- Keymap modes ---
+	case "client.mode.enter", "client.mode.exit", "client.mode.exit_all":
+		if s.matcher != nil {
+			s.matcher.ApplyModeAction(action, args)
+			s.SyncMatcherHUD()
+		}
+	}
+}
+
+func (s *Store) cycleSession(delta int) {
+	if len(s.Sessions) < 2 {
+		return
+	}
+	cur := s.ActiveSessionID.Get()
+	idx := 0
+	for i, sess := range s.Sessions {
+		if sess.SessionID == cur {
+			idx = i
+			break
+		}
+	}
+	next := (idx + delta + len(s.Sessions)) % len(s.Sessions)
+	s.SelectSession(s.Sessions[next].SessionID)
+}
+
+func (s *Store) closeSession(sessionID string) {
+	idx := -1
+	for i, sess := range s.Sessions {
+		if sess.SessionID == sessionID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	sess := s.Sessions[idx]
+	for _, w := range sess.Windows {
+		s.disposeWindowBlocks(w)
+	}
+	s.Sessions = append(s.Sessions[:idx], s.Sessions[idx+1:]...)
+	if len(s.Sessions) == 0 {
+		s.CreateSession("Main")
+		return
+	}
+	if s.ActiveSessionID.Get() == sessionID {
+		nextIdx := min(idx, len(s.Sessions)-1)
+		s.ActiveSessionID.Set(s.Sessions[nextIdx].SessionID)
+	}
+	s.bump()
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		go func() { _ = rs.SyncDestroySession(context.Background(), sessionID) }()
+	}
+}
+
+func (s *Store) newTab(label string) {
+	sess := s.ActiveSession()
+	if sess == nil {
+		s.CreateSession("Main")
+		return
+	}
+	s.tabSeq++
+	if strings.TrimSpace(label) == "" {
+		label = fmt.Sprintf("Tab %d", s.tabSeq)
+	}
+	blk := s.newBlock("zsh")
+	win := &WindowState{
+		WindowID: protocol.NewWindowID(),
+		Label:    label,
+		Layout:   layout.NewWindowLayout(protocol.NewLayerID(), blk.BlockID),
+	}
+	sess.Windows = append(sess.Windows, win)
+	sess.ActiveWindowID = win.WindowID
+	s.recordFocus(blk.BlockID)
+	s.bump()
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		go func() { _, _ = rs.SyncNewWindow(context.Background(), sess.SessionID, label) }()
+	}
+}
+
+func (s *Store) closeTab(windowID string) {
+	sess := s.ActiveSession()
+	if sess == nil {
+		return
+	}
+	idx := -1
+	for i, w := range sess.Windows {
+		if w.WindowID == windowID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	w := sess.Windows[idx]
+	s.UndoStack = append(s.UndoStack, UndoEntry{SessionID: sess.SessionID, WindowID: w.WindowID, Label: w.Label, IsTab: true})
+	s.disposeWindowBlocks(w)
+	sess.Windows = append(sess.Windows[:idx], sess.Windows[idx+1:]...)
+	if len(sess.Windows) == 0 {
+		s.newTab("")
+		return
+	}
+	if sess.ActiveWindowID == windowID {
+		next := min(idx, len(sess.Windows)-1)
+		sess.ActiveWindowID = sess.Windows[next].WindowID
+	}
+	s.bump()
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		go func() { _ = rs.SyncCloseWindow(context.Background(), sess.SessionID, windowID) }()
+	}
+}
+
+func (s *Store) closeOtherTabs() {
+	sess := s.ActiveSession()
+	if sess == nil || len(sess.Windows) <= 1 {
+		return
+	}
+	active := s.ActiveWindow()
+	if active == nil {
+		return
+	}
+	for _, w := range sess.Windows {
+		if w.WindowID != active.WindowID {
+			s.disposeWindowBlocks(w)
+		}
+	}
+	sess.Windows = []*WindowState{active}
+	s.bump()
+}
+
+func (s *Store) cycleTab(delta int) {
+	sess := s.ActiveSession()
+	if sess == nil || len(sess.Windows) < 2 {
+		return
+	}
+	idx := 0
+	for i, w := range sess.Windows {
+		if w.WindowID == sess.ActiveWindowID {
+			idx = i
+			break
+		}
+	}
+	next := (idx + delta + len(sess.Windows)) % len(sess.Windows)
+	s.SelectWindow(sess.SessionID, sess.Windows[next].WindowID)
+}
+
+func (s *Store) moveActiveTab(delta int) {
+	sess := s.ActiveSession()
+	if sess == nil || delta == 0 || len(sess.Windows) < 2 {
+		return
+	}
+	idx := -1
+	for i, w := range sess.Windows {
+		if w.WindowID == sess.ActiveWindowID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	target := idx + delta
+	if target < 0 {
+		target = 0
+	}
+	if target >= len(sess.Windows) {
+		target = len(sess.Windows) - 1
+	}
+	if target == idx {
+		return
+	}
+	sess.Windows[idx], sess.Windows[target] = sess.Windows[target], sess.Windows[idx]
+	s.bump()
+}
+
+func (s *Store) splitPane(dir layout.Direction) {
+	win := s.ActiveWindow()
+	if win == nil || win.Layout == nil {
+		return
+	}
+	targetID := win.Layout.FocusedBlockID
+	layer := win.Layout.FindLayer(targetID)
+	if layer == nil || layer.Tree == nil {
+		layer = win.Layout.Tiled
+		if layer == nil || layer.Tree == nil {
+			return
+		}
+		if order := layer.Tree.BlockOrder(); len(order) > 0 {
+			targetID = order[0]
+		}
+	}
+	blk := s.newBlock("")
+	if err := layer.Tree.Split(targetID, dir, blk.BlockID); err != nil {
+		s.disposeBlock(blk.BlockID)
+		return
+	}
+	if s.Settings.Get().AutobalanceSplits {
+		layer.Tree.Balance()
+	}
+	win.Layout.ZoomedBlockID = ""
+	win.Layout.FocusedBlockID = blk.BlockID
+	s.recordFocus(blk.BlockID)
+	s.bump()
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		if sess := s.ActiveSession(); sess != nil {
+			go func() { _, _ = rs.SyncSplit(context.Background(), sess.SessionID, targetID, string(dir)) }()
+		}
+	}
+}
+
+func (s *Store) focusDirection(dir layout.Direction) {
+	win := s.ActiveWindow()
+	if win == nil || win.Layout == nil {
+		return
+	}
+	layer := win.Layout.FindLayer(win.Layout.FocusedBlockID)
+	if layer == nil || layer.Tree == nil {
+		return
+	}
+	if nextID, ok := layer.Tree.FocusDirection(win.Layout.FocusedBlockID, dir); ok {
+		win.Layout.FocusedBlockID = nextID
+		s.recordFocus(nextID)
+		s.focusBlockRef(nextID)
+		s.bump()
+	}
+}
+
+func (s *Store) cyclePane(delta int) {
+	win := s.ActiveWindow()
+	if win == nil || win.Layout == nil {
+		return
+	}
+	var all []string
+	for _, layer := range win.Layout.AllLayers() {
+		if layer.Minimized || layer.Tree == nil {
+			continue
+		}
+		all = append(all, layer.Tree.BlockOrder()...)
+	}
+	if len(all) < 2 {
+		return
+	}
+	idx := 0
+	for i, id := range all {
+		if id == win.Layout.FocusedBlockID {
+			idx = i
+			break
+		}
+	}
+	next := all[(idx+delta+len(all))%len(all)]
+	win.Layout.FocusedBlockID = next
+	s.recordFocus(next)
+	s.focusBlockRef(next)
+	s.bump()
+}
+
+func (s *Store) resizePane(dir layout.Direction, amount float64) {
+	win := s.ActiveWindow()
+	if win == nil || win.Layout == nil {
+		return
+	}
+	layer := win.Layout.FindLayer(win.Layout.FocusedBlockID)
+	if layer == nil || layer.Tree == nil {
+		return
+	}
+	if err := layer.Tree.Resize(win.Layout.FocusedBlockID, dir, amount); err == nil {
+		s.bump()
+	}
+}
+
+func (s *Store) balanceSplits() {
+	win := s.ActiveWindow()
+	if win == nil || win.Layout == nil || win.Layout.Tiled == nil || win.Layout.Tiled.Tree == nil {
+		return
+	}
+	win.Layout.Tiled.Tree.Balance()
+	s.bump()
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		if sess := s.ActiveSession(); sess != nil {
+			go func() { _ = rs.SyncBalance(context.Background(), sess.SessionID, win.WindowID) }()
+		}
+	}
+}
+
+func (s *Store) toggleZoom(blockID string) {
+	win := s.ActiveWindow()
+	if win == nil || win.Layout == nil {
+		return
+	}
+	if blockID == "" {
+		blockID = win.Layout.FocusedBlockID
+	}
+	if _, err := win.Layout.ToggleZoom(blockID, nil); err == nil {
+		s.bump()
+		if rs, ok := s.backend.(RemoteSyncer); ok {
+			if sess := s.ActiveSession(); sess != nil {
+				go func() { _ = rs.SyncZoomBlock(context.Background(), sess.SessionID, blockID) }()
+			}
+		}
+	}
+}
+
+func (s *Store) closePane(blockID string) {
+	win := s.ActiveWindow()
+	if win == nil || win.Layout == nil {
+		return
+	}
+	if blockID == "" {
+		blockID = win.Layout.FocusedBlockID
+	}
+	layer := win.Layout.FindLayer(blockID)
+	if layer == nil {
+		return
+	}
+	blk := s.Blocks[blockID]
+	label := ""
+	if blk != nil {
+		label = blk.Title
+	}
+	if sess := s.ActiveSession(); sess != nil {
+		s.UndoStack = append(s.UndoStack, UndoEntry{SessionID: sess.SessionID, WindowID: win.WindowID, Label: label, Direction: layout.DirRight})
+	}
+	if layer.Kind == protocol.LayerKindFloating {
+		if len(layer.Tree.BlockOrder()) <= 1 {
+			_, _ = win.Layout.CloseLayer(layer.LayerID)
+			s.disposeBlock(blockID)
+			s.bump()
+			return
+		}
+	}
+	nextFocus, empty, err := layer.Tree.Remove(blockID)
+	if err != nil {
+		return
+	}
+	if win.Layout.ZoomedBlockID == blockID {
+		win.Layout.ZoomedBlockID = ""
+	}
+	s.disposeBlock(blockID)
+	if empty && layer.Kind == protocol.LayerKindTiled {
+		s.closeTab(win.WindowID)
+		return
+	}
+	if nextFocus != "" {
+		win.Layout.FocusedBlockID = nextFocus
+	}
+	s.bump()
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		if sess := s.ActiveSession(); sess != nil {
+			go func() { _ = rs.SyncCloseBlock(context.Background(), sess.SessionID, blockID) }()
+		}
+	}
+}
+
+func (s *Store) closeOtherPanes() {
+	win := s.ActiveWindow()
+	if win == nil || win.Layout == nil || win.Layout.Tiled == nil || win.Layout.Tiled.Tree == nil {
+		return
+	}
+	keep := win.Layout.FocusedBlockID
+	if !win.Layout.Tiled.Tree.Contains(keep) {
+		return
+	}
+	for _, id := range win.Layout.Tiled.Tree.BlockOrder() {
+		if id != keep {
+			_, _, _ = win.Layout.Tiled.Tree.Remove(id)
+			s.disposeBlock(id)
+		}
+	}
+	win.Layout.ZoomedBlockID = ""
+	s.bump()
+}
+
+func (s *Store) floatPane(blockID string) {
+	win := s.ActiveWindow()
+	if win == nil || win.Layout == nil {
+		return
+	}
+	if blockID == "" {
+		blockID = win.Layout.FocusedBlockID
+	}
+	// Keep at least one tiled pane so workspace stays anchored; if only one tiled pane exists, create a new floating pane instead.
+	if win.Layout.Tiled != nil && win.Layout.Tiled.Tree != nil && len(win.Layout.Tiled.Tree.BlockOrder()) <= 1 && win.Layout.Tiled.Tree.Contains(blockID) {
+		s.newFloatingPane()
+		return
+	}
+	if _, err := win.Layout.FloatBlock(blockID, layout.DefaultFloatingBounds); err == nil {
+		s.bump()
+		if rs, ok := s.backend.(RemoteSyncer); ok {
+			if sess := s.ActiveSession(); sess != nil {
+				go func() { _, _ = rs.SyncFloatBlock(context.Background(), sess.SessionID, blockID) }()
+			}
+		}
+	}
+}
+
+func (s *Store) newFloatingPane() {
+	win := s.ActiveWindow()
+	if win == nil || win.Layout == nil {
+		return
+	}
+	blk := s.newBlock("float")
+	offset := float64(len(win.Layout.Floating)%4) * 0.04
+	bounds := [4]float64{0.14 + offset, 0.14 + offset, 0.62, 0.62}
+	win.Layout.NewFloatingLayer(protocol.NewLayerID(), blk.BlockID, bounds)
+	s.recordFocus(blk.BlockID)
+	s.bump()
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		if sess := s.ActiveSession(); sess != nil {
+			go func() { _, _ = rs.SyncNewFloating(context.Background(), sess.SessionID) }()
+		}
+	}
+}
+
+func (s *Store) toggleMinimizeFloating(layerID string) {
+	win := s.ActiveWindow()
+	if win == nil || win.Layout == nil {
+		return
+	}
+	if layerID == "" && len(win.Layout.Floating) > 0 {
+		layerID = win.Layout.Floating[len(win.Layout.Floating)-1].LayerID
+	}
+	for _, fl := range win.Layout.Floating {
+		if fl.LayerID == layerID {
+			_ = win.Layout.SetLayerMinimized(layerID, !fl.Minimized)
+			if !fl.Minimized {
+				_ = win.Layout.RaiseLayer(layerID, "")
+				if fl.Tree != nil {
+					if order := fl.Tree.BlockOrder(); len(order) > 0 {
+						win.Layout.FocusedBlockID = order[0]
+					}
+				}
+			}
+			s.bump()
+			if rs, ok := s.backend.(RemoteSyncer); ok {
+				if sess := s.ActiveSession(); sess != nil {
+					minState := fl.Minimized
+					go func() { _ = rs.SyncMinimizeLayer(context.Background(), sess.SessionID, layerID, minState) }()
+				}
+			}
+			return
+		}
+	}
+}
+
+// RaiseFloating brings a floating layer to the front and focuses its pane.
+func (s *Store) RaiseFloating(layerID string) {
+	win := s.ActiveWindow()
+	if win == nil || win.Layout == nil {
+		return
+	}
+	if err := win.Layout.RaiseLayer(layerID, ""); err == nil {
+		for _, fl := range win.Layout.Floating {
+			if fl.LayerID == layerID {
+				fl.Minimized = false
+				if fl.Tree != nil {
+					if order := fl.Tree.BlockOrder(); len(order) > 0 {
+						win.Layout.FocusedBlockID = order[0]
+					}
+				}
+				break
+			}
+		}
+		s.bump()
+	}
+}
+
+// MoveFloating updates the normalized position of a floating layer.
+func (s *Store) MoveFloating(layerID string, x, y float64) {
+	win := s.ActiveWindow()
+	if win == nil || win.Layout == nil {
+		return
+	}
+	for _, fl := range win.Layout.Floating {
+		if fl.LayerID == layerID {
+			b := fl.Bounds
+			b[0] = max(0, min(x, 1-b[2]))
+			b[1] = max(0, min(y, 1-b[3]))
+			_ = win.Layout.ResizeLayer(layerID, b)
+			s.bump()
+			return
+		}
+	}
+}
+
+// CloseFloatingLayer removes a floating layer and closes its blocks.
+func (s *Store) CloseFloatingLayer(layerID string) {
+	win := s.ActiveWindow()
+	if win == nil || win.Layout == nil {
+		return
+	}
+	removed, err := win.Layout.CloseLayer(layerID)
+	if err != nil {
+		return
+	}
+	for _, id := range removed {
+		s.disposeBlock(id)
+	}
+	s.bump()
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		if sess := s.ActiveSession(); sess != nil {
+			go func() { _ = rs.SyncCloseLayer(context.Background(), sess.SessionID, layerID) }()
+		}
+	}
+}
+
+func (s *Store) undoClose() {
+	if len(s.UndoStack) == 0 {
+		return
+	}
+	entry := s.UndoStack[len(s.UndoStack)-1]
+	s.UndoStack = s.UndoStack[:len(s.UndoStack)-1]
+	if entry.IsTab {
+		s.newTab(entry.Label)
+	} else {
+		dir := entry.Direction
+		if dir == "" {
+			dir = layout.DirRight
+		}
+		s.splitPane(dir)
+	}
+}
+
+func (s *Store) enterCopyMode() {
+	blk := s.ActiveBlock()
+	if blk == nil {
+		return
+	}
+	raw := ""
+	if blk.Terminal != nil {
+		raw = blk.Terminal.Text()
+	}
+	lines := strings.Split(strings.TrimRight(raw, "\n"), "\n")
+	if len(lines) == 0 {
+		lines = []string{""}
+	}
+	lastRow := len(lines) - 1
+	blk.CopyMode = CopyModeState{
+		Active:    true,
+		Mode:      "normal",
+		Lines:     lines,
+		Row:       lastRow,
+		Col:       0,
+		AnchorRow: lastRow,
+		AnchorCol: 0,
+	}
+	s.bump()
+}
+
+func (s *Store) exitCopyMode() {
+	blk := s.ActiveBlock()
+	if blk == nil || !blk.CopyMode.Active {
+		return
+	}
+	blk.CopyMode.Active = false
+	blk.CopyMode.Mode = ""
+	s.bump()
+	s.focusBlockRef(blk.BlockID)
+}
+
+func (s *Store) disposeWindowBlocks(w *WindowState) {
+	if w == nil || w.Layout == nil {
+		return
+	}
+	for _, layer := range w.Layout.AllLayers() {
+		if layer.Tree == nil {
+			continue
+		}
+		for _, id := range layer.Tree.BlockOrder() {
+			s.disposeBlock(id)
+		}
+	}
+}
+
+func (s *Store) disposeBlock(blockID string) {
+	blk := s.Blocks[blockID]
+	if blk == nil {
+		return
+	}
+	delete(s.Blocks, blockID)
+	if blk.Terminal != nil {
+		_ = blk.Terminal.Close()
+	}
+}
+
+func (s *Store) findWindowArg(args map[string]any) *WindowState {
+	if id := strArg(args, "window_id", ""); id != "" {
+		for _, sess := range s.Sessions {
+			for _, w := range sess.Windows {
+				if w.WindowID == id {
+					return w
+				}
+			}
+		}
+	}
+	return s.ActiveWindow()
+}
+
+// ApplySearchQuery drives Terminal.Search for a block's Find Bar.
+func (s *Store) ApplySearchQuery(blockID, query string) {
+	blk := s.Blocks[blockID]
+	if blk == nil {
+		return
+	}
+	blk.FindQuery = query
+	if blk.Terminal != nil {
+		if query == "" {
+			blk.Terminal.EndSearch()
+			blk.SearchStatus = terminal.SearchStatus{}
+		} else {
+			blk.Terminal.Search(query)
+		}
+	}
+	s.bumpStatus()
+}
+
+func strArg(args map[string]any, key, def string) string {
+	if v, ok := args[key]; ok {
+		if str, ok := v.(string); ok {
+			return str
+		}
+	}
+	return def
+}
+
+func intArg(args map[string]any, key string, def int) int {
+	if v, ok := args[key]; ok {
+		switch n := v.(type) {
+		case int:
+			return n
+		case int64:
+			return int(n)
+		case float64:
+			return int(n)
+		}
+	}
+	return def
+}
+
+func floatArg(args map[string]any, key string, def float64) float64 {
+	if v, ok := args[key]; ok {
+		switch n := v.(type) {
+		case float64:
+			return n
+		case int:
+			return float64(n)
+		}
+	}
+	return def
+}
+
+func parseDirection(s string) layout.Direction {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "left":
+		return layout.DirLeft
+	case "up":
+		return layout.DirUp
+	case "down":
+		return layout.DirDown
+	case "auto":
+		return layout.DirAuto
+	default:
+		return layout.DirRight
+	}
+}

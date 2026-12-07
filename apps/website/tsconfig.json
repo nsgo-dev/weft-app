@@ -1,0 +1,6 @@
+{
+	"extends": "nsgo-website/tsconfig",
+	"include": ["**/*"],
+	"files": ["node_modules/.nsgo-website/routeTree.gen.ts"],
+	"exclude": ["dist", "node_modules"]
+}
