@@ -820,6 +820,8 @@ func (s *fakeWeftServer) dispatchMsg(peer *fakePeer, msg *protocol.Message) {
 				s.writes["upload:"+hdr.Name] = data
 				s.mu.Unlock()
 			}
+			// Drain client's trailing FrameEOF before closing the data connection.
+			_, _ = io.Copy(io.Discard, bs)
 			_ = dc.WriteFrame(protocol.FrameOK, nil)
 			_ = dc.WriteFrame(protocol.FrameEOF, nil)
 		}

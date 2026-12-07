@@ -335,6 +335,10 @@ func serveFSUpload(conn client.DataConn, dstPath string, recursive bool) error {
 		}
 	}
 
+	// Drain the client's trailing FrameEOF so the server does not close the
+	// socket while the client is still writing FrameEOF after tar.Writer.Close().
+	_, _ = io.Copy(io.Discard, bs)
+
 	_ = conn.WriteFrame(protocol.FrameOK, nil)
 	return bs.SendEOF()
 }

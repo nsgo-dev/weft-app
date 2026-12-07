@@ -486,8 +486,7 @@ func (c *Client) RawCall(ctx context.Context, method, sessionID string, params a
 		return nil, err
 	}
 
-	select {
-	case resp, ok := <-ch:
+	handleResp := func(resp *protocol.Message, ok bool) (json.RawMessage, error) {
 		if !ok || resp == nil {
 			return nil, c.closedError()
 		}
@@ -495,10 +494,22 @@ func (c *Client) RawCall(ctx context.Context, method, sessionID string, params a
 			return nil, resp.Error
 		}
 		return resp.Result, nil
+	}
+
+	select {
+	case resp, ok := <-ch:
+		return handleResp(resp, ok)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-c.closed:
-		return nil, c.closedError()
+		// Prefer an already-buffered response when the server closes the stream
+		// immediately after replying (e.g. shutdown or single-shot RPCs).
+		select {
+		case resp, ok := <-ch:
+			return handleResp(resp, ok)
+		default:
+			return nil, c.closedError()
+		}
 	}
 }
 
