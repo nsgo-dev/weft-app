@@ -10,6 +10,7 @@ import (
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 	uiterminal "github.com/nsgo-dev/nsgo/ui/terminal"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/motion"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/theme"
 	"github.com/nsgo-dev/weft-app/pkg/protocol"
@@ -51,13 +52,20 @@ func (v View) Render(cx *core.Scope) core.Node {
 			p := store.Palette()
 			st := store.Settings.Get()
 			borderColor := p.Hairline
-			borderW := core.Points(1)
+			var shadows []core.BoxShadow
 			if v.IsFocused && st.ActivePaneBorder && (v.MultiPane || v.IsFloating) {
 				borderColor = p.PaneBorder
+				shadows = motion.CardShadows(p.Dark)
 			}
 			op := core.Alpha(1)
 			if !v.IsFocused && st.InactivePaneDimming && v.MultiPane && !v.IsFloating {
 				op = core.Alpha(0.84)
+			}
+			radius := core.Points(10)
+			borderW := core.Points(1)
+			if v.IsFloating {
+				radius = 0
+				borderW = 0
 			}
 			return core.Style{
 				FlexGrow:     1,
@@ -69,8 +77,11 @@ func (v View) Render(cx *core.Scope) core.Node {
 				Background:   p.TermBG,
 				BorderWidth:  borderW,
 				BorderColor:  borderColor,
-				CornerRadius: core.Points(4),
+				CornerRadius: radius,
+				BorderCurve:  core.BorderCurveContinuous,
+				Shadows:      shadows,
 				Opacity:      op,
+				Transition:   motion.PaneTransition,
 			}
 		},
 		Children: []core.Node{
@@ -156,8 +167,8 @@ func (v View) Render(cx *core.Scope) core.Node {
 							Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0)},
 						}
 					}),
-					// Find Bar overlay
-					core.Show{
+					// Animated Find Bar overlay
+					core.Presence{
 						When: func() bool {
 							store.Rev.Get()
 							return blk.FindOpen
@@ -166,8 +177,8 @@ func (v View) Render(cx *core.Scope) core.Node {
 							return v.renderFindBar(cx, blk)
 						},
 					},
-					// Copy Mode overlay
-					core.Show{
+					// Animated Copy Mode overlay
+					core.Presence{
 						When: func() bool {
 							store.Rev.Get()
 							return blk.CopyMode.Active
@@ -188,41 +199,42 @@ func (v View) renderHeader(cx *core.Scope, blk *state.BlockState) core.Node {
 		TestID: "pane-header-" + v.BlockID,
 		StyleFunc: func() core.Style {
 			p := store.Palette()
-			bg := p.ToolbarBG
+			bg := ui.Mix(p.TermBG, p.ToolbarBG, 0.55)
 			if v.IsFocused {
-				bg = ui.Mix(p.ToolbarBG, p.Accent, 0.08)
+				bg = ui.Mix(p.TermBG, p.Accent, 0.055)
 			}
 			return core.Style{
 				Direction:      core.Row,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifySpaceBetween,
-				Height:         core.Pt(26),
-				Padding:        core.Symmetric(0, 8),
-				Gap:            6,
+				Height:         core.Pt(30),
+				Padding:        core.Symmetric(0, 10),
+				Gap:            8,
 				FlexShrink:     core.NoShrink,
 				Background:     bg,
 				Borders:        core.Edges{Bottom: 1},
 				BorderColors:   core.EdgeColors{Bottom: p.Hairline},
+				Transition:     motion.FastTransition,
 			}
 		},
 		Children: []core.Node{
-			// Left: status dot + title + short cwd + status badge
+			// Left: pulsing status dot + title + short cwd + status badge
 			core.View{
-				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Overflow: core.Hidden},
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Overflow: core.Hidden},
 				Children: []core.Node{
-					core.View{
-						StyleFunc: func() core.Style {
-							store.StatusRev.Get()
-							p := store.Palette()
-							col := p.TextFaint
-							if blk.Status.State != "" && blk.Status.State != protocol.ProgramStateIdle {
-								col = p.StatusColor(blk.Status.State)
-							} else if v.IsFocused {
-								col = p.Accent
-							}
-							return core.Style{Width: core.Pt(6), Height: core.Pt(6), CornerRadius: 3, Background: col, FlexShrink: core.NoShrink}
-						},
-					},
+					core.Dynamic(func(cx *core.Scope) core.Node {
+						store.StatusRev.Get()
+						p := store.Palette()
+						col := p.TextFaint
+						pulsing := false
+						if blk.Status.State != "" && blk.Status.State != protocol.ProgramStateIdle {
+							col = p.StatusColor(blk.Status.State)
+							pulsing = blk.Status.State == protocol.ProgramStateWorking || blk.Status.State == protocol.ProgramStateBlocked
+						} else if v.IsFocused {
+							col = p.Accent
+						}
+						return motion.PulseDot{Color: col, Size: 6.5, Active: pulsing}
+					}),
 					core.Text{
 						ContentFunc: func() string {
 							store.StatusRev.Get()
@@ -303,9 +315,17 @@ func (v View) renderHeader(cx *core.Scope, blk *state.BlockState) core.Node {
 					},
 				},
 			},
-			// Right: micro-actions (Split, Float, Zoom, Close)
+			// Right: restrained micro-actions (fade up on hover)
 			core.View{
-				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 2, FlexShrink: core.NoShrink},
+				Style: core.Style{
+					Direction:  core.Row,
+					AlignItems: core.AlignCenter,
+					Gap:        2,
+					FlexShrink: core.NoShrink,
+					Opacity:    core.Alpha(0.45),
+					Transition: motion.HoverTransition,
+					Hover:      &core.Style{Opacity: core.Alpha(1)},
+				},
 				Children: []core.Node{
 					microBtn(store, lucide.Columns2, store.Strings().SplitRight, "pane-split-right-"+v.BlockID, func() {
 						store.FocusBlock(v.BlockID)
@@ -334,28 +354,35 @@ func (v View) renderFindBar(cx *core.Scope, blk *state.BlockState) core.Node {
 		store.Dispatch("client.find.close", nil)
 	})
 
+	barMotion := core.NewMotion(cx, &motion.BarSlideDownEnter)
+	barMotion.Exit(motion.BarSlideDownExit)
+
 	return core.View{
 		TestID: "find-bar",
 		StyleFunc: func() core.Style {
 			p := store.Palette()
 			return core.Style{
-				Position:     core.Absolute,
-				Top:          core.Pt(8),
-				Right:        core.Pt(10),
-				ZIndex:       30,
-				Direction:    core.Row,
-				AlignItems:   core.AlignCenter,
-				Gap:          6,
-				Padding:      core.Symmetric(5, 8),
-				CornerRadius: 8,
-				Background:   p.ElevatedBG,
-				BorderWidth:  1,
-				BorderColor:  p.Border,
+				Position:        core.Absolute,
+				Top:             core.Pt(10),
+				Right:           core.Pt(12),
+				ZIndex:          30,
+				Direction:       core.Row,
+				AlignItems:      core.AlignCenter,
+				Gap:             6,
+				Padding:         core.Symmetric(6, 10),
+				CornerRadius:    10,
+				BorderCurve:     core.BorderCurveContinuous,
+				Background:      p.GlassBG,
+				BackdropFilters: []core.Filter{core.Blur(22)},
+				BorderWidth:     1,
+				BorderColor:     p.Border,
+				Shadows:         motion.ModalShadows(p.Dark),
+				Animated:        barMotion.Style(),
 			}
 		},
 		Children: []core.Node{
 			ui.Icon(lucide.Search, 13, func() core.Color { return store.Palette().TextMuted }),
-			ui.Input{
+			core.Input{
 				TestID:      "find-input",
 				AutoFocus:   true,
 				Placeholder: store.Strings().FindPlaceholder,
@@ -367,7 +394,11 @@ func (v View) renderFindBar(cx *core.Scope, blk *state.BlockState) core.Node {
 				OnSubmit: func(string) {
 					store.Dispatch("client.find.next", nil)
 				},
-				Style: core.Style{Width: core.Pt(170), Height: core.Pt(24), FontSize: 12, Padding: core.Symmetric(0, 6)},
+				Style: core.Style{Width: core.Pt(176), Height: core.Pt(24), FontSize: 12, Padding: core.Symmetric(0, 6)},
+				StyleFunc: func() core.Style {
+					p := store.Palette()
+					return core.Style{Color: p.Text, PlaceholderColor: p.TextFaint}
+				},
 			},
 			core.Text{
 				TestID: "find-count",
@@ -427,23 +458,30 @@ func (v View) renderCopyMode(cx *core.Scope, blk *state.BlockState) core.Node {
 		bindCopyKey(k)
 	}
 
+	copyMotion := core.NewMotion(cx, &motion.ToastEnter)
+	copyMotion.Exit(motion.ToastExit)
+
 	return core.View{
 		TestID: "copy-mode-banner",
 		StyleFunc: func() core.Style {
 			p := store.Palette()
 			return core.Style{
-				Position:     core.Absolute,
-				Right:        core.Pt(10),
-				Bottom:       core.Pt(10),
-				ZIndex:       30,
-				Direction:    core.Row,
-				AlignItems:   core.AlignCenter,
-				Gap:          8,
-				Padding:      core.Symmetric(5, 10),
-				CornerRadius: 8,
-				Background:   p.ElevatedBG,
-				BorderWidth:  1,
-				BorderColor:  p.Accent,
+				Position:        core.Absolute,
+				Right:           core.Pt(12),
+				Bottom:          core.Pt(12),
+				ZIndex:          30,
+				Direction:       core.Row,
+				AlignItems:      core.AlignCenter,
+				Gap:             8,
+				Padding:         core.Symmetric(6, 11),
+				CornerRadius:    10,
+				BorderCurve:     core.BorderCurveContinuous,
+				Background:      p.GlassBG,
+				BackdropFilters: []core.Filter{core.Blur(22)},
+				BorderWidth:     1,
+				BorderColor:     p.PaneBorder,
+				Shadows:         motion.ModalShadows(p.Dark),
+				Animated:        copyMotion.Style(),
 			}
 		},
 		Children: []core.Node{
@@ -511,13 +549,16 @@ func microBtn(store *state.Store, icon func() *core.SVG, label, testID string, o
 		StyleFunc: func() core.Style {
 			p := store.Palette()
 			return core.Style{
-				Width:          core.Pt(20),
-				Height:         core.Pt(20),
-				CornerRadius:   4,
+				Width:          core.Pt(22),
+				Height:         core.Pt(22),
+				CornerRadius:   5,
+				BorderCurve:    core.BorderCurveContinuous,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
 				Cursor:         core.CursorPointer,
+				Transition:     motion.FastTransition,
 				Hover:          &core.Style{Background: p.HoverBG},
+				Active:         motion.PressScale(),
 			}
 		},
 		Children: []core.Node{

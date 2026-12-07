@@ -6,9 +6,9 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/motion"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/pane"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
-	"github.com/nsgo-dev/weft-app/apps/terminal/internal/theme"
 	"github.com/nsgo-dev/weft-app/pkg/layout"
 )
 
@@ -39,8 +39,8 @@ func (v View) Render(cx *core.Scope) core.Node {
 				MinHeight:  core.Pt(0),
 				Position:   core.Relative,
 				Overflow:   core.Hidden,
-				Background: store.Palette().WindowBG,
-				Padding:    core.All(4),
+				Background: store.Palette().CanvasBG,
+				Padding:    core.All(6),
 			}
 		},
 		Children: []core.Node{
@@ -217,12 +217,12 @@ func renderNode(cx *core.Scope, store *state.Store, windowID string, n *layout.N
 	}
 
 	dividerCursor := core.CursorRowResize
-	dividerStyle := core.Style{Height: core.Pt(5), FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
-	barStyle := core.Style{Height: core.Pt(1), Width: core.Pct(100)}
+	dividerStyle := core.Style{Height: core.Pt(7), FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
+	barStyle := core.Style{Height: core.Pt(2), Width: core.Pt(44), CornerRadius: 1, Transition: motion.FastTransition}
 	if isRow {
 		dividerCursor = core.CursorColResize
-		dividerStyle = core.Style{Width: core.Pt(5), FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
-		barStyle = core.Style{Width: core.Pt(1), Height: core.Pct(100)}
+		dividerStyle = core.Style{Width: core.Pt(7), FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
+		barStyle = core.Style{Width: core.Pt(2), Height: core.Pt(44), CornerRadius: 1, Transition: motion.FastTransition}
 	}
 	dividerStyle.Cursor = dividerCursor
 
@@ -290,9 +290,13 @@ func renderNode(cx *core.Scope, store *state.Store, windowID string, n *layout.N
 						StyleFunc: func() core.Style {
 							p := store.Palette()
 							if dragging.Get() {
-								return core.Style{Background: p.Accent}
+								return core.Style{Background: p.Accent, Opacity: core.Alpha(1)}
 							}
-							return core.Style{Background: p.Hairline, Hover: &core.Style{Background: p.Accent}}
+							return core.Style{
+								Background: p.Border,
+								Opacity:    core.Alpha(0.35),
+								Hover:      &core.Style{Background: p.Accent, Opacity: core.Alpha(1)},
+							}
 						},
 					},
 				},
@@ -364,14 +368,14 @@ func renderFloatingLayer(cx *core.Scope, store *state.Store, fl *layout.Layer, f
 				Width:        core.Pct(float32(fl.Bounds[2] * 100)),
 				Height:       core.Pct(float32(fl.Bounds[3] * 100)),
 				ZIndex:       10 + fl.ZIndex,
-				CornerRadius: 10,
+				CornerRadius: 12,
+				BorderCurve:  core.BorderCurveContinuous,
 				Overflow:     core.Hidden,
 				Background:   p.TermBG,
 				BorderWidth:  1,
 				BorderColor:  border,
-				Shadows: []core.BoxShadow{
-					{Color: theme.WithAlpha(core.RGB(0x000000), 0.35), Offset: core.Point{Y: 8}, Blur: 24},
-				},
+				Shadows:      motion.ModalShadows(p.Dark),
+				Transition:   motion.PaneTransition,
 			}
 		},
 		Children: []core.Node{

@@ -6,13 +6,13 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/keyengine"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/mobileui"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/motion"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/pairing"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/palette"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/settings"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/sidebar"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/tabbar"
-	"github.com/nsgo-dev/weft-app/apps/terminal/internal/theme"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/workspace"
 )
 
@@ -43,9 +43,10 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 			}
 		})
 
-		// Sync initial appearance & desktop window title / menu bar.
+		// Sync initial appearance & desktop unified title bar / menu bar.
 		if desktop.IsAvailable(cx) {
 			desktop.SetTitle(cx, "Weft")
+			desktop.SetTitleBar(cx, desktop.TitleBarHidden, 42)
 			installMenuBar(cx, store)
 		}
 
@@ -76,6 +77,19 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 		if core.Untracked(cx, isNarrow) {
 			store.SidebarOpen.Set(false)
 		}
+
+		// Smooth native layout animation when toggling the docked desktop sidebar.
+		prevSidebar := core.Untracked(cx, store.SidebarOpen.Get)
+		cx.Effect(func() {
+			open := store.SidebarOpen.Get()
+			if open == prevSidebar {
+				return
+			}
+			prevSidebar = open
+			if !core.Untracked(cx, isNarrow) {
+				motion.AnimateLayout(cx, motion.SidebarLayoutAnim)
+			}
+		})
 
 		return core.View{
 			TestID: "weft-root",
@@ -110,7 +124,7 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 								Position:   core.Relative,
 							},
 							Children: []core.Node{
-								// Docked sidebar on wide viewports
+								// Docked sidebar on wide viewports (animates smoothly with AnimateLayout)
 								core.Show{
 									When: func() bool { return store.SidebarOpen.Get() && !isNarrow() },
 									Then: func(cx *core.Scope) core.Node {
@@ -131,8 +145,8 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 										workspace.View{Store: store},
 									},
 								},
-								// Overlay drawer sidebar on narrow desktop viewports
-								core.Show{
+								// Animated overlay drawer sidebar on narrow desktop viewports
+								core.Presence{
 									When: func() bool { return store.SidebarOpen.Get() && isNarrow() },
 									Then: func(cx *core.Scope) core.Node {
 										return sidebar.View{Store: store, Overlay: true}
@@ -146,49 +160,65 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 				// Key Sequence Hints & Mode HUD
 				keyengine.HUD{Store: store},
 
-				// Command Palette modal
-				core.Show{
+				// Animated Command Palette modal
+				core.Presence{
 					When: store.PaletteOpen.Get,
 					Then: func(cx *core.Scope) core.Node {
 						return palette.View{Store: store}
 					},
 				},
 
-				// Settings modal
-				core.Show{
+				// Animated Settings modal
+				core.Presence{
 					When: store.SettingsOpen.Get,
 					Then: func(cx *core.Scope) core.Node {
 						return settings.View{Store: store}
 					},
 				},
 
-				// Desktop QR Pairing modal
+				// Animated Desktop QR Pairing modal
 				pairing.Modal{Store: store},
 
-				// Transient Toast banner
-				core.Show{
+				// Animated frosted-glass Toast banner
+				core.Presence{
 					When: func() bool { return store.ToastMessage.Get() != "" },
 					Then: func(cx *core.Scope) core.Node {
+						toastMotion := core.NewMotion(cx, &motion.ToastEnter)
+						toastMotion.Exit(motion.ToastExit)
 						return core.View{
 							TestID: "weft-toast",
 							StyleFunc: func() core.Style {
 								p := store.Palette()
 								return core.Style{
-									Position:     core.Absolute,
-									Bottom:       core.Pt(16),
-									Left:         core.Pt(16),
-									ZIndex:       95,
-									Padding:      core.Symmetric(6, 12),
-									CornerRadius: 8,
-									Background:   p.ElevatedBG,
-									BorderWidth:  1,
-									BorderColor:  p.Border,
-									Shadows: []core.BoxShadow{
-										{Color: theme.WithAlpha(core.RGB(0x000000), 0.3), Offset: core.Point{Y: 4}, Blur: 14},
-									},
+									Position:        core.Absolute,
+									Bottom:          core.Pt(18),
+									Left:            core.Pt(18),
+									ZIndex:          95,
+									Direction:       core.Row,
+									AlignItems:      core.AlignCenter,
+									Gap:             8,
+									Padding:         core.Symmetric(8, 14),
+									CornerRadius:    10,
+									BorderCurve:     core.BorderCurveContinuous,
+									Background:      p.GlassBG,
+									BackdropFilters: []core.Filter{core.Blur(20)},
+									BorderWidth:     1,
+									BorderColor:     p.Border,
+									Shadows:         motion.CardShadows(p.Dark),
+									Animated:        toastMotion.Style(),
 								}
 							},
 							Children: []core.Node{
+								core.View{
+									StyleFunc: func() core.Style {
+										return core.Style{
+											Width:        core.Pt(6),
+											Height:       core.Pt(6),
+											CornerRadius: 3,
+											Background:   store.Palette().Accent,
+										}
+									},
+								},
 								ui.Textf(store.ToastMessage.Get, 12, ui.Medium, func() core.Color { return store.Palette().Text }),
 							},
 						}
