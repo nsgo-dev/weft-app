@@ -64,7 +64,7 @@ func DefaultSettings() Settings {
 
 		PanePaddingX:                16,
 		PanePaddingY:                14,
-		FillPaddingWithProgramColor: true,
+		FillPaddingWithProgramColor: false,
 		ActivePaneBorder:            true,
 		InactivePaneDimming:         true,
 		PaneHeaders:                 "auto",
