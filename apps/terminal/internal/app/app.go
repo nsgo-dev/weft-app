@@ -169,13 +169,17 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 						bg = core.RGBA(0xffffff, 0.12)
 					}
 				}
+				var pad core.Edges
+				if cx.Env().Desktop() {
+					pad = core.Edges{Top: sa.Top, Bottom: sa.Bottom}
+				}
 				return core.Style{
 					Width:      core.Pct(100),
 					Height:     core.Pct(100),
 					Position:   core.Relative,
 					Overflow:   core.Hidden,
 					Background: bg,
-					Padding:    core.Edges{Top: sa.Top, Bottom: sa.Bottom},
+					Padding:    pad,
 				}
 			},
 			Children: []core.Node{

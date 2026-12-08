@@ -581,6 +581,45 @@ func TestVisualAcceptanceDesktop(t *testing.T) {
 	save("08_light_mode_vibrancy")
 }
 
+func TestVisualAcceptanceMobile(t *testing.T) {
+	var store *state.Store
+	a := nsgotest.Start(
+		t,
+		app.NewRoot(state.Options{DemoMode: true}, func(s *state.Store) {
+			store = s
+		}),
+		nsgotest.Idiom(core.IdiomPhone),
+		nsgotest.Size(390, 844),
+		nsgotest.Locale("zh-CN"),
+	)
+	// Trigger CapturePNG early: skips automatically under headless runs, runs on `nsgo test -target ios_simulator`.
+	_ = a.CapturePNG()
+
+	// 1. Devices & Pairing landing tab
+	a.Find("id:mobile-shell")
+	a.Find("id:mobile-host-card")
+	time.Sleep(180 * time.Millisecond)
+	a.Screenshot("mobile_01_devices")
+
+	// 2. Sessions & tabs manager
+	a.Press("id:mobile-tab-sessions")
+	a.Find("id:mobile-session-card-0")
+	time.Sleep(180 * time.Millisecond)
+	a.Screenshot("mobile_02_sessions")
+
+	// 3. Fullscreen Terminal + touch accessory keybar (Esc/Tab/Ctrl/Arrows)
+	a.Press("id:mobile-tab-terminal")
+	a.Find("id:mobile-terminal-topbar")
+	a.Find("id:terminal-active-key-escape")
+	scopeRun(a, store, func() {
+		if blk := store.ActiveBlock(); blk != nil && blk.Terminal != nil {
+			blk.Terminal.Feed([]byte("\x1b[1;34m~/weft\x1b[0m $ ls -la\r\napps  cmd  docs  go.mod  pkg\r\n"))
+		}
+	})
+	time.Sleep(180 * time.Millisecond)
+	a.Screenshot("mobile_03_terminal")
+}
+
 // ScopeRun helper posts fn onto the store's engine loop and waits briefly so tests
 // remain safe on both headless and native target runners.
 func scopeRun(a *nsgotest.App, store *state.Store, fn func()) {

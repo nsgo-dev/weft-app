@@ -19,6 +19,8 @@ import (
 )
 
 func TestGUIConnectedToLivePersistentServerE2E(t *testing.T) {
+	// Use /bin/sh so user ~/.zshrc / Powerlevel10k startup latency cannot flake PTY E2E assertions.
+	t.Setenv("SHELL", "/bin/sh")
 	dir, err := os.MkdirTemp("", "wefte2e-")
 	if err != nil {
 		t.Fatalf("MkdirTemp: %v", err)

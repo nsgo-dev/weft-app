@@ -127,15 +127,16 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 			})
 		}
 
-		// Compact top header bar
+		// Compact top header bar extending cleanly behind the iOS status bar / Dynamic Island
+		sa := cx.Env().SafeArea()
 		topBar := core.View{
 			TestID: "mobile-terminal-topbar",
 			Style: core.Style{
 				Direction:      core.Row,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifySpaceBetween,
-				Height:         core.Pt(42),
-				Padding:        core.Symmetric(0, 12),
+				Height:         core.Pt(42 + sa.Top),
+				Padding:        core.Edges{Top: sa.Top, Left: 12, Right: 12},
 				Gap:            8,
 				Background:     p.ToolbarBG,
 				Borders:        core.Edges{Bottom: 1},
@@ -374,7 +375,7 @@ func (v View) renderSessionsTab(cx *core.Scope) core.Node {
 					BorderWidth:  1,
 					BorderColor: func() core.Color {
 						if isActiveSess {
-							return p.Accent
+							return p.Border
 						}
 						return p.Hairline
 					}(),
@@ -418,14 +419,14 @@ func (v View) renderSessionsTab(cx *core.Scope) core.Node {
 		return core.View{
 			Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0)},
 			Children: []core.Node{
-				// Header
+				// Header extending seamlessly behind iOS status bar / Dynamic Island
 				core.View{
 					Style: core.Style{
 						Direction:      core.Row,
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifySpaceBetween,
-						Height:         core.Pt(50),
-						Padding:        core.Symmetric(0, 14),
+						Height:         core.Pt(48 + cx.Env().SafeArea().Top),
+						Padding:        core.Edges{Top: cx.Env().SafeArea().Top, Left: 14, Right: 14},
 						Background:     p.ToolbarBG,
 						Borders:        core.Edges{Bottom: 1},
 						BorderColors:   core.EdgeColors{Bottom: p.Hairline},
@@ -451,25 +452,41 @@ func (v View) renderSessionsTab(cx *core.Scope) core.Node {
 										Gap:          4,
 										Height:       core.Pt(30),
 										Padding:      core.Symmetric(0, 10),
-										CornerRadius: 7,
+										CornerRadius: 8,
 										Background:   p.SurfaceBG,
 										BorderWidth:  1,
 										BorderColor:  p.Border,
 										Cursor:       core.CursorPointer,
+										Transition:   motion.FastTransition,
+										Active:       motion.PressScale(),
 									},
 									Children: []core.Node{
 										ui.Icon(lucide.Plus, 13, ui.Fixed(p.Text)),
 										core.Text{Content: tr.NewSession, Style: core.Style{FontSize: 12, FontWeight: ui.Medium, Color: p.Text}},
 									},
 								},
-								ui.Button{
-									TestID:  "mobile-new-tab",
-									Text:    tr.NewTab,
-									Icon:    lucide.Plus,
-									Variant: ui.ButtonPrimary,
-									OnPress: func() {
+								core.View{
+									TestID: "mobile-new-tab",
+									Label:  tr.NewTab,
+									OnPress: func(core.PressEvent) {
 										store.Dispatch("client.tab.new", nil)
 										store.MobileTab.Set("terminal")
+									},
+									Style: core.Style{
+										Direction:    core.Row,
+										AlignItems:   core.AlignCenter,
+										Gap:          4,
+										Height:       core.Pt(30),
+										Padding:      core.Symmetric(0, 10),
+										CornerRadius: 8,
+										Background:   p.Accent,
+										Cursor:       core.CursorPointer,
+										Transition:   motion.FastTransition,
+										Active:       motion.PressScale(),
+									},
+									Children: []core.Node{
+										ui.Icon(lucide.Plus, 13, ui.Fixed(p.OnAccent)),
+										core.Text{Content: tr.NewTab, Style: core.Style{FontSize: 12, FontWeight: ui.Semibold, Color: p.OnAccent}},
 									},
 								},
 							},
@@ -599,22 +616,6 @@ func (v View) renderDevicesTab(cx *core.Scope, linkInput, codeInput *core.Signal
 									Style:   core.Style{FontSize: 11.5, Color: p.TextMuted},
 								},
 							},
-						},
-					},
-				},
-				core.View{
-					Style: core.Style{
-						Padding:      core.Symmetric(4, 10),
-						CornerRadius: 10,
-						BorderCurve:  core.BorderCurveContinuous,
-						Background:   p.InputBG,
-						BorderWidth:  1,
-						BorderColor:  p.Hairline,
-					},
-					Children: []core.Node{
-						core.Text{
-							Content: tr.DemoShell,
-							Style:   core.Style{FontSize: 10.5, FontWeight: ui.Medium, Color: p.TextMuted},
 						},
 					},
 				},
@@ -954,22 +955,43 @@ func (v View) renderDevicesTab(cx *core.Scope, linkInput, codeInput *core.Signal
 		return core.View{
 			Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0)},
 			Children: []core.Node{
-				// Header
+				// Header extending seamlessly behind iOS status bar / Dynamic Island
 				core.View{
 					Style: core.Style{
-						Direction:    core.Row,
-						AlignItems:   core.AlignCenter,
-						Height:       core.Pt(50),
-						Padding:      core.Symmetric(0, 14),
-						Background:   p.ToolbarBG,
-						Borders:      core.Edges{Bottom: 1},
-						BorderColors: core.EdgeColors{Bottom: p.Hairline},
-						FlexShrink:   core.NoShrink,
+						Direction:      core.Row,
+						AlignItems:     core.AlignCenter,
+						JustifyContent: core.JustifySpaceBetween,
+						Height:         core.Pt(48 + cx.Env().SafeArea().Top),
+						Padding:        core.Edges{Top: cx.Env().SafeArea().Top, Left: 14, Right: 14},
+						Background:     p.ToolbarBG,
+						Borders:        core.Edges{Bottom: 1},
+						BorderColors:   core.EdgeColors{Bottom: p.Hairline},
+						FlexShrink:     core.NoShrink,
 					},
 					Children: []core.Node{
 						core.Text{
 							Content: tr.MobileTabDevices,
 							Style:   core.Style{FontSize: 16, FontWeight: ui.Semibold, Color: p.Text},
+						},
+						core.View{
+							TestID: "mobile-open-settings",
+							Label:  tr.Settings,
+							OnPress: func(core.PressEvent) {
+								store.Dispatch("client.settings", nil)
+							},
+							Style: core.Style{
+								Width:          core.Pt(32),
+								Height:         core.Pt(32),
+								CornerRadius:   8,
+								AlignItems:     core.AlignCenter,
+								JustifyContent: core.JustifyCenter,
+								Cursor:         core.CursorPointer,
+								Transition:     motion.FastTransition,
+								Active:         motion.PressScale(),
+							},
+							Children: []core.Node{
+								ui.Icon(lucide.Settings, 16, ui.Fixed(p.TextMuted)),
+							},
 						},
 					},
 				},
@@ -1094,11 +1116,13 @@ func (v View) renderBottomBar(cx *core.Scope) core.Node {
 		TestID: "mobile-tabbar",
 		StyleFunc: func() core.Style {
 			p := store.Palette()
+			sa := cx.Env().SafeArea()
 			return core.Style{
 				Direction:       core.Row,
-				AlignItems:      core.AlignCenter,
+				AlignItems:      core.AlignStart,
 				Position:        core.Relative,
-				Height:          core.Pt(58),
+				Height:          core.Pt(56 + sa.Bottom),
+				Padding:         core.Edges{Bottom: sa.Bottom},
 				Background:      p.GlassBG,
 				BackdropFilters: []core.Filter{core.Blur(24)},
 				GlassEffect:     core.GlassRegular,
