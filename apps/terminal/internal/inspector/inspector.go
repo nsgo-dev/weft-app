@@ -30,18 +30,17 @@ func (v View) Render(cx *core.Scope) core.Node {
 		TestID: "inspector-drawer",
 		StyleFunc: func() core.Style {
 			p := store.Palette()
-			return core.Style{
-				Width:           core.Pt(300),
-				Height:          core.Pct(100),
-				FlexShrink:      core.NoShrink,
-				Overflow:        core.Hidden,
-				Background:      p.GlassBG,
-				BackdropFilters: []core.Filter{core.Blur(26)},
-				GlassEffect:     core.GlassRegular,
-				Borders:         core.Edges{Left: 1},
-				BorderColors:    core.EdgeColors{Left: p.Border},
-				Animated:        drawerMotion.Style(),
+			s := core.Style{
+				Width:        core.Pt(292),
+				Height:       core.Pct(100),
+				FlexShrink:   core.NoShrink,
+				Overflow:     core.Hidden,
+				Background:   p.SidebarBG,
+				Borders:      core.Edges{Left: 1},
+				BorderColors: core.EdgeColors{Left: p.Hairline},
+				Animated:     drawerMotion.Style(),
 			}
+			return s
 		},
 		Children: []core.Node{
 			// Header
@@ -255,13 +254,10 @@ func (v View) Render(cx *core.Scope) core.Node {
 func sectionCard(p theme.ChromePalette, children []core.Node) core.Node {
 	return core.View{
 		Style: core.Style{
-			Padding:      core.All(11),
-			Gap:          7,
-			CornerRadius: 11,
-			BorderCurve:  core.BorderCurveContinuous,
-			Background:   p.SurfaceBG,
-			BorderWidth:  1,
-			BorderColor:  p.Hairline,
+			Padding:      core.Edges{Top: 2, Bottom: 12},
+			Gap:          8,
+			Borders:      core.Edges{Bottom: 1},
+			BorderColors: core.EdgeColors{Bottom: p.Hairline},
 		},
 		Children: children,
 	}

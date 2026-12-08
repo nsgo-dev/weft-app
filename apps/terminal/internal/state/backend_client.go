@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/base/terminal"
@@ -67,7 +68,21 @@ func (b *ClientBackend) OpenBlockTerminal(ctx context.Context, blockID string, s
 	if sb <= 0 {
 		sb = 10
 	}
-	var term *terminal.Terminal
+	var (
+		termMu sync.Mutex
+		term   *terminal.Terminal
+		ready  = make(chan struct{})
+	)
+	mc.SetResizeHandler(func(cols, rows int) {
+		<-ready
+		termMu.Lock()
+		t := term
+		termMu.Unlock()
+		if t != nil {
+			t.Resize(cols, rows)
+		}
+	})
+
 	opts := terminal.Options{
 		Conn: &tapConn{
 			inner: mc,
@@ -85,9 +100,14 @@ func (b *ClientBackend) OpenBlockTerminal(ctx context.Context, blockID string, s
 			if cb.OnTitle != nil {
 				cb.OnTitle(blockID, title)
 			}
-			if cb.OnDir != nil && term != nil {
-				if d := term.Dir(); d != "" {
-					cb.OnDir(blockID, d)
+			if cb.OnDir != nil {
+				termMu.Lock()
+				t := term
+				termMu.Unlock()
+				if t != nil {
+					if d := t.Dir(); d != "" {
+						cb.OnDir(blockID, d)
+					}
 				}
 			}
 		},
@@ -102,12 +122,16 @@ func (b *ClientBackend) OpenBlockTerminal(ctx context.Context, blockID string, s
 			}
 		},
 	}
-	term, err = terminal.New(opts)
+	created, err := terminal.New(opts)
+	termMu.Lock()
+	term = created
+	termMu.Unlock()
+	close(ready)
 	if err != nil {
 		_ = mc.Close()
 		return nil, err
 	}
-	return term, nil
+	return created, nil
 }
 
 func (b *ClientBackend) Bootstrap(ctx context.Context) ([]protocol.SessionView, error) {
@@ -160,12 +184,32 @@ func (b *ClientBackend) SyncCloseWindow(ctx context.Context, sessionID, windowID
 	return b.cli.CloseWindow(ctx, sessionID, windowID)
 }
 
+func (b *ClientBackend) SyncFocusWindow(ctx context.Context, sessionID, windowID string) error {
+	_, err := b.cli.FocusWindow(ctx, sessionID, windowID)
+	return err
+}
+
+func (b *ClientBackend) SyncRenameWindow(ctx context.Context, sessionID, windowID, label string) error {
+	_, err := b.cli.RenameWindow(ctx, sessionID, windowID, label)
+	return err
+}
+
 func (b *ClientBackend) SyncSplit(ctx context.Context, sessionID, blockID, direction string) (*protocol.BlockView, error) {
 	return b.cli.NewSplit(ctx, sessionID, client.NewSplitParams{TargetBlockID: blockID, Direction: direction})
 }
 
 func (b *ClientBackend) SyncCloseBlock(ctx context.Context, sessionID, blockID string) error {
 	return b.cli.CloseBlock(ctx, sessionID, blockID)
+}
+
+func (b *ClientBackend) SyncFocusBlock(ctx context.Context, sessionID, blockID string) error {
+	_, err := b.cli.FocusBlock(ctx, sessionID, blockID)
+	return err
+}
+
+func (b *ClientBackend) SyncSwapBlocks(ctx context.Context, sessionID, firstBlockID, secondBlockID string) error {
+	_, err := b.cli.SwapBlocks(ctx, sessionID, firstBlockID, secondBlockID)
+	return err
 }
 
 func (b *ClientBackend) SyncZoomBlock(ctx context.Context, sessionID, blockID string) error {
@@ -182,8 +226,8 @@ func (b *ClientBackend) SyncFloatBlock(ctx context.Context, sessionID, blockID s
 	return b.cli.FloatBlock(ctx, sessionID, client.FloatBlockParams{BlockID: blockID})
 }
 
-func (b *ClientBackend) SyncNewFloating(ctx context.Context, sessionID string) (*protocol.LayerView, error) {
-	return b.cli.NewLayer(ctx, sessionID, client.NewLayerParams{})
+func (b *ClientBackend) SyncNewFloating(ctx context.Context, sessionID, windowID string, bounds *[4]float64) (*protocol.LayerView, error) {
+	return b.cli.NewLayer(ctx, sessionID, client.NewLayerParams{WindowID: windowID, Bounds: bounds})
 }
 
 func (b *ClientBackend) SyncCloseLayer(ctx context.Context, sessionID, layerID string) error {

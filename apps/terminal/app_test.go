@@ -43,7 +43,6 @@ func TestBootAndInitialRender(t *testing.T) {
 	a, store := startDesktopTestApp(t)
 	a.Find("id:weft-root")
 	a.Find("id:sidebar")
-	a.Find("id:tabbar")
 	a.Find("id:workspace")
 	a.Find("id:terminal-active")
 
@@ -92,7 +91,9 @@ func TestTabsCreateSwitchAndClose(t *testing.T) {
 	}
 
 	// Close tab 1.
-	a.Press("id:tab-1-close")
+	scopeRun(a, store, func() {
+		store.Dispatch("client.tab.close", map[string]any{"window_id": secondTabID})
+	})
 	if len(sess.Windows) != 1 {
 		t.Fatalf("expected 1 tab after close, got %d", len(sess.Windows))
 	}
@@ -104,8 +105,10 @@ func TestSplitsFocusZoomAndBalance(t *testing.T) {
 	origBlock := win.Layout.FocusedBlockID
 
 	// Split right, then split down.
-	a.Press("id:toolbar-split-right")
-	a.Press("id:toolbar-split-down")
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.split", map[string]any{"direction": "right"})
+		store.Dispatch("pane.split", map[string]any{"direction": "down"})
+	})
 
 	order := win.Layout.Tiled.Tree.BlockOrder()
 	if len(order) != 3 {
@@ -124,7 +127,9 @@ func TestSplitsFocusZoomAndBalance(t *testing.T) {
 	}
 
 	// Zoom and unzoom.
-	a.Press("id:toolbar-zoom")
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.zoom", nil)
+	})
 	a.Find("id:zoomed-badge")
 	if win.Layout.ZoomedBlockID != origBlock {
 		t.Fatalf("expected zoomed block %s, got %s", origBlock, win.Layout.ZoomedBlockID)
@@ -186,7 +191,7 @@ func TestCommandPaletteSearchAndAction(t *testing.T) {
 func TestSettingsAndThemeSwitching(t *testing.T) {
 	a, store := startDesktopTestApp(t)
 
-	a.Press("id:toolbar-settings")
+	a.Press("id:sidebar-settings")
 	a.Find("id:settings-modal")
 	a.Press("id:settings-cat-themes")
 	a.Press("id:theme-option-dracula")
@@ -231,7 +236,10 @@ func TestCopyModeEnterMoveAndExit(t *testing.T) {
 
 func TestOSC7501StatusUpdates(t *testing.T) {
 	a, store := startDesktopTestApp(t)
-	a.Press("id:toolbar-split-right")
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.split", map[string]any{"direction": "right"})
+	})
+	a.Advance(300 * time.Millisecond)
 	win := store.ActiveWindow()
 	blocks := win.Layout.Tiled.Tree.BlockOrder()
 	b0, b1 := blocks[0], blocks[1]
@@ -340,7 +348,6 @@ func TestNarrowDesktopDrawerLayout(t *testing.T) {
 		nsgotest.Locale("en-US"),
 	)
 	a.Find("id:weft-root")
-	a.Find("id:tabbar")
 	a.Find("id:workspace")
 	if store.SidebarOpen.Get() {
 		t.Fatal("expected sidebar initially collapsed on narrow desktop viewport")
@@ -350,6 +357,68 @@ func TestNarrowDesktopDrawerLayout(t *testing.T) {
 	a.Press("id:toolbar-sidebar-toggle")
 	a.Find("id:sidebar-drawer-backdrop")
 	a.Find("id:sidebar")
+}
+
+func TestSplitPaneAnimationSmoothInterpolation(t *testing.T) {
+	a, store := startDesktopTestApp(t)
+	win := store.ActiveWindow()
+	b0 := win.Layout.Tiled.Tree.BlockOrder()[0]
+	fullW := a.Find("id:tiled-pane-slot-" + b0).Bounds().Size.Width
+	if fullW < 400 {
+		t.Fatalf("expected full workspace width >= 400, got %.1f", fullW)
+	}
+
+	// Trigger split right: at t=0 newly split pane starts at edge sliver while b0 stays near full width.
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.split", map[string]any{"direction": "right"})
+	})
+	order := win.Layout.Tiled.Tree.BlockOrder()
+	if len(order) != 2 {
+		t.Fatalf("expected 2 panes after split, got %d", len(order))
+	}
+	b1 := order[1]
+	w0Start := a.Find("id:tiled-pane-slot-" + b0).Bounds().Size.Width
+	w1Start := a.Find("id:tiled-pane-slot-" + b1).Bounds().Size.Width
+	if w0Start <= fullW*0.90 {
+		t.Fatalf("expected b0 to start near full width (%.1f), got %.1f", fullW, w0Start)
+	}
+	if w1Start >= fullW*0.15 {
+		t.Fatalf("expected b1 to start as narrow sliver (<15%% of %.1f), got %.1f", fullW, w1Start)
+	}
+
+	// Mid-flight (~45ms into 260ms EaseOutExpo): b0 has shrunk and b1 has expanded, both strictly between start and settled 50%.
+	a.Advance(45 * time.Millisecond)
+	w0Mid := a.Find("id:tiled-pane-slot-" + b0).Bounds().Size.Width
+	w1Mid := a.Find("id:tiled-pane-slot-" + b1).Bounds().Size.Width
+	if !(w0Mid < w0Start-20 && w0Mid > fullW*0.52) {
+		t.Fatalf("expected b0 mid-flight width between 52%% and start, got %.1f (full=%.1f)", w0Mid, fullW)
+	}
+	if !(w1Mid > w1Start+20 && w1Mid < fullW*0.48) {
+		t.Fatalf("expected b1 mid-flight width between start and 48%%, got %.1f (full=%.1f)", w1Mid, fullW)
+	}
+
+	// Settled (after 260ms): both panes settle evenly at ~50/50.
+	a.Advance(260 * time.Millisecond)
+	w0End := a.Find("id:tiled-pane-slot-" + b0).Bounds().Size.Width
+	w1End := a.Find("id:tiled-pane-slot-" + b1).Bounds().Size.Width
+	if w0End < fullW*0.48 || w0End > fullW*0.52 || w1End < fullW*0.48 || w1End > fullW*0.52 {
+		t.Fatalf("expected settled 50/50 split (~%.1f each), got b0=%.1f b1=%.1f", fullW/2, w0End, w1End)
+	}
+
+	// Zoom animates b1 from 50% smoothly to 100%, then unzooms back to 50%.
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.zoom", map[string]any{"block_id": b1})
+	})
+	a.Advance(45 * time.Millisecond)
+	w1ZoomMid := a.Find("id:tiled-pane-slot-" + b1).Bounds().Size.Width
+	if !(w1ZoomMid > fullW*0.55 && w1ZoomMid < fullW*0.95) {
+		t.Fatalf("expected zoomed b1 mid-flight between 55%% and 95%%, got %.1f", w1ZoomMid)
+	}
+	a.Advance(260 * time.Millisecond)
+	w1ZoomEnd := a.Find("id:tiled-pane-slot-" + b1).Bounds().Size.Width
+	if w1ZoomEnd < fullW*0.98 {
+		t.Fatalf("expected zoomed b1 settled at ~100%% (%.1f), got %.1f", fullW, w1ZoomEnd)
+	}
 }
 
 func TestVisualAcceptanceDesktop(t *testing.T) {
@@ -372,11 +441,24 @@ func TestVisualAcceptanceDesktop(t *testing.T) {
 		a.Screenshot(name)
 	}
 
-	// 1. Multi-pane workspace with live OSC 7501 agent statuses & macOS vibrancy sidebar
+	// 0. Clean default single-pane launch (zero header, zero statusbar, pure Rex-grade minimalism)
+	time.Sleep(180 * time.Millisecond)
+	save("00_single_pane_clean")
+
+	// 1. Multi-pane workspace: first capture REAL mid-split slide animation (45ms into 260ms EaseOutExpo)
 	a.Press("id:toolbar-new-tab")
 	a.Press("id:tab-0")
-	a.Press("id:toolbar-split-right")
-	a.Press("id:toolbar-split-down")
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.split", map[string]any{"direction": "right"})
+	})
+	a.Advance(45 * time.Millisecond)
+	time.Sleep(40 * time.Millisecond)
+	save("00b_split_mid_slide")
+	a.Advance(260 * time.Millisecond)
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.split", map[string]any{"direction": "down"})
+	})
+	a.Advance(300 * time.Millisecond)
 	win := store.ActiveWindow()
 	blocks := win.Layout.Tiled.Tree.BlockOrder()
 	prog := 0.72
@@ -388,7 +470,7 @@ func TestVisualAcceptanceDesktop(t *testing.T) {
 		store.Blocks[blocks[2]].Terminal.Feed([]byte("\x1b[33mwaiting for approval:\x1b[0m run migration?\r\n"))
 		store.UpdateBlockStatus(blocks[2], protocol.ProgramStatus{State: protocol.ProgramStateBlocked, Message: "Approval needed"})
 	})
-	time.Sleep(260 * time.Millisecond)
+	time.Sleep(160 * time.Millisecond)
 	save("01_workspace_splits_status")
 
 	// 1b. Verify REAL sidebar slide animation: step animation clock to mid-slide (65ms) and collapsed (300ms)
@@ -412,7 +494,7 @@ func TestVisualAcceptanceDesktop(t *testing.T) {
 	time.Sleep(180 * time.Millisecond)
 
 	// 3. Settings dialog on Themes page (2-column visual mini-terminal gallery)
-	a.Press("id:toolbar-settings")
+	a.Press("id:sidebar-settings")
 	a.Press("id:settings-cat-themes")
 	time.Sleep(240 * time.Millisecond)
 	save("03_settings_themes")
@@ -455,7 +537,9 @@ func TestVisualAcceptanceDesktop(t *testing.T) {
 	time.Sleep(180 * time.Millisecond)
 
 	// 5. Command Snippets library modal
-	a.Press("id:toolbar-snippets")
+	scopeRun(a, store, func() {
+		store.Dispatch("client.snippets.toggle", nil)
+	})
 	a.Find("id:snippets-modal")
 	time.Sleep(240 * time.Millisecond)
 	save("05_snippets_modal")
@@ -480,7 +564,9 @@ func TestVisualAcceptanceDesktop(t *testing.T) {
 	time.Sleep(180 * time.Millisecond)
 
 	// 7. Quick-Select URL / Path / SHA overlay
-	a.Press("id:statusbar-quickselect")
+	scopeRun(a, store, func() {
+		store.Dispatch("client.quick_select.toggle", nil)
+	})
 	a.Find("id:quickselect-modal")
 	time.Sleep(240 * time.Millisecond)
 	save("07_quick_select")

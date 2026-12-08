@@ -76,21 +76,24 @@ func (m Modal) renderOpen(cx *core.Scope) core.Node {
 				TestID: "pair-modal",
 				StyleFunc: func() core.Style {
 					p := store.Palette()
-					return core.Style{
+					s := core.Style{
 						Width:           core.Pct(100),
-						MaxWidth:        core.Pt(450),
-						MaxHeight:       core.Pt(650),
-						CornerRadius:    16,
+						MaxWidth:        core.Pt(420),
+						MaxHeight:       core.Pt(620),
+						CornerRadius:    14,
 						BorderCurve:     core.BorderCurveContinuous,
 						Overflow:        core.Hidden,
 						Background:      p.GlassBG,
-						BackdropFilters: []core.Filter{core.Blur(28)},
-						GlassEffect:     core.GlassRegular,
+						BackdropFilters: []core.Filter{core.Blur(32)},
 						BorderWidth:     1,
 						BorderColor:     p.Border,
 						Shadows:         motion.ModalShadows(p.Dark),
 						Animated:        cardMotion.Style(),
 					}
+					if !p.Dark {
+						s.GlassEffect = core.GlassRegular
+					}
+					return s
 				},
 				Children: []core.Node{
 					// Header
@@ -354,78 +357,82 @@ func (m Modal) renderQRSession(cx *core.Scope, sess *protocol.PairingSession, p 
 			Gap:        12,
 		},
 		Children: []core.Node{
-			// Crisp scannable QR card with soft ambient lift
+			// Clean scannable QR card (soft off-white quiet frame)
 			core.View{
 				Style: core.Style{
-					Padding:      core.All(4),
-					CornerRadius: 18,
+					Padding:      core.All(8),
+					CornerRadius: 16,
 					BorderCurve:  core.BorderCurveContinuous,
-					Background:   core.RGB(0xffffff),
-					Shadows:      motion.ModalShadows(p.Dark),
+					Background:   core.RGB(0xf8fafc),
+					Shadows:      motion.CardShadows(p.Dark),
 				},
 				Children: []core.Node{
 					QRView{
 						Data:   sess.PairingURI,
-						Size:   196,
+						Size:   178,
 						TestID: "pair-qr",
 					},
 				},
 			},
-			// Verification code badge
+			// Unified metadata block (Verification Code + LAN Server)
 			core.View{
 				Style: core.Style{
-					Direction:      core.Row,
-					AlignItems:     core.AlignCenter,
-					JustifyContent: core.JustifySpaceBetween,
-					Width:          core.Pct(100),
-					Padding:        core.Symmetric(8, 12),
-					CornerRadius:   8,
-					Background:     p.SurfaceBG,
-					BorderWidth:    1,
-					BorderColor:    p.Hairline,
+					Width:        core.Pct(100),
+					CornerRadius: 10,
+					BorderCurve:  core.BorderCurveContinuous,
+					Background:   p.SurfaceBG,
+					BorderWidth:  1,
+					BorderColor:  p.Hairline,
+					Overflow:     core.Hidden,
 				},
 				Children: []core.Node{
-					core.Text{
-						Content: tr.VerificationCode,
-						Style:   core.Style{FontSize: 11, FontWeight: ui.Medium, Color: p.TextMuted},
-					},
-					core.Text{
-						TestID:  "pair-session-code",
-						Content: sess.Code,
+					core.View{
 						Style: core.Style{
-							FontSize:      18,
-							FontWeight:    ui.Bold,
-							FontFamily:    ui.Mono,
-							LetterSpacing: 2,
-							Color:         p.Text,
+							Direction:      core.Row,
+							AlignItems:     core.AlignCenter,
+							JustifyContent: core.JustifySpaceBetween,
+							Padding:        core.Symmetric(9, 12),
+							Borders:        core.Edges{Bottom: 1},
+							BorderColors:   core.EdgeColors{Bottom: p.Hairline},
+						},
+						Children: []core.Node{
+							core.Text{
+								Content: tr.VerificationCode,
+								Style:   core.Style{FontSize: 11.5, Color: p.TextMuted},
+							},
+							core.Text{
+								TestID:  "pair-session-code",
+								Content: sess.Code,
+								Style: core.Style{
+									FontSize:      16,
+									FontWeight:    ui.Semibold,
+									FontFamily:    ui.Mono,
+									LetterSpacing: 1.5,
+									Color:         p.Text,
+								},
+							},
 						},
 					},
-				},
-			},
-			// LAN server address
-			core.View{
-				Style: core.Style{
-					Direction:      core.Row,
-					AlignItems:     core.AlignCenter,
-					JustifyContent: core.JustifySpaceBetween,
-					Width:          core.Pct(100),
-					Padding:        core.Symmetric(8, 12),
-					CornerRadius:   8,
-					Background:     p.SurfaceBG,
-					BorderWidth:    1,
-					BorderColor:    p.Hairline,
-					Gap:            8,
-				},
-				Children: []core.Node{
-					core.Text{
-						Content: tr.LANServerAddress,
-						Style:   core.Style{FontSize: 11, FontWeight: ui.Medium, Color: p.TextMuted, FlexShrink: core.NoShrink},
-					},
-					core.Text{
-						TestID:   "pair-endpoint",
-						Content:  sess.Endpoint,
-						MaxLines: 1,
-						Style:    core.Style{FontSize: 11, FontFamily: ui.Mono, Color: p.Text},
+					core.View{
+						Style: core.Style{
+							Direction:      core.Row,
+							AlignItems:     core.AlignCenter,
+							JustifyContent: core.JustifySpaceBetween,
+							Padding:        core.Symmetric(8, 12),
+							Gap:            8,
+						},
+						Children: []core.Node{
+							core.Text{
+								Content: tr.LANServerAddress,
+								Style:   core.Style{FontSize: 11.5, Color: p.TextMuted, FlexShrink: core.NoShrink},
+							},
+							core.Text{
+								TestID:   "pair-endpoint",
+								Content:  sess.Endpoint,
+								MaxLines: 1,
+								Style:    core.Style{FontSize: 11, FontFamily: ui.Mono, Color: p.Text},
+							},
+						},
 					},
 				},
 			},

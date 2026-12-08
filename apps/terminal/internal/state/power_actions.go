@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,6 +23,10 @@ func (s *Store) renameTab(windowID, label string) {
 			if w.WindowID == windowID {
 				w.Label = label
 				s.bump()
+				if rs, ok := s.backend.(RemoteSyncer); ok {
+					sid := sess.SessionID
+					go func() { _ = rs.SyncRenameWindow(context.Background(), sid, windowID, label) }()
+				}
 				return
 			}
 		}
@@ -94,6 +99,12 @@ func (s *Store) swapPane(delta int) {
 	}
 	if err := win.Layout.Tiled.Tree.Swap(order[idx], order[target]); err == nil {
 		s.bump()
+		if rs, ok := s.backend.(RemoteSyncer); ok {
+			if sess := s.ActiveSession(); sess != nil {
+				sid, b1, b2 := sess.SessionID, order[idx], order[target]
+				go func() { _ = rs.SyncSwapBlocks(context.Background(), sid, b1, b2) }()
+			}
+		}
 	}
 }
 
@@ -147,17 +158,44 @@ func (s *Store) applyLayoutPreset(preset string) {
 		need = 2
 	}
 	for len(existing) < need {
-		blk := s.newBlock("zsh")
-		existing = append(existing, blk.BlockID)
+		if rs, ok := s.backend.(RemoteSyncer); ok && len(existing) > 0 {
+			sess := s.ActiveSession()
+			if sess == nil {
+				break
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			bv, err := rs.SyncSplit(ctx, sess.SessionID, existing[len(existing)-1], string(layout.DirRight))
+			cancel()
+			if err != nil || bv == nil {
+				if err != nil {
+					s.Notify(err.Error())
+				}
+				break
+			}
+			blk := s.createBlockWithID(bv.BlockID, bv.Label)
+			existing = append(existing, blk.BlockID)
+		} else {
+			blk := s.newBlock("zsh")
+			existing = append(existing, blk.BlockID)
+		}
 	}
-	// Dispose extra panes beyond preset count? Better: keep them safely or only build with first `need`
-	// while disposing extras cleanly so no zombie PTYs leak.
+	if len(existing) < need {
+		return
+	}
+	// Dispose extra panes beyond preset count cleanly so no zombie PTYs leak.
 	for i := need; i < len(existing); i++ {
-		if blk := s.Blocks[existing[i]]; blk != nil {
+		extraID := existing[i]
+		if blk := s.Blocks[extraID]; blk != nil {
 			if blk.Terminal != nil {
 				_ = blk.Terminal.Close()
 			}
-			delete(s.Blocks, existing[i])
+			delete(s.Blocks, extraID)
+		}
+		if rs, ok := s.backend.(RemoteSyncer); ok {
+			if sess := s.ActiveSession(); sess != nil {
+				sid := sess.SessionID
+				go func() { _ = rs.SyncCloseBlock(context.Background(), sid, extraID) }()
+			}
 		}
 	}
 	ids := existing[:need]

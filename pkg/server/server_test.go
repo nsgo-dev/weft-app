@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -468,4 +469,92 @@ func TestServerTunnelListenAndDial(t *testing.T) {
 	if err != nil || string(got) != msg {
 		t.Fatalf("tunnel echo mismatch: got=%q err=%v", string(got), err)
 	}
+}
+
+func TestMirrorResizeSyncAndOwnerReleaseOnDisconnect(t *testing.T) {
+	srv := startTestServer(t, Options{})
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// Client 1 opens a shell block and resizes it to 132x38.
+	c1, err := client.Dial(ctx, "unix://"+srv.SocketPath(), client.DialOptions{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("dial c1: %v", err)
+	}
+	sess, err := c1.CreateSession(ctx, client.CreateSessionParams{
+		Label:   "resize-sync",
+		Command: []string{"/bin/sh"},
+	})
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	blkID := sess.Windows[0].FocusedBlockID
+
+	openSynced := func(c *client.Client) (*client.MirrorConn, *terminal.Terminal) {
+		mc, err := c.OpenMirror(ctx, blkID)
+		if err != nil {
+			t.Fatalf("OpenMirror: %v", err)
+		}
+		var (
+			mu    sync.Mutex
+			term  *terminal.Terminal
+			ready = make(chan struct{})
+		)
+		mc.SetResizeHandler(func(cols, rows int) {
+			<-ready
+			mu.Lock()
+			tm := term
+			mu.Unlock()
+			if tm != nil {
+				tm.Resize(cols, rows)
+			}
+		})
+		created, err := terminal.New(terminal.Options{Conn: mc, ResizeByConn: true})
+		mu.Lock()
+		term = created
+		mu.Unlock()
+		close(ready)
+		if err != nil {
+			t.Fatalf("terminal.New: %v", err)
+		}
+		return mc, created
+	}
+
+	mc1, term1 := openSynced(c1)
+	if err := mc1.Resize(132, 38); err != nil {
+		t.Fatalf("mc1.Resize: %v", err)
+	}
+	waitUntil(t, 5*time.Second, "client 1 VT grid resized to 132x38", func() bool {
+		cols, rows := term1.Size()
+		return cols == 132 && rows == 38
+	})
+
+	// Disconnect client 1 completely: server must release block ownership so client 2 can resize.
+	_ = term1.Close()
+	_ = mc1.Close()
+	_ = c1.Close()
+
+	c2, err := client.Dial(ctx, "unix://"+srv.SocketPath(), client.DialOptions{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("dial c2: %v", err)
+	}
+	defer c2.Close()
+
+	mc2, term2 := openSynced(c2)
+	defer term2.Close()
+	defer mc2.Close()
+
+	// Client 2 first receives the server's current 132x38 size before requesting 110x34.
+	waitUntil(t, 5*time.Second, "client 2 initial sync to 132x38", func() bool {
+		cols, rows := term2.Size()
+		return cols == 132 && rows == 38
+	})
+
+	if err := mc2.Resize(110, 34); err != nil {
+		t.Fatalf("mc2.Resize: %v", err)
+	}
+	waitUntil(t, 5*time.Second, "client 2 takes ownership and resizes to 110x34", func() bool {
+		cols, rows := term2.Size()
+		return cols == 110 && rows == 34
+	})
 }

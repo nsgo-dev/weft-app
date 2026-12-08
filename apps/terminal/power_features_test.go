@@ -63,7 +63,9 @@ func TestSnippetsLibraryAddRunAndDelete(t *testing.T) {
 		t.Fatal("expected seeded default snippets")
 	}
 
-	a.Press("id:toolbar-snippets")
+	scopeRun(a, store, func() {
+		store.Dispatch("client.snippets.toggle", nil)
+	})
 	a.Find("id:snippets-modal")
 
 	a.Press("id:snippets-add-toggle")
@@ -93,7 +95,10 @@ func TestSnippetsLibraryAddRunAndDelete(t *testing.T) {
 
 func TestBroadcastAndReadOnlyLock(t *testing.T) {
 	a, store := startDesktopTestApp(t)
-	a.Press("id:toolbar-split-right")
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.split", map[string]any{"direction": "right"})
+	})
+	a.Advance(300 * time.Millisecond)
 
 	win := store.ActiveWindow()
 	order := win.Layout.Tiled.Tree.BlockOrder()
@@ -159,7 +164,10 @@ func TestLayoutPresetsPaneSwapInspectorAndQuickSelect(t *testing.T) {
 		t.Fatalf("unexpected tab metadata after rename/color/duplicate: %+v", sess.Windows)
 	}
 
-	// Status bar & Inspector drawer.
+	// Opt-in Status bar & Inspector drawer.
+	scopeRun(a, store, func() {
+		store.Dispatch("client.statusbar.toggle", nil)
+	})
 	a.Find("id:status-bar")
 	a.Press("id:statusbar-inspector")
 	a.Find("id:inspector-drawer")

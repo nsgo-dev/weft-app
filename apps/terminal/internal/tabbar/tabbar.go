@@ -70,9 +70,9 @@ func (v View) Render(cx *core.Scope) core.Node {
 				Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOn},
 				StyleFunc: func() core.Style {
 					p := store.Palette()
-					h := core.Points(44)
+					h := core.Points(40)
 					if store.Settings.Get().CompactToolbar {
-						h = 36
+						h = 34
 					}
 					rev := 0.0
 					if v.SidebarReveal != nil {
@@ -101,10 +101,8 @@ func (v View) Render(cx *core.Scope) core.Node {
 					}
 				},
 				Children: []core.Node{
-					// Sidebar toggle
-					toolBtn(store, lucide.PanelLeft, store.Strings().ToggleSidebar, "toolbar-sidebar-toggle", func() bool {
-						return store.SidebarOpen.Get()
-					}, func() {
+					// Quiet sidebar toggle (hover-only chrome, never a loud box)
+					toolBtn(store, lucide.PanelLeft, store.Strings().ToggleSidebar, "toolbar-sidebar-toggle", nil, func() {
 						store.Dispatch("client.sidebar.toggle", nil)
 					}),
 
@@ -137,19 +135,13 @@ func (v View) Render(cx *core.Scope) core.Node {
 										FollowTransition: motion.FollowTransition,
 										StyleFunc: func() core.Style {
 											p := store.Palette()
-											bg := core.RGBA(0xffffff, 0.085)
-											if !p.Dark {
-												bg = core.RGBA(0x000000, 0.06)
-											}
 											return core.Style{
 												Position:     core.Absolute,
-												Top:          core.Pt(8),
-												Bottom:       core.Pt(8),
-												CornerRadius: 8,
+												Top:          core.Pt(6),
+												Bottom:       core.Pt(6),
+												CornerRadius: 7,
 												BorderCurve:  core.BorderCurveContinuous,
-												Background:   bg,
-												BorderWidth:  1,
-												BorderColor:  p.Hairline,
+												Background:   p.ActiveBG,
 											}
 										},
 									},
@@ -257,15 +249,17 @@ func (v View) Render(cx *core.Scope) core.Node {
 												core.Dynamic(func(cx *core.Scope) core.Node {
 													store.Rev.Get()
 													store.StatusRev.Get()
-													sess, w := findWindow(winID)
+													_, w := findWindow(winID)
 													if w == nil {
 														return core.Group{}
 													}
 													p := store.Palette()
-													active := sess != nil && sess.ActiveWindowID == winID
 													ws := store.WindowStatus(w)
 													hasStatus := ws.State != "" && ws.State != protocol.ProgramStateIdle
 													pulsing := ws.State == protocol.ProgramStateWorking || ws.State == protocol.ProgramStateBlocked
+													if !hasStatus && w.ColorTag == "" {
+														return core.Group{}
+													}
 													dotCol := p.TextFaint
 													if w.ColorTag != "" {
 														if tc, ok := theme.TagColor(w.ColorTag); ok {
@@ -274,10 +268,8 @@ func (v View) Render(cx *core.Scope) core.Node {
 													}
 													if hasStatus {
 														dotCol = p.StatusColor(ws.State)
-													} else if w.ColorTag == "" && active {
-														dotCol = p.Accent
 													}
-													return motion.PulseDot{Color: dotCol, Size: 6, Active: pulsing}
+													return motion.PulseDot{Color: dotCol, Size: 5.5, Active: pulsing}
 												}),
 												core.Show{
 													When: func() bool { return store.RenamingWindowID.Get() == winID },
@@ -404,7 +396,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 						},
 					},
 
-					// Grouped right action cluster: Layout controls | App actions
+					// Minimalist right cluster: 4 quiet non-redundant actions (Split, Pair, Palette, Inspector)
 					core.View{
 						Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
 						Style:   core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 2, FlexShrink: core.NoShrink},
@@ -412,40 +404,12 @@ func (v View) Render(cx *core.Scope) core.Node {
 							toolBtn(store, lucide.Columns2, store.Strings().SplitRight, "toolbar-split-right", nil, func() {
 								store.Dispatch("pane.split", map[string]any{"direction": "right"})
 							}),
-							toolBtn(store, lucide.Rows2, store.Strings().SplitDown, "toolbar-split-down", nil, func() {
-								store.Dispatch("pane.split", map[string]any{"direction": "down"})
-							}),
-							toolBtn(store, lucide.Maximize2, store.Strings().ZoomPane, "toolbar-zoom", func() bool {
-								store.Rev.Get()
-								w := store.ActiveWindow()
-								return w != nil && w.Layout != nil && w.Layout.ZoomedBlockID != ""
-							}, func() {
-								store.Dispatch("pane.zoom", nil)
-							}),
-							toolBtn(store, lucide.PictureInPicture2, store.Strings().NewFloatingPane, "toolbar-new-float", nil, func() {
-								store.Dispatch("pane.new_floating", nil)
-							}),
-							core.View{
-								StyleFunc: func() core.Style {
-									return core.Style{
-										Width:      core.Pt(1),
-										Height:     core.Pt(14),
-										Margin:     core.Symmetric(0, 5),
-										Background: store.Palette().Hairline,
-									}
-								},
-							},
-							toolBtn(store, lucide.Bookmark, store.Strings().Snippets, "toolbar-snippets", func() bool {
-								return store.SnippetsOpen.Get()
-							}, func() {
-								store.Dispatch("client.snippets.toggle", nil)
-							}),
 							toolBtn(store, lucide.Smartphone, store.Strings().PairDevice, "tabbar-pair", func() bool {
 								return store.PairModalOpen.Get()
 							}, func() {
 								store.Dispatch("client.pair_device", nil)
 							}),
-							toolBtn(store, lucide.Command, store.Strings().CommandPalette, "toolbar-palette", func() bool {
+							toolBtn(store, lucide.Search, store.Strings().CommandPalette, "toolbar-palette", func() bool {
 								return store.PaletteOpen.Get()
 							}, func() {
 								store.Dispatch("client.palette.toggle", nil)
@@ -454,11 +418,6 @@ func (v View) Render(cx *core.Scope) core.Node {
 								return store.InspectorOpen.Get()
 							}, func() {
 								store.Dispatch("client.inspector.toggle", nil)
-							}),
-							toolBtn(store, lucide.Settings, store.Strings().Settings, "toolbar-settings", func() bool {
-								return store.SettingsOpen.Get()
-							}, func() {
-								store.Dispatch("client.settings", nil)
 							}),
 						},
 					},
@@ -500,8 +459,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 								CornerRadius:    12,
 								BorderCurve:     core.BorderCurveContinuous,
 								Background:      p.GlassBG,
-								BackdropFilters: []core.Filter{core.Blur(24)},
-								GlassEffect:     core.GlassRegular,
+								BackdropFilters: []core.Filter{core.Blur(28)},
 								BorderWidth:     1,
 								BorderColor:     p.Border,
 								Shadows:         motion.ModalShadows(p.Dark),
@@ -628,9 +586,9 @@ func toolBtn(store *state.Store, icon func() *core.SVG, label, testID string, ac
 				bg = p.ActiveBG
 			}
 			return core.Style{
-				Width:          core.Pt(28),
-				Height:         core.Pt(28),
-				CornerRadius:   7,
+				Width:          core.Pt(26),
+				Height:         core.Pt(26),
+				CornerRadius:   6,
 				BorderCurve:    core.BorderCurveContinuous,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
@@ -642,12 +600,12 @@ func toolBtn(store *state.Store, icon func() *core.SVG, label, testID string, ac
 			}
 		},
 		Children: []core.Node{
-			ui.Icon(icon, 14, func() core.Color {
+			ui.Icon(icon, 13.5, func() core.Color {
 				p := store.Palette()
 				if active != nil && active() {
-					return p.Accent
+					return p.Text
 				}
-				return p.TextMuted
+				return p.TextFaint
 			}),
 		},
 	}

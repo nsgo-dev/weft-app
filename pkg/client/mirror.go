@@ -40,9 +40,22 @@ type MirrorConn struct {
 	readBuf []byte
 	readOff int
 
+	resizeMu sync.Mutex
+	onResize func(cols, rows int)
+
 	writeMu   sync.Mutex
 	closed    bool
 	closeOnce sync.Once
+}
+
+// SetResizeHandler registers a callback invoked synchronously inside Read whenever
+// the server emits a protocol.FrameResize frame before subsequent screen data.
+// Clients using base/terminal.Options{ResizeByConn: true} must wire this to term.Resize
+// so the local VT grid stays cell-for-cell synchronized with the server's Mirror.
+func (m *MirrorConn) SetResizeHandler(fn func(cols, rows int)) {
+	m.resizeMu.Lock()
+	m.onResize = fn
+	m.resizeMu.Unlock()
 }
 
 // NewMirrorConn wraps an already-connected binary DataConn as a MirrorConn.
@@ -90,6 +103,16 @@ func (m *MirrorConn) Read(p []byte) (int, error) {
 			return 0, io.EOF
 		case protocol.FrameError:
 			return 0, &StreamError{Message: string(payload)}
+		case protocol.FrameResize:
+			if r, err := protocol.ParseResizePayload(payload); err == nil && r.Cols > 0 && r.Rows > 0 {
+				m.resizeMu.Lock()
+				fn := m.onResize
+				m.resizeMu.Unlock()
+				if fn != nil {
+					fn(r.Cols, r.Rows)
+				}
+			}
+			continue
 		case protocol.FramePing:
 			_ = m.writeFrame(protocol.FramePong, payload)
 		case protocol.FramePong, protocol.FrameOK:

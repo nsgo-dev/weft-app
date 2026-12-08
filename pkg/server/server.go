@@ -737,7 +737,16 @@ func (s *Server) serveControlStream(
 
 		s.mu.Lock()
 		delete(s.clients, cc.id)
+		var owned []*TerminalBlock
+		for _, blk := range s.blocks {
+			if tb, ok := blk.runtime.(*TerminalBlock); ok && tb.Owner() == cc.id {
+				owned = append(owned, tb)
+			}
+		}
 		s.mu.Unlock()
+		for _, tb := range owned {
+			tb.SetOwner("")
+		}
 		s.closeClientTunnels(cc.id)
 	}()
 

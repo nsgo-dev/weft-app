@@ -69,22 +69,25 @@ func (v View) Render(cx *core.Scope) core.Node {
 				TestID: "settings-modal",
 				StyleFunc: func() core.Style {
 					p := store.Palette()
-					return core.Style{
+					s := core.Style{
 						Width:           core.Pct(100),
-						MaxWidth:        core.Pt(800),
+						MaxWidth:        core.Pt(780),
 						Height:          core.Pct(100),
-						MaxHeight:       core.Pt(580),
-						CornerRadius:    16,
+						MaxHeight:       core.Pt(560),
+						CornerRadius:    14,
 						BorderCurve:     core.BorderCurveContinuous,
 						Overflow:        core.Hidden,
 						Background:      p.GlassBG,
-						BackdropFilters: []core.Filter{core.Blur(28)},
-						GlassEffect:     core.GlassRegular,
+						BackdropFilters: []core.Filter{core.Blur(32)},
 						BorderWidth:     1,
 						BorderColor:     p.Border,
 						Shadows:         motion.ModalShadows(p.Dark),
 						Animated:        cardMotion.Style(),
 					}
+					if !p.Dark {
+						s.GlassEffect = core.GlassRegular
+					}
+					return s
 				},
 				Children: []core.Node{
 					// Header
@@ -238,12 +241,16 @@ func (v View) renderNav(cx *core.Scope) core.Node {
 	return core.View{
 		StyleFunc: func() core.Style {
 			p := store.Palette()
+			navBG := core.RGBA(0x000000, 0.16)
+			if !p.Dark {
+				navBG = core.RGBA(0x000000, 0.025)
+			}
 			return core.Style{
 				Width:        core.Pt(164),
 				FlexShrink:   core.NoShrink,
 				Padding:      core.All(10),
 				Gap:          2,
-				Background:   p.SidebarBG,
+				Background:   navBG,
 				Borders:      core.Edges{Right: 1},
 				BorderColors: core.EdgeColors{Right: p.Hairline},
 			}
@@ -407,30 +414,22 @@ func (v View) renderThemes(cx *core.Scope, query *core.Signal[string]) core.Node
 								Active:       motion.PressScale(),
 							},
 							Children: []core.Node{
-								// Live miniature terminal canvas preview
+								// Clean typographic terminal preview (zero fake traffic lights)
 								core.View{
 									Style: core.Style{
 										Background:   th.Background,
-										Padding:      core.All(10),
-										Gap:          5,
+										Padding:      core.Symmetric(12, 12),
+										Gap:          4,
 										Borders:      core.Edges{Bottom: 1},
 										BorderColors: core.EdgeColors{Bottom: p.Hairline},
 									},
 									Children: []core.Node{
 										core.View{
-											Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4},
-											Children: []core.Node{
-												core.View{Style: core.Style{Width: core.Pt(6), Height: core.Pt(6), CornerRadius: 3, Background: th.Palette[1]}},
-												core.View{Style: core.Style{Width: core.Pt(6), Height: core.Pt(6), CornerRadius: 3, Background: th.Palette[3]}},
-												core.View{Style: core.Style{Width: core.Pt(6), Height: core.Pt(6), CornerRadius: 3, Background: th.Palette[2]}},
-											},
-										},
-										core.View{
 											Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
 											Children: []core.Node{
-												core.Text{Content: "weft", Style: core.Style{FontSize: 10, FontFamily: ui.Mono, FontWeight: ui.Bold, Color: th.Palette[2]}},
-												core.Text{Content: "~/app", Style: core.Style{FontSize: 10, FontFamily: ui.Mono, Color: th.Palette[4]}},
-												core.Text{Content: "$ go test", Style: core.Style{FontSize: 10, FontFamily: ui.Mono, Color: th.Foreground}},
+												core.Text{Content: "weft", Style: core.Style{FontSize: 10.5, FontFamily: ui.Mono, FontWeight: ui.Bold, Color: th.Palette[2]}},
+												core.Text{Content: "~/app", Style: core.Style{FontSize: 10.5, FontFamily: ui.Mono, Color: th.Palette[4]}},
+												core.Text{Content: "$ go test", Style: core.Style{FontSize: 10.5, FontFamily: ui.Mono, Color: th.Foreground}},
 											},
 										},
 									},

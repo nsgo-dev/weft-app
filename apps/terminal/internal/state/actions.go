@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/base/terminal"
 	"github.com/nsgo-dev/weft-app/pkg/config"
@@ -512,6 +513,26 @@ func (s *Store) newTab(label string) {
 	if strings.TrimSpace(label) == "" {
 		label = fmt.Sprintf("Tab %d", s.tabSeq)
 	}
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		wv, err := rs.SyncNewWindow(ctx, sess.SessionID, label)
+		cancel()
+		if err != nil || wv == nil {
+			if err != nil {
+				s.Notify(err.Error())
+			}
+			return
+		}
+		win := s.windowFromView(*wv)
+		sess.Windows = append(sess.Windows, win)
+		sess.ActiveWindowID = win.WindowID
+		if win.Layout != nil {
+			s.recordFocus(win.Layout.FocusedBlockID)
+			s.focusBlockRef(win.Layout.FocusedBlockID)
+		}
+		s.bump()
+		return
+	}
 	blk := s.newBlock("zsh")
 	win := &WindowState{
 		WindowID: protocol.NewWindowID(),
@@ -522,9 +543,6 @@ func (s *Store) newTab(label string) {
 	sess.ActiveWindowID = win.WindowID
 	s.recordFocus(blk.BlockID)
 	s.bump()
-	if rs, ok := s.backend.(RemoteSyncer); ok {
-		go func() { _, _ = rs.SyncNewWindow(context.Background(), sess.SessionID, label) }()
-	}
 }
 
 func (s *Store) closeTab(windowID string) {
@@ -572,6 +590,10 @@ func (s *Store) closeOtherTabs() {
 	for _, w := range sess.Windows {
 		if w.WindowID != active.WindowID {
 			s.disposeWindowBlocks(w)
+			if rs, ok := s.backend.(RemoteSyncer); ok {
+				sid, wid := sess.SessionID, w.WindowID
+				go func() { _ = rs.SyncCloseWindow(context.Background(), sid, wid) }()
+			}
 		}
 	}
 	sess.Windows = []*WindowState{active}
@@ -639,7 +661,31 @@ func (s *Store) splitPane(dir layout.Direction) {
 			targetID = order[0]
 		}
 	}
-	blk := s.newBlock("")
+	var blk *BlockState
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		sess := s.ActiveSession()
+		if sess == nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		bv, err := rs.SyncSplit(ctx, sess.SessionID, targetID, string(dir))
+		cancel()
+		if err != nil || bv == nil {
+			if err != nil {
+				s.Notify(err.Error())
+			}
+			return
+		}
+		blk = s.createBlockWithID(bv.BlockID, bv.Label)
+		if bv.Title != "" {
+			blk.Title = bv.Title
+		}
+		if bv.Pwd != "" {
+			blk.Pwd = bv.Pwd
+		}
+	} else {
+		blk = s.newBlock("")
+	}
 	if err := layer.Tree.Split(targetID, dir, blk.BlockID); err != nil {
 		s.disposeBlock(blk.BlockID)
 		return
@@ -650,12 +696,8 @@ func (s *Store) splitPane(dir layout.Direction) {
 	win.Layout.ZoomedBlockID = ""
 	win.Layout.FocusedBlockID = blk.BlockID
 	s.recordFocus(blk.BlockID)
+	s.focusBlockRef(blk.BlockID)
 	s.bump()
-	if rs, ok := s.backend.(RemoteSyncer); ok {
-		if sess := s.ActiveSession(); sess != nil {
-			go func() { _, _ = rs.SyncSplit(context.Background(), sess.SessionID, targetID, string(dir)) }()
-		}
-	}
 }
 
 func (s *Store) focusDirection(dir layout.Direction) {
@@ -772,9 +814,16 @@ func (s *Store) closePane(blockID string) {
 	}
 	if layer.Kind == protocol.LayerKindFloating {
 		if len(layer.Tree.BlockOrder()) <= 1 {
-			_, _ = win.Layout.CloseLayer(layer.LayerID)
+			lid := layer.LayerID
+			_, _ = win.Layout.CloseLayer(lid)
 			s.disposeBlock(blockID)
 			s.bump()
+			if rs, ok := s.backend.(RemoteSyncer); ok {
+				if sess := s.ActiveSession(); sess != nil {
+					sid := sess.SessionID
+					go func() { _ = rs.SyncCloseLayer(context.Background(), sid, lid) }()
+				}
+			}
 			return
 		}
 	}
@@ -814,6 +863,12 @@ func (s *Store) closeOtherPanes() {
 		if id != keep {
 			_, _, _ = win.Layout.Tiled.Tree.Remove(id)
 			s.disposeBlock(id)
+			if rs, ok := s.backend.(RemoteSyncer); ok {
+				if sess := s.ActiveSession(); sess != nil {
+					sid, bid := sess.SessionID, id
+					go func() { _ = rs.SyncCloseBlock(context.Background(), sid, bid) }()
+				}
+			}
 		}
 	}
 	win.Layout.ZoomedBlockID = ""
@@ -848,17 +903,48 @@ func (s *Store) newFloatingPane() {
 	if win == nil || win.Layout == nil {
 		return
 	}
-	blk := s.newBlock("float")
 	offset := float64(len(win.Layout.Floating)%4) * 0.04
 	bounds := [4]float64{0.14 + offset, 0.14 + offset, 0.62, 0.62}
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		sess := s.ActiveSession()
+		if sess == nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		lv, err := rs.SyncNewFloating(ctx, sess.SessionID, win.WindowID, &bounds)
+		cancel()
+		if err != nil || lv == nil {
+			if err != nil {
+				s.Notify(err.Error())
+			}
+			return
+		}
+		var firstBlockID string
+		for _, bv := range lv.Blocks {
+			blk := s.createBlockWithID(bv.BlockID, bv.Label)
+			if bv.Title != "" {
+				blk.Title = bv.Title
+			}
+			if bv.Pwd != "" {
+				blk.Pwd = bv.Pwd
+			}
+			if firstBlockID == "" {
+				firstBlockID = bv.BlockID
+			}
+		}
+		if firstBlockID == "" {
+			return
+		}
+		win.Layout.NewFloatingLayer(lv.LayerID, firstBlockID, lv.Bounds)
+		s.recordFocus(firstBlockID)
+		s.focusBlockRef(firstBlockID)
+		s.bump()
+		return
+	}
+	blk := s.newBlock("float")
 	win.Layout.NewFloatingLayer(protocol.NewLayerID(), blk.BlockID, bounds)
 	s.recordFocus(blk.BlockID)
 	s.bump()
-	if rs, ok := s.backend.(RemoteSyncer); ok {
-		if sess := s.ActiveSession(); sess != nil {
-			go func() { _, _ = rs.SyncNewFloating(context.Background(), sess.SessionID) }()
-		}
-	}
 }
 
 func (s *Store) toggleMinimizeFloating(layerID string) {
