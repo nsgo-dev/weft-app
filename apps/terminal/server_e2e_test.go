@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -324,4 +326,144 @@ func TestMultiClientLiveSyncAndOnClientPerformE2E(t *testing.T) {
 	a.WaitUntil(3*time.Second, func() bool {
 		return store.ToastMessage.Get() == "CLI_PERFORM_OK"
 	})
+}
+
+func TestRealShellMultiTabEmbeddedServerNoDisconnect(t *testing.T) {
+	dir, err := os.MkdirTemp("", "weftreal-")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "server.sock")
+
+	if !ensureLocalServer(sock, "127.0.0.1:0", "") {
+		t.Fatalf("ensureLocalServer failed on %s", sock)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if c, err := client.Dial(ctx, "unix://"+sock, client.DialOptions{Timeout: time.Second}); err == nil {
+			_ = c.ServerStop(ctx)
+			_ = c.Close()
+		}
+	})
+
+	var store *state.Store
+	apple := true
+	a := nsgotest.Start(
+		t,
+		app.NewRoot(state.Options{
+			ServerAddr: "unix://" + sock,
+			AppleKeys:  &apple,
+		}, func(s *state.Store) {
+			store = s
+		}),
+		nsgotest.Idiom(core.IdiomDesktop),
+		nsgotest.Size(1280, 800),
+		nsgotest.Locale("en-US"),
+	)
+	a.Find("id:terminal-active")
+	for i := 0; i < 3; i++ {
+		a.Press("id:toolbar-new-tab")
+		time.Sleep(400 * time.Millisecond)
+	}
+	time.Sleep(2 * time.Second)
+	for id, blk := range store.Blocks {
+		if blk.Terminal == nil {
+			t.Fatalf("block %s has nil terminal", id)
+		}
+		txt := blk.Terminal.Text()
+		if strings.Contains(txt, "[Disconnected]") {
+			t.Fatalf("block %s disconnected unexpectedly! text=%q", id, txt)
+		}
+		select {
+		case <-blk.Terminal.Done():
+			t.Fatalf("block %s terminal exited/disconnected! text=%q", id, txt)
+		default:
+		}
+	}
+}
+
+func TestLocalServerCrashAutoRecoveryAndDesktopBanner(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	dir, err := os.MkdirTemp("", "weftrecover-")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "server.sock")
+
+	startSrv := func() *server.Server {
+		srv, err := server.New(server.Options{
+			SocketPath: sock,
+			StateDir:   dir,
+			Version:    "test",
+		})
+		if err != nil {
+			t.Fatalf("server.New: %v", err)
+		}
+		if err := srv.Start(context.Background()); err != nil {
+			t.Fatalf("server.Start: %v", err)
+		}
+		return srv
+	}
+
+	srv1 := startSrv()
+	var (
+		srv2Mu    sync.Mutex
+		srv2      *server.Server
+		restarted atomic.Bool
+	)
+	defer func() {
+		srv2Mu.Lock()
+		s := srv2
+		srv2Mu.Unlock()
+		if s != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = s.Shutdown(ctx)
+			cancel()
+		}
+	}()
+
+	var store *state.Store
+	apple := true
+	a := nsgotest.Start(
+		t,
+		app.NewRoot(state.Options{
+			ServerAddr: "unix://" + sock,
+			AppleKeys:  &apple,
+			EnsureLocalServer: func() bool {
+				srv2Mu.Lock()
+				srv2 = startSrv()
+				srv2Mu.Unlock()
+				restarted.Store(true)
+				return true
+			},
+		}, func(s *state.Store) {
+			store = s
+		}),
+		nsgotest.Idiom(core.IdiomDesktop),
+		nsgotest.Size(1280, 800),
+		nsgotest.Locale("en-US"),
+	)
+	a.Find("id:terminal-active")
+	oldBlockID := store.ActiveBlock().BlockID
+
+	// Kill the first local server out from under the live GUI (simulating an older Weft.app closing).
+	shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	_ = srv1.Shutdown(shutCtx)
+	shutCancel()
+
+	// GUI must automatically invoke EnsureLocalServer, reconnect to the respawned server,
+	// and bring back a live terminal instead of staying stuck on [Disconnected].
+	a.WaitUntil(5*time.Second, func() bool {
+		blk := store.ActiveBlock()
+		return restarted.Load() && store.ConnectionStatus.Get() == "connected" && blk != nil && blk.BlockID != oldBlockID && blk.Terminal != nil
+	})
+	blk := store.ActiveBlock()
+	select {
+	case <-blk.Terminal.Done():
+		t.Fatalf("recovered block %s should be live, not exited/disconnected", blk.BlockID)
+	default:
+	}
 }

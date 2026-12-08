@@ -6,6 +6,7 @@ import (
 	"context"
 	"flag"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -42,22 +43,45 @@ func launchOptions() state.Options {
 		wsAddr = os.Getenv("WEFT_WS")
 	}
 
-	// Default desktop behavior: connect to existing local Weft server or start an embedded persistent one
+	// Default desktop behavior: connect to existing local Weft server or start a persistent one
 	// on the local weft socket so GUI and `weft` CLI share live sessions.
+	var ensureLocal func() bool
 	if addr == "" && !*demoFlag && !*standaloneFlag {
 		sockPath := client.DefaultSocketPath()
 		if sockPath != "" {
-			if ensureLocalServer(sockPath, wsAddr, token) {
+			ensureLocal = func() bool {
+				return ensureLocalServer(sockPath, wsAddr, token)
+			}
+			if ensureLocal() {
 				addr = "unix://" + sockPath
 			}
 		}
 	}
 
 	return state.Options{
-		ServerAddr:  addr,
-		ServerToken: token,
-		DemoMode:    *demoFlag,
+		ServerAddr:        addr,
+		ServerToken:       token,
+		DemoMode:          *demoFlag,
+		EnsureLocalServer: ensureLocal,
 	}
+}
+
+func findStandaloneWeftCLI() string {
+	if p, err := exec.LookPath("weft"); err == nil && p != "" {
+		return p
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		for _, cand := range []string{
+			filepath.Join(home, ".local", "bin", "weft"),
+			"/opt/homebrew/bin/weft",
+			"/usr/local/bin/weft",
+		} {
+			if fi, err := os.Stat(cand); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+				return cand
+			}
+		}
+	}
+	return ""
 }
 
 func ensureLocalServer(sockPath, wsAddr, token string) bool {
@@ -68,14 +92,40 @@ func ensureLocalServer(sockPath, wsAddr, token string) bool {
 		return true
 	}
 
+	// Prefer spawning an independent detached `weft` CLI daemon when installed so closing
+	// or upgrading Weft.app never kills persistent sessions or sibling windows.
+	if cliBin := findStandaloneWeftCLI(); cliBin != "" {
+		ws := wsAddr
+		if ws == "" {
+			ws = "0.0.0.0:7502"
+		}
+		args := []string{"--socket", sockPath, "server", "start", "--ws", ws}
+		if token != "" {
+			args = append(args, "--token", token)
+		}
+		startCtx, startCancel := context.WithTimeout(context.Background(), 4*time.Second)
+		err := exec.CommandContext(startCtx, cliBin, args...).Run()
+		startCancel()
+		if err == nil {
+			dialCtx, dialCancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+			c, derr := client.Dial(dialCtx, "unix://"+sockPath, client.DialOptions{Timeout: 600 * time.Millisecond})
+			dialCancel()
+			if derr == nil {
+				_ = c.Close()
+				return true
+			}
+		}
+	}
+
 	stateDir := filepath.Dir(sockPath)
 	start := func(ws string) bool {
 		srv, err := server.New(server.Options{
-			SocketPath: sockPath,
-			WSAddr:     ws,
-			Token:      token,
-			StateDir:   stateDir,
-			Version:    "1.0.0",
+			SocketPath:      sockPath,
+			WSAddr:          ws,
+			Token:           token,
+			StateDir:        stateDir,
+			RestoreSessions: true,
+			Version:         "0.1.0",
 		})
 		if err != nil {
 			return false

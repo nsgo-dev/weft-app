@@ -126,12 +126,13 @@ type UndoEntry struct {
 
 // Options configures a new Store instance.
 type Options struct {
-	ServerAddr  string
-	ServerToken string
-	DemoMode    bool
-	ConfigPath  string
-	AppleKeys   *bool
-	OnNewWindow func()
+	ServerAddr        string
+	ServerToken       string
+	DemoMode          bool
+	ConfigPath        string
+	AppleKeys         *bool
+	OnNewWindow       func()
+	EnsureLocalServer func() bool
 }
 
 // Store is the central reactive state store for Weft Terminal.
@@ -2020,7 +2021,14 @@ func (s *Store) startAutoReconnect() {
 	addr := s.lastRemoteAddr
 	token := s.lastRemoteToken
 	name := s.lastRemoteName
-	if addr == "" || strings.HasPrefix(addr, "unix://") {
+	localUnix := false
+	if addr == "" && s.opts.ServerAddr != "" && strings.HasPrefix(s.opts.ServerAddr, "unix://") {
+		addr = s.opts.ServerAddr
+		token = s.opts.ServerToken
+		name = "Local"
+		localUnix = true
+	}
+	if addr == "" {
 		s.mu.Unlock()
 		return
 	}
@@ -2032,7 +2040,7 @@ func (s *Store) startAutoReconnect() {
 	s.mu.Unlock()
 
 	go func() {
-		delays := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second}
+		delays := []time.Duration{400 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second}
 		for attempt := 0; ; attempt++ {
 			wait := delays[min(attempt, len(delays)-1)]
 			select {
@@ -2043,6 +2051,12 @@ func (s *Store) startAutoReconnect() {
 			if s.closed.Load() {
 				return
 			}
+			if localUnix {
+				if s.reconnectLocalServer(addr, token) == nil {
+					return
+				}
+				continue
+			}
 			if err := s.ConnectRemote(addr, token, name); err == nil {
 				return
 			}
@@ -2050,7 +2064,42 @@ func (s *Store) startAutoReconnect() {
 	}()
 }
 
-// ReconnectNow immediately attempts to reconnect to the last remote host.
+// reconnectLocalServer restarts the local unix server (when EnsureLocalServer is provided),
+// re-dials it, and restores live terminal streams so panes never stay stranded on [Disconnected].
+func (s *Store) reconnectLocalServer(addr, token string) error {
+	if s.opts.EnsureLocalServer != nil {
+		_ = s.opts.EnsureLocalServer()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	cb, err := DialClientBackend(ctx, addr, token)
+	cancel()
+	if err != nil {
+		return err
+	}
+	done := make(chan struct{})
+	s.post(func() {
+		defer close(done)
+		if s.closed.Load() {
+			_ = cb.Close()
+			return
+		}
+		s.stopAutoReconnect()
+		s.useBackend(cb, addr)
+		s.ConnectedHostID.Set("local")
+		s.ConnectedHostName.Set("Local")
+		if !s.bootstrapFromRemote(cb) {
+			s.disposeAllBlocks()
+			s.Sessions = nil
+			s.CreateSession("Main")
+		}
+		s.Notify("Reconnected to Local")
+		s.bump()
+	})
+	<-done
+	return nil
+}
+
+// ReconnectNow immediately attempts to reconnect to the last remote host or local server.
 func (s *Store) ReconnectNow() {
 	s.stopAutoReconnect()
 	s.mu.Lock()
@@ -2058,6 +2107,12 @@ func (s *Store) ReconnectNow() {
 	token := s.lastRemoteToken
 	name := s.lastRemoteName
 	s.mu.Unlock()
+	if addr == "" && s.opts.ServerAddr != "" && strings.HasPrefix(s.opts.ServerAddr, "unix://") {
+		go func() {
+			_ = s.reconnectLocalServer(s.opts.ServerAddr, s.opts.ServerToken)
+		}()
+		return
+	}
 	if addr == "" {
 		hosts := core.Untracked(s.cx, s.PairedHosts.Get)
 		if len(hosts) > 0 {

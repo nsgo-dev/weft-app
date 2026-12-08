@@ -257,6 +257,63 @@ func (v View) Render(cx *core.Scope) core.Node {
 			}
 		},
 		Children: []core.Node{
+			// Slim reconnect banner whenever the active local/remote server drops unexpectedly
+			core.Show{
+				When: func() bool { return store.ConnectionStatus.Get() == "disconnected" },
+				Then: func(cx *core.Scope) core.Node {
+					return core.View{
+						TestID: "desktop-reconnect-banner",
+						StyleFunc: func() core.Style {
+							p := store.Palette()
+							return core.Style{
+								Direction:      core.Row,
+								AlignItems:     core.AlignCenter,
+								JustifyContent: core.JustifySpaceBetween,
+								Height:         core.Pt(34),
+								Padding:        core.Symmetric(0, 14),
+								Background:     theme.WithAlpha(p.StatusBlocked, 0.14),
+								Borders:        core.Edges{Bottom: 1},
+								BorderColors:   core.EdgeColors{Bottom: theme.WithAlpha(p.StatusBlocked, 0.35)},
+								FlexShrink:     core.NoShrink,
+							}
+						},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+								Children: []core.Node{
+									core.Dynamic(func(cx *core.Scope) core.Node {
+										return motion.PulseDot{Color: store.Palette().StatusBlocked, Size: 7, Active: true}
+									}),
+									ui.Textf(func() string {
+										tr := store.Strings()
+										return tr.ConnectionLost + " · " + tr.Reconnecting
+									}, 12, ui.Medium, func() core.Color { return store.Palette().StatusBlocked }),
+								},
+							},
+							core.View{
+								TestID: "desktop-reconnect-now",
+								OnPress: func(core.PressEvent) {
+									store.ReconnectNow()
+								},
+								StyleFunc: func() core.Style {
+									p := store.Palette()
+									return core.Style{
+										Padding:      core.Symmetric(4, 10),
+										CornerRadius: 6,
+										Background:   p.StatusBlocked,
+										Cursor:       core.CursorPointer,
+										Transition:   motion.FastTransition,
+										Active:       motion.PressScale(),
+									}
+								},
+								Children: []core.Node{
+									ui.Textf(func() string { return store.Strings().Reconnect }, 11.5, ui.Semibold, func() core.Color { return store.Palette().OnAccent }),
+								},
+							},
+						},
+					}
+				},
+			},
 			// Main spatial viewport holding persistent keyed tiled panes + drag dividers + floating layers
 			core.View{
 				Style: core.Style{
