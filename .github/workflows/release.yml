@@ -108,12 +108,18 @@ jobs:
           fi
           mkdir -p dist-desktop
           (cd apps/terminal && go tool nsgo build -target "${{ matrix.target }}" -installers=false -version "${APP_VER}" -output "../../dist-desktop/out")
+          PKG_DIR="dist-desktop/out/Weft-${APP_VER}-${{ matrix.target }}"
           if [ "${{ matrix.target }}" = "macos_arm64" ]; then
-            ditto -c -k --sequesterRsrc --keepParent dist-desktop/out/Weft.app "dist-desktop/${{ matrix.asset }}"
+            APP_BUNDLE="$(find dist-desktop/out -maxdepth 3 -name '*.app' -type d | head -n 1)"
+            if [ -z "${APP_BUNDLE}" ]; then
+              ls -la dist-desktop/out
+              exit 1
+            fi
+            ditto -c -k --sequesterRsrc --keepParent "${APP_BUNDLE}" "dist-desktop/${{ matrix.asset }}"
           elif [ "${{ matrix.target }}" = "linux_x64" ]; then
-            tar -C dist-desktop/out -czf "dist-desktop/${{ matrix.asset }}" .
+            tar -C "${PKG_DIR}" -czf "dist-desktop/${{ matrix.asset }}" .
           else
-            powershell -NoProfile -Command "Compress-Archive -Path 'dist-desktop/out/*' -DestinationPath 'dist-desktop/${{ matrix.asset }}' -Force"
+            powershell -NoProfile -Command "Compress-Archive -Path '${PKG_DIR}/*' -DestinationPath 'dist-desktop/${{ matrix.asset }}' -Force"
           fi
       - uses: actions/upload-artifact@v4
         with:
