@@ -81,6 +81,10 @@ type RemoteSyncer interface {
 	SyncFocusBlock(ctx context.Context, sessionID, blockID string) error
 	SyncSwapBlocks(ctx context.Context, sessionID, firstBlockID, secondBlockID string) error
 	SyncZoomBlock(ctx context.Context, sessionID, blockID string) error
+	SyncResizePane(ctx context.Context, sessionID, blockID, direction string, delta float64) error
+	SyncSetSplitRatio(ctx context.Context, sessionID, windowID, blockID, path string, ratio float64) error
+	SyncClearBlock(ctx context.Context, sessionID, blockID string) error
+	SyncResetBlock(ctx context.Context, sessionID, blockID string) error
 	SyncBalance(ctx context.Context, sessionID, windowID string) error
 	SyncFloatBlock(ctx context.Context, sessionID, blockID string) (*protocol.LayerView, error)
 	SyncNewFloating(ctx context.Context, sessionID, windowID string, bounds *[4]float64) (*protocol.LayerView, error)

@@ -242,7 +242,11 @@ func (v View) Render(cx *core.Scope) core.Node {
 							NoLinkHighlight:     st.NoLinkHighlight,
 							PassKeys:            store.PassKeys(),
 							OnFocus: func() {
-								if !core.Untracked(cx, isFocused) {
+								w := store.ActiveWindow()
+								if w == nil || w.Layout == nil || w.Layout.FindLayer(v.BlockID) == nil {
+									return
+								}
+								if w.Layout.FocusedBlockID != v.BlockID {
 									store.FocusBlock(v.BlockID)
 								}
 							},
@@ -267,6 +271,100 @@ func (v View) Render(cx *core.Scope) core.Node {
 						},
 						Then: func(cx *core.Scope) core.Node {
 							return v.renderCopyMode(cx, blk)
+						},
+					},
+					// Quiet exited-process recovery bar when shell exits without auto-closing
+					core.Show{
+						When: func() bool {
+							store.StatusRev.Get()
+							store.Rev.Get()
+							return blk.Exited
+						},
+						Then: func(cx *core.Scope) core.Node {
+							return core.View{
+								TestID: "pane-exited-bar-" + v.BlockID,
+								StyleFunc: func() core.Style {
+									p := store.Palette()
+									return core.Style{
+										Position:       core.Absolute,
+										Left:           core.Pt(12),
+										Right:          core.Pt(12),
+										Bottom:         core.Pt(12),
+										ZIndex:         35,
+										Direction:      core.Row,
+										AlignItems:     core.AlignCenter,
+										JustifyContent: core.JustifySpaceBetween,
+										Gap:            8,
+										Padding:        core.Symmetric(7, 12),
+										CornerRadius:   10,
+										BorderCurve:    core.BorderCurveContinuous,
+										Background:     p.SurfaceBG,
+										BorderWidth:    1,
+										BorderColor:    p.Border,
+									}
+								},
+								Children: []core.Node{
+									core.View{
+										Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+										Children: []core.Node{
+											ui.Icon(lucide.Terminal, 12, func() core.Color {
+												if blk.ExitCode != 0 {
+													return store.Palette().StatusError
+												}
+												return store.Palette().TextMuted
+											}),
+											ui.Textf(func() string {
+												return fmt.Sprintf("%s (%d)", store.Strings().Exited, blk.ExitCode)
+											}, 11, ui.Medium, func() core.Color { return store.Palette().Text }),
+										},
+									},
+									core.View{
+										Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+										Children: []core.Node{
+											core.View{
+												TestID: "pane-restart-" + v.BlockID,
+												OnPress: func(core.PressEvent) {
+													store.RestartBlock(v.BlockID)
+												},
+												StyleFunc: func() core.Style {
+													p := store.Palette()
+													return core.Style{
+														Padding:      core.Symmetric(3, 9),
+														CornerRadius: 6,
+														Background:   p.Accent,
+														Cursor:       core.CursorPointer,
+														Transition:   motion.FastTransition,
+														Active:       motion.PressScale(),
+													}
+												},
+												Children: []core.Node{
+													ui.Text(store.Strings().Restart, 11, ui.Semibold, func() core.Color { return store.Palette().OnAccent }),
+												},
+											},
+											core.View{
+												TestID: "pane-exited-close-" + v.BlockID,
+												OnPress: func(core.PressEvent) {
+													store.Dispatch("pane.close", map[string]any{"block_id": v.BlockID})
+												},
+												StyleFunc: func() core.Style {
+													p := store.Palette()
+													return core.Style{
+														Padding:      core.Symmetric(3, 9),
+														CornerRadius: 6,
+														Background:   p.HoverBG,
+														Cursor:       core.CursorPointer,
+														Transition:   motion.FastTransition,
+														Active:       motion.PressScale(),
+													}
+												},
+												Children: []core.Node{
+													ui.Text(store.Strings().Close, 11, ui.Medium, func() core.Color { return store.Palette().TextMuted }),
+												},
+											},
+										},
+									},
+								},
+							}
 						},
 					},
 					// Drag-and-drop file path overlay

@@ -268,6 +268,7 @@ func (s *Store) Dispatch(action string, args map[string]any) {
 				blk.Terminal.EndSearch()
 			}
 			s.bump()
+			s.focusBlockRef(blk.BlockID)
 		}
 
 	case "client.find.next":
@@ -428,14 +429,29 @@ func (s *Store) Dispatch(action string, args map[string]any) {
 
 	// --- Terminal operations ---
 	case "weft.terminal.clear":
-		if blk := s.ActiveBlock(); blk != nil && blk.Terminal != nil {
-			blk.Terminal.ClearScreen()
+		if blk := s.ActiveBlock(); blk != nil {
+			if rs, ok := s.backend.(RemoteSyncer); ok {
+				if sess := s.ActiveSession(); sess != nil {
+					sid, bid := sess.SessionID, blk.BlockID
+					go func() { _ = rs.SyncClearBlock(context.Background(), sid, bid) }()
+				}
+			} else if blk.Terminal != nil {
+				blk.Terminal.ClearScreen()
+				blk.Terminal.ClearScrollback()
+			}
 		}
 
 	case "weft.terminal.reset":
-		if blk := s.ActiveBlock(); blk != nil && blk.Terminal != nil {
-			blk.Terminal.Feed([]byte("\x1bc"))
-			blk.Terminal.ClearScrollback()
+		if blk := s.ActiveBlock(); blk != nil {
+			if rs, ok := s.backend.(RemoteSyncer); ok {
+				if sess := s.ActiveSession(); sess != nil {
+					sid, bid := sess.SessionID, blk.BlockID
+					go func() { _ = rs.SyncResetBlock(context.Background(), sid, bid) }()
+				}
+			} else if blk.Terminal != nil {
+				blk.Terminal.Feed([]byte("\x1bc"))
+				blk.Terminal.ClearScrollback()
+			}
 		}
 
 	case "client.prompt.previous":
@@ -550,6 +566,13 @@ func (s *Store) closeTab(windowID string) {
 	if sess == nil {
 		return
 	}
+	s.closeTabInSession(sess, windowID)
+}
+
+func (s *Store) closeTabInSession(sess *SessionState, windowID string) {
+	if sess == nil {
+		return
+	}
 	idx := -1
 	for i, w := range sess.Windows {
 		if w.WindowID == windowID {
@@ -565,16 +588,26 @@ func (s *Store) closeTab(windowID string) {
 	s.disposeWindowBlocks(w)
 	sess.Windows = append(sess.Windows[:idx], sess.Windows[idx+1:]...)
 	if len(sess.Windows) == 0 {
-		s.newTab("")
+		if s.ActiveSessionID.Get() == sess.SessionID {
+			s.newTab("")
+		}
+		if rs, ok := s.backend.(RemoteSyncer); ok {
+			sid := sess.SessionID
+			go func() { _ = rs.SyncCloseWindow(context.Background(), sid, windowID) }()
+		}
 		return
 	}
 	if sess.ActiveWindowID == windowID {
 		next := min(idx, len(sess.Windows)-1)
 		sess.ActiveWindowID = sess.Windows[next].WindowID
+		if nw := sess.Windows[next]; nw != nil && nw.Layout != nil {
+			s.focusBlockRef(nw.Layout.FocusedBlockID)
+		}
 	}
 	s.bump()
 	if rs, ok := s.backend.(RemoteSyncer); ok {
-		go func() { _ = rs.SyncCloseWindow(context.Background(), sess.SessionID, windowID) }()
+		sid := sess.SessionID
+		go func() { _ = rs.SyncCloseWindow(context.Background(), sid, windowID) }()
 	}
 }
 
@@ -751,12 +784,19 @@ func (s *Store) resizePane(dir layout.Direction, amount float64) {
 	if win == nil || win.Layout == nil {
 		return
 	}
-	layer := win.Layout.FindLayer(win.Layout.FocusedBlockID)
+	bid := win.Layout.FocusedBlockID
+	layer := win.Layout.FindLayer(bid)
 	if layer == nil || layer.Tree == nil {
 		return
 	}
-	if err := layer.Tree.Resize(win.Layout.FocusedBlockID, dir, amount); err == nil {
+	if err := layer.Tree.Resize(bid, dir, amount); err == nil {
 		s.bump()
+		if rs, ok := s.backend.(RemoteSyncer); ok {
+			if sess := s.ActiveSession(); sess != nil {
+				sid := sess.SessionID
+				go func() { _ = rs.SyncResizePane(context.Background(), sid, bid, string(dir), amount) }()
+			}
+		}
 	}
 }
 
@@ -793,12 +833,20 @@ func (s *Store) toggleZoom(blockID string) {
 }
 
 func (s *Store) closePane(blockID string) {
+	sess := s.ActiveSession()
 	win := s.ActiveWindow()
-	if win == nil || win.Layout == nil {
+	if sess == nil || win == nil || win.Layout == nil {
 		return
 	}
 	if blockID == "" {
 		blockID = win.Layout.FocusedBlockID
+	}
+	s.closePaneInWindow(sess, win, blockID)
+}
+
+func (s *Store) closePaneInWindow(sess *SessionState, win *WindowState, blockID string) {
+	if sess == nil || win == nil || win.Layout == nil || blockID == "" {
+		return
 	}
 	layer := win.Layout.FindLayer(blockID)
 	if layer == nil {
@@ -809,20 +857,17 @@ func (s *Store) closePane(blockID string) {
 	if blk != nil {
 		label = blk.Title
 	}
-	if sess := s.ActiveSession(); sess != nil {
-		s.UndoStack = append(s.UndoStack, UndoEntry{SessionID: sess.SessionID, WindowID: win.WindowID, Label: label, Direction: layout.DirRight})
-	}
+	s.UndoStack = append(s.UndoStack, UndoEntry{SessionID: sess.SessionID, WindowID: win.WindowID, Label: label, Direction: layout.DirRight})
 	if layer.Kind == protocol.LayerKindFloating {
 		if len(layer.Tree.BlockOrder()) <= 1 {
 			lid := layer.LayerID
 			_, _ = win.Layout.CloseLayer(lid)
 			s.disposeBlock(blockID)
+			s.focusBlockRef(win.Layout.FocusedBlockID)
 			s.bump()
 			if rs, ok := s.backend.(RemoteSyncer); ok {
-				if sess := s.ActiveSession(); sess != nil {
-					sid := sess.SessionID
-					go func() { _ = rs.SyncCloseLayer(context.Background(), sid, lid) }()
-				}
+				sid := sess.SessionID
+				go func() { _ = rs.SyncCloseLayer(context.Background(), sid, lid) }()
 			}
 			return
 		}
@@ -836,17 +881,18 @@ func (s *Store) closePane(blockID string) {
 	}
 	s.disposeBlock(blockID)
 	if empty && layer.Kind == protocol.LayerKindTiled {
-		s.closeTab(win.WindowID)
+		s.closeTabInSession(sess, win.WindowID)
 		return
 	}
 	if nextFocus != "" {
 		win.Layout.FocusedBlockID = nextFocus
+		s.recordFocus(nextFocus)
+		s.focusBlockRef(nextFocus)
 	}
 	s.bump()
 	if rs, ok := s.backend.(RemoteSyncer); ok {
-		if sess := s.ActiveSession(); sess != nil {
-			go func() { _ = rs.SyncCloseBlock(context.Background(), sess.SessionID, blockID) }()
-		}
+		sid := sess.SessionID
+		go func() { _ = rs.SyncCloseBlock(context.Background(), sid, blockID) }()
 	}
 }
 

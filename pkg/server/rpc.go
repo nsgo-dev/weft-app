@@ -1326,7 +1326,13 @@ func (s *Server) rpcResizePane(sessID string, params map[string]any, cc *clientC
 	}
 
 	if ratio, ok := floatArg(params, "ratio"); ok {
-		if !setRatioAroundBlock(layer.Tree.Root, blk.id, ratio) {
+		if rawPath, hasPath := params["path"]; hasPath {
+			pathStr, _ := rawPath.(string)
+			if err := layer.Tree.SetSplitRatio(pathStr, ratio); err != nil {
+				s.mu.Unlock()
+				return nil, protocol.NewRPCError(protocol.ErrCodeInvalidArgument, err.Error(), nil)
+			}
+		} else if !setRatioAroundBlock(layer.Tree.Root, blk.id, ratio) {
 			s.mu.Unlock()
 			return nil, protocol.NewRPCError(protocol.ErrCodeInvalidArgument, "block has no parent split to resize", nil)
 		}

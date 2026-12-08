@@ -46,6 +46,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 	dragState := core.NewSignal(cx, dragDividerState{})
 	var dragStartPage core.Point
 	var dragStartRatio float64
+	var dragCurRatio float64
 	var dragAxis layout.Axis
 	var dragParentSpan float64
 	var dragWindowID string
@@ -220,11 +221,13 @@ func (v View) Render(cx *core.Scope) core.Node {
 			} else {
 				delta = float64(ev.PagePosition.Y - dragStartPage.Y)
 			}
-			store.SetSplitRatio(dragWindowID, ds.Path, dragStartRatio+delta/dragParentSpan)
+			dragCurRatio = dragStartRatio + delta/dragParentSpan
+			store.SetSplitRatio(dragWindowID, ds.Path, dragCurRatio)
 		},
 		OnPressUp: func(core.PressEvent) {
-			if dragState.Get().Active {
+			if ds := dragState.Get(); ds.Active {
 				dragState.Set(dragDividerState{})
+				store.CommitSplitRatio(dragWindowID, ds.Path, dragCurRatio)
 			}
 		},
 		StyleFunc: func() core.Style {
@@ -385,6 +388,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 									dragAxis = d.Axis
 									dragStartPage = ev.PagePosition
 									dragStartRatio = d.Ratio
+									dragCurRatio = d.Ratio
 									if isHoriz {
 										dragParentSpan = float64(sz.Width) * d.ParentRect.W
 									} else {
@@ -393,7 +397,10 @@ func (v View) Render(cx *core.Scope) core.Node {
 									dragState.Set(dragDividerState{Active: true, Path: d.Path})
 								},
 								OnPressUp: func(core.PressEvent) {
-									dragState.Set(dragDividerState{})
+									if ds := dragState.Get(); ds.Active {
+										dragState.Set(dragDividerState{})
+										store.CommitSplitRatio(dragWindowID, ds.Path, dragCurRatio)
+									}
 								},
 								StyleFunc: func() core.Style {
 									// Hide drag handles mid-animation so they never lag behind sliding panes.

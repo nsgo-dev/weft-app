@@ -111,11 +111,8 @@ func (b *ClientBackend) OpenBlockTerminal(ctx context.Context, blockID string, s
 				}
 			}
 		},
-		OnExit: func(code int) {
-			if cb.OnExit != nil {
-				cb.OnExit(blockID, code)
-			}
-		},
+		// Omit OnExit for mirrored Conn streams: io.EOF carries no exit code (always 0)
+		// and races with the server's authoritative block.exited event containing real exit_code.
 		OnSearch: func(s terminal.SearchStatus) {
 			if cb.OnSearch != nil {
 				cb.OnSearch(blockID, s)
@@ -215,6 +212,35 @@ func (b *ClientBackend) SyncSwapBlocks(ctx context.Context, sessionID, firstBloc
 func (b *ClientBackend) SyncZoomBlock(ctx context.Context, sessionID, blockID string) error {
 	_, err := b.cli.ZoomBlock(ctx, sessionID, blockID)
 	return err
+}
+
+func (b *ClientBackend) SyncResizePane(ctx context.Context, sessionID, blockID, direction string, delta float64) error {
+	_, err := b.cli.ResizePane(ctx, sessionID, client.ResizePaneParams{
+		BlockID:   blockID,
+		Direction: direction,
+		Delta:     delta,
+	})
+	return err
+}
+
+func (b *ClientBackend) SyncSetSplitRatio(ctx context.Context, sessionID, windowID, blockID, path string, ratio float64) error {
+	r := ratio
+	p := path
+	_, err := b.cli.ResizePane(ctx, sessionID, client.ResizePaneParams{
+		WindowID: windowID,
+		BlockID:  blockID,
+		Ratio:    &r,
+		Path:     &p,
+	})
+	return err
+}
+
+func (b *ClientBackend) SyncClearBlock(ctx context.Context, sessionID, blockID string) error {
+	return b.cli.TerminalClear(ctx, sessionID, blockID)
+}
+
+func (b *ClientBackend) SyncResetBlock(ctx context.Context, sessionID, blockID string) error {
+	return b.cli.TerminalReset(ctx, sessionID, blockID)
 }
 
 func (b *ClientBackend) SyncBalance(ctx context.Context, sessionID, windowID string) error {
