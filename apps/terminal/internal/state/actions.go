@@ -35,11 +35,23 @@ func (s *Store) Dispatch(action string, args map[string]any) {
 				if blk := s.ActiveBlock(); blk != nil {
 					actCtx.PaneID = blk.BlockID
 				}
-				_ = s.configMgr.ExecuteLuaAction(action, actCtx, args, config.HostBridge{
+				err := s.configMgr.ExecuteLuaAction(action, actCtx, args, config.HostBridge{
+					Call: func(method string, params map[string]any) (any, error) {
+						if rs, ok := s.backend.(RemoteSyncer); ok {
+							ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+							defer cancel()
+							return rs.SyncRawCall(ctx, method, actCtx.SessionID, params)
+						}
+						s.post(func() { s.Dispatch(method, params) })
+						return map[string]any{"ok": true, "local": true}, nil
+					},
 					Queue: func(act string, a map[string]any) {
 						s.post(func() { s.Dispatch(act, a) })
 					},
 				})
+				if err != nil {
+					s.Notify("Lua action error: " + err.Error())
+				}
 				return
 			}
 		}
@@ -476,6 +488,13 @@ func (s *Store) Dispatch(action string, args map[string]any) {
 			blk.Terminal.NextCommandMark()
 		}
 
+	case "pane.quick_reply":
+		s.SendQuickReply(strArg(args, "block_id", ""), strArg(args, "text", ""))
+
+	case "client.settings.agents":
+		s.SettingsCategory.Set(SettingsAgents)
+		s.SettingsOpen.Set(true)
+
 	// --- Keymap modes ---
 	case "client.mode.enter", "client.mode.exit", "client.mode.exit_all":
 		if s.matcher != nil {
@@ -527,7 +546,7 @@ func (s *Store) closeSession(sessionID string) {
 	}
 	s.bump()
 	if rs, ok := s.backend.(RemoteSyncer); ok {
-		go func() { _ = rs.SyncDestroySession(context.Background(), sessionID) }()
+		s.goSync(func() { _ = rs.SyncDestroySession(context.Background(), sessionID) })
 	}
 }
 
@@ -605,7 +624,7 @@ func (s *Store) closeTabInSession(sess *SessionState, windowID string) {
 		}
 		if rs, ok := s.backend.(RemoteSyncer); ok {
 			sid := sess.SessionID
-			go func() { _ = rs.SyncCloseWindow(context.Background(), sid, windowID) }()
+			s.goSync(func() { _ = rs.SyncCloseWindow(context.Background(), sid, windowID) })
 		}
 		return
 	}
@@ -619,7 +638,7 @@ func (s *Store) closeTabInSession(sess *SessionState, windowID string) {
 	s.bump()
 	if rs, ok := s.backend.(RemoteSyncer); ok {
 		sid := sess.SessionID
-		go func() { _ = rs.SyncCloseWindow(context.Background(), sid, windowID) }()
+		s.goSync(func() { _ = rs.SyncCloseWindow(context.Background(), sid, windowID) })
 	}
 }
 
@@ -637,7 +656,7 @@ func (s *Store) closeOtherTabs() {
 			s.disposeWindowBlocks(w)
 			if rs, ok := s.backend.(RemoteSyncer); ok {
 				sid, wid := sess.SessionID, w.WindowID
-				go func() { _ = rs.SyncCloseWindow(context.Background(), sid, wid) }()
+				s.goSync(func() { _ = rs.SyncCloseWindow(context.Background(), sid, wid) })
 			}
 		}
 	}
@@ -686,8 +705,13 @@ func (s *Store) moveActiveTab(delta int) {
 	if target == idx {
 		return
 	}
+	movedID := sess.Windows[idx].WindowID
 	sess.Windows[idx], sess.Windows[target] = sess.Windows[target], sess.Windows[idx]
 	s.bump()
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		sid := sess.SessionID
+		go func() { _ = rs.SyncMoveWindow(context.Background(), sid, movedID, target) }()
+	}
 }
 
 func (s *Store) splitPane(dir layout.Direction) {
@@ -904,7 +928,7 @@ func (s *Store) closePaneInWindow(sess *SessionState, win *WindowState, blockID 
 	s.bump()
 	if rs, ok := s.backend.(RemoteSyncer); ok {
 		sid := sess.SessionID
-		go func() { _ = rs.SyncCloseBlock(context.Background(), sid, blockID) }()
+		s.goSync(func() { _ = rs.SyncCloseBlock(context.Background(), sid, blockID) })
 	}
 }
 
@@ -924,7 +948,7 @@ func (s *Store) closeOtherPanes() {
 			if rs, ok := s.backend.(RemoteSyncer); ok {
 				if sess := s.ActiveSession(); sess != nil {
 					sid, bid := sess.SessionID, id
-					go func() { _ = rs.SyncCloseBlock(context.Background(), sid, bid) }()
+					s.goSync(func() { _ = rs.SyncCloseBlock(context.Background(), sid, bid) })
 				}
 			}
 		}
@@ -1071,6 +1095,36 @@ func (s *Store) MoveFloating(layerID string, x, y float64) {
 			b[1] = max(0, min(y, 1-b[3]))
 			_ = win.Layout.ResizeLayer(layerID, b)
 			s.bump()
+			if rs, ok := s.backend.(RemoteSyncer); ok {
+				if sess := s.ActiveSession(); sess != nil {
+					sid := sess.SessionID
+					go func() { _ = rs.SyncResizeLayer(context.Background(), sid, layerID, b) }()
+				}
+			}
+			return
+		}
+	}
+}
+
+// ResizeFloating updates the normalized width and height of a floating layer.
+func (s *Store) ResizeFloating(layerID string, w, h float64) {
+	win := s.ActiveWindow()
+	if win == nil || win.Layout == nil {
+		return
+	}
+	for _, fl := range win.Layout.Floating {
+		if fl.LayerID == layerID {
+			b := fl.Bounds
+			b[2] = max(0.22, min(w, 1-b[0]))
+			b[3] = max(0.20, min(h, 1-b[1]))
+			_ = win.Layout.ResizeLayer(layerID, b)
+			s.bump()
+			if rs, ok := s.backend.(RemoteSyncer); ok {
+				if sess := s.ActiveSession(); sess != nil {
+					sid := sess.SessionID
+					go func() { _ = rs.SyncResizeLayer(context.Background(), sid, layerID, b) }()
+				}
+			}
 			return
 		}
 	}
@@ -1098,6 +1152,23 @@ func (s *Store) CloseFloatingLayer(layerID string) {
 }
 
 func (s *Store) undoClose() {
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		if sess := s.ActiveSession(); sess != nil {
+			sid := sess.SessionID
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+				sv, err := rs.SyncUndoClose(ctx, sid)
+				cancel()
+				if err == nil && sv != nil {
+					s.post(func() { s.scheduleRemoteSync() })
+				}
+			}()
+			if len(s.UndoStack) > 0 {
+				s.UndoStack = s.UndoStack[:len(s.UndoStack)-1]
+			}
+			return
+		}
+	}
 	if len(s.UndoStack) == 0 {
 		return
 	}

@@ -72,3 +72,44 @@ func TestCLIStatusEmitOSC(t *testing.T) {
 		t.Fatalf("unexpected OSC 7501 payload: %q", out)
 	}
 }
+
+func TestCLIAgentHooksStatusUninstallAndConfigInitGet(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	app := &App{Stdout: &stdout, Stderr: &stderr}
+	tmpDir := t.TempDir()
+	claudeCfg := filepath.Join(tmpDir, "claude.json")
+
+	// Install -> status -> uninstall
+	if code := app.Run(context.Background(), []string{"agent", "hooks", "install", "claude", "--path", claudeCfg}); code != ExitOK {
+		t.Fatalf("hooks install exit=%d stderr=%s", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(context.Background(), []string{"agent", "hooks", "status", "claude", "--path", claudeCfg, "--json"}); code != ExitOK {
+		t.Fatalf("hooks status exit=%d stderr=%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `"installed": true`) {
+		t.Fatalf("expected installed=true in hooks status: %s", stdout.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(context.Background(), []string{"agent", "hooks", "uninstall", "claude", "--path", claudeCfg}); code != ExitOK {
+		t.Fatalf("hooks uninstall exit=%d stderr=%s", code, stderr.String())
+	}
+
+	// weft config init + weft config get
+	luaCfg := filepath.Join(tmpDir, "init.lua")
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(context.Background(), []string{"config", "init", luaCfg}); code != ExitOK {
+		t.Fatalf("config init exit=%d stderr=%s", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(context.Background(), []string{"config", "get", "--config", luaCfg, "cursor_style"}); code != ExitOK {
+		t.Fatalf("config get exit=%d stderr=%s", code, stderr.String())
+	}
+	if strings.TrimSpace(stdout.String()) != "bar" {
+		t.Fatalf("expected cursor_style=bar, got %q", stdout.String())
+	}
+}

@@ -202,6 +202,22 @@ func (v View) Render(cx *core.Scope) core.Node {
 										metaRow(p, "Status", statusName, statusColor),
 										metaRow(p, "Pane ID", blk.BlockID, p.TextMuted),
 									)
+									if blk.Status.State == protocol.ProgramStateBlocked && !blk.ReadOnly {
+										rowsNodes = append(rowsNodes, core.View{
+											Style: core.Style{Direction: core.Row, Gap: 6, Margin: core.Edges{Top: 4}},
+											Children: []core.Node{
+												inspectorBtn(p, lucide.Check, tr.Approve+" (y)", func() {
+													store.SendQuickReply(blk.BlockID, "y\r")
+												}),
+												inspectorBtn(p, lucide.X, tr.Deny+" (n)", func() {
+													store.SendQuickReply(blk.BlockID, "n\r")
+												}),
+												inspectorBtn(p, lucide.CornerDownLeft, "Esc", func() {
+													store.SendQuickReply(blk.BlockID, "\x1b")
+												}),
+											},
+										})
+									}
 									return rowsNodes
 								}()),
 

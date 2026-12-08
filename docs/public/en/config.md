@@ -1,150 +1,164 @@
 ---
 title: Lua Configuration & Keymaps
-description: Configure Weft with Lua 5.1 in init.lua — chord keymaps, exclusive modes, Ghostty themes, and scripted JSON-RPC actions.
+description: Configure Weft with Lua 5.1 in init.lua — live settings, chord keymaps, exclusive modes, Ghostty themes, and scripted custom actions.
 ---
 
-Weft embeds a pure-Go **Lua 5.1** scripting engine (`pkg/config`) so your configuration is concise, composable, and programmable. On startup (and whenever you run `weft config reload`), Weft evaluates `~/.config/weft/init.lua`.
+Weft embeds a sandboxed, pure-Go **Lua 5.1** scripting engine (`pkg/config`) for settings, keymaps, modal workflows, and custom actions. On startup (and whenever you run `weft config reload`), Weft evaluates `~/.config/weft/init.lua` and applies settings live in the GUI without restarting your sessions.
 
 ## Configuration Location
 
 | Platform | Default Path |
 | --- | --- |
 | macOS / Linux | `~/.config/weft/init.lua` (respects `$WEFT_CONFIG` and `$XDG_CONFIG_HOME`) |
-| Windows | `%APPDATA%\weft\init.lua` |
+| Windows | `%AppData%\weft\init.lua` |
 
-Run `weft config path` to print the active path, `weft config init` to generate a starter file, and `weft config validate` to syntax- and schema-check changes before reloading.
+Manage your configuration from the CLI:
+
+- `weft config path` — print the active `init.lua` path.
+- `weft config init [--force] [PATH]` — write a starter `init.lua` configuration file.
+- `weft config get [KEY]` — inspect all evaluated Lua settings (or a single key).
+- `weft config check [PATH]` (alias `validate`) — validate Lua syntax, key specs, and prefix conflicts without reloading.
+- `weft config reload` — hot-reload `init.lua` on the running Weft server and GUI.
 
 ## Core Lua API
 
-### `weft.set(key, value)`
-Configure appearance, terminal emulation, and server behavior:
+### `weft.setting(key, value)` (alias `weft.set`)
+
+Configure appearance, terminal emulation, and pane UI behavior. Both `weft.setting(...)` and `weft.set(...)` are identical and applied live when `init.lua` loads or reloads:
 
 ```lua title="init.lua"
-weft.set("theme", "Catppuccin Mocha")
-weft.set("font_family", "JetBrains Mono")
-weft.set("font_size", 13.5)
-weft.set("cursor_style", "bar")
-weft.set("scrollback_lines", 20000)
-weft.set("confirm_close", false)
+weft.setting("color_scheme", "dark")          -- "dark", "light", or "system"
+weft.setting("dark_theme", "TokyoNight")
+weft.setting("light_theme", "GitHub Light Default")
+weft.setting("font_family", "JetBrains Mono")
+weft.setting("font_size", 13.5)               -- 9..32
+weft.setting("cursor_style", "bar")           -- "block", "bar", or "underline"
+weft.setting("cursor_blink", true)
+weft.setting("pane_headers", "auto")          -- "auto", "always", or "never"
+weft.setting("scrollback_mb", 10)             -- 1..256
+
+-- weft.set(...) is an alias for weft.setting(...)
+weft.set("active_pane_border", true)
+weft.set("inactive_pane_dimming", false)
+weft.set("show_status_bar", true)
 ```
 
-### `weft.bind(chord, handler)` & `weft.unbind(chord)`
-Register or remove keybindings in the default keymap. A chord can be a single keystroke (`cmd+d`, `alt+1`) or a multi-step sequence joined with `>` (`ctrl+a>shift+\`, `ctrl+a>c`).
+Other supported live GUI settings include `theme` (sets both dark and light themes), `tint_with_theme`, `language`, `minimum_contrast`, `option_as_meta`, `allow_clipboard_read`, `allow_clipboard_write`, `no_link_highlight`, `pane_padding_x`, `pane_padding_y`, `transparent`, `autobalance_splits`, `show_tab_activity`, and `show_system_notifications`.
+
+### `weft.bind(keySpec, actionName, args?)` & `weft.unbind(keySpec)`
+
+Register or remove keybindings in the keymap. A `keySpec` can be a single keystroke (`mod+d`, `shift+mod+z`), a multi-step chord joined with `>` (`ctrl+a>|`, `ctrl+a>-`), or a mode-scoped binding prefixed with `mode/` (`repeat/h`). The `mod` modifier resolves to `cmd` on macOS and `ctrl` on Linux/Windows.
 
 ```lua title="init.lua"
 -- Split panes using a tmux-style ctrl+a prefix chord
-weft.bind("ctrl+a>shift+\\", weft.action("split_right"))
-weft.bind("ctrl+a>-",        weft.action("split_down"))
-weft.bind("ctrl+a>z",        weft.action("toggle_zoom"))
-weft.bind("ctrl+a>x",        weft.action("kill_block"))
+weft.bind("ctrl+a>|", "pane.split", { direction = "right" })
+weft.bind("ctrl+a>-", "pane.split", { direction = "below" })
+weft.bind("ctrl+a>z", "pane.zoom")
+weft.bind("ctrl+a>x", "pane.close")
 
 -- Directional focus navigation
-weft.bind("ctrl+a>h", weft.action("focus_left"))
-weft.bind("ctrl+a>j", weft.action("focus_down"))
-weft.bind("ctrl+a>k", weft.action("focus_up"))
-weft.bind("ctrl+a>l", weft.action("focus_right"))
+weft.bind("ctrl+a>h", "pane.focus", { direction = "left" })
+weft.bind("ctrl+a>j", "pane.focus", { direction = "down" })
+weft.bind("ctrl+a>k", "pane.focus", { direction = "up" })
+weft.bind("ctrl+a>l", "pane.focus", { direction = "right" })
+
+-- Built-in utility bindings
+weft.bind("shift+mod+t", "pane.undo_close")
+weft.bind("ctrl+a>s",    "pane.swap_next")
 
 -- Remove a built-in binding you do not want
-weft.unbind("ctrl+shift+w")
+weft.unbind("shift+mod+w")
 ```
 
 :::tip[Inspecting Resolved Keymaps]
-Run `weft keymap` at any time to print every active keystroke, chord prefix, and mode transition loaded from `init.lua`.
+Run `weft keymap` (or `weft keymap --mode repeat`) to inspect every active binding, mode, config generation, and SHA-256 hash loaded from `init.lua`. Run `weft actions` to list available action names.
 :::
 
-### `weft.action(name, params?)`
-Create a declarative reference to any built-in server or client action (list them with `weft actions`). Optional parameters are passed as a Lua table:
+### `weft.mode(name, opts?)`
 
-```lua
-weft.bind("cmd+shift+t", weft.action("undo_close"))
-weft.bind("cmd+k",       weft.action("clear_scrollback"))
-weft.bind("ctrl+a>f",    weft.action("toggle_float", { width = 0.72, height = 0.65 }))
-```
-
-### `weft.mode(name, opts?, define)`
-Define a named keymap mode. Setting `exclusive = true` isolates input inside the mode—keys stay captured by the mode rather than falling through to the active PTY until you invoke `exit_mode` (or pass `one_shot = true`).
+Declare a named keymap mode and bind keys inside it using `mode/key` notation. Setting `exclusive = true` isolates input inside the mode so unbound keys are not forwarded to the active PTY until `client.mode.exit` runs. You can also pass `blocked = { ... }` to suppress specific strokes inside a non-exclusive mode.
 
 ```lua title="init.lua"
--- Enter the exclusive repeat mode with ctrl+a>r
-weft.bind("ctrl+a>r", weft.mode("repeat"))
+-- Declare an exclusive resize mode
+weft.mode("repeat", { exclusive = true })
 
-weft.mode("repeat", { exclusive = true }, function(m)
-  -- Repeat directional resizes without re-pressing ctrl+a
-  m.bind("h", weft.action("resize_left",  { step = 4 }))
-  m.bind("j", weft.action("resize_down",  { step = 2 }))
-  m.bind("k", weft.action("resize_up",    { step = 2 }))
-  m.bind("l", weft.action("resize_right", { step = 4 }))
+-- Enter the mode with ctrl+a>r
+weft.bind("ctrl+a>r", "client.mode.enter", { name = "repeat" })
 
-  -- Swap panes while in repeat mode
-  m.bind("shift+h", weft.action("swap_left"))
-  m.bind("shift+l", weft.action("swap_right"))
-
-  -- Leave the mode cleanly
-  m.bind("escape", weft.action("exit_mode"))
-  m.bind("enter",  weft.action("exit_mode"))
-end)
+-- Mode-scoped bindings use "mode/key" syntax
+weft.bind("repeat/h",      "pane.resize", { direction = "left", amount = 5 })
+weft.bind("repeat/j",      "pane.resize", { direction = "down", amount = 5 })
+weft.bind("repeat/k",      "pane.resize", { direction = "up", amount = 5 })
+weft.bind("repeat/l",      "pane.resize", { direction = "right", amount = 5 })
+weft.bind("repeat/escape", "client.mode.exit")
+weft.bind("repeat/enter",  "client.mode.exit")
 ```
 
-### `weft.call(method, params?)`
-Invoke any server JSON-RPC method synchronously from a Lua handler and inspect the structured return value:
+### `weft.action(specTable)`
+
+Register custom Lua actions that appear in the GUI Command Palette under the **Lua** group and can be bound with `weft.bind(...)` or invoked via `weft do <name>`. Inside `run(ctx, args)`:
+
+- `ctx` provides `session_id`, `tab_id`, `pane_id`, `mode`, and `client_id`.
+- `weft.call(method, params?)` synchronously invokes any server JSON-RPC method and returns the decoded Lua table.
+- `weft.client.queue(actionName, args?)` enqueues ordered client/server actions without blocking the Lua script.
 
 ```lua title="init.lua"
-weft.bind("ctrl+a>t", function()
-  local current = weft.call("block.focused")
-  local pane = weft.call("block.split", {
-    block_id  = current.id,
-    direction = "right",
-    cwd       = current.cwd,
-  })
-  weft.call("block.send", {
-    block_id = pane.id,
-    text     = "go test ./...\n",
-  })
-end)
-```
+weft.action({
+  name = "workspace.dev",
+  title = "Open Dev Split",
+  description = "Open a side-by-side split pane to the right",
+  run = function(ctx)
+    weft.client.queue("pane.split", { direction = "right" })
+  end,
+})
 
-### `weft.client.queue(action, params?)`
-Enqueue ordered UI operations on the invoking GUI client (such as focusing a pane, opening the command palette, showing a toast, or toggling sidebar visibility) without blocking the Lua script:
+weft.action({
+  name = "goto_session",
+  title = "Go to Session by Index",
+  category = "Session",
+  args = { index = "integer" },
+  run = function(ctx, args)
+    local res = weft.call("session.list")
+    local target = res and res.sessions and res.sessions[args.index]
+    if target then
+      weft.client.queue("session.select", { session_id = target.session_id })
+    end
+  end,
+})
 
-```lua title="init.lua"
-weft.bind("ctrl+a>g", function()
-  local pane = weft.call("block.split", {
-    direction = "right",
-    command   = { "lazygit" },
-  })
-  weft.client.queue("focus_block", { block_id = pane.id })
-  weft.client.queue("toggle_zoom", { block_id = pane.id, state = true })
-end)
+weft.bind("ctrl+a>v", "workspace.dev")
 ```
 
 ## Ghostty Theme Compatibility
 
-Weft natively loads **Ghostty theme files** (`background`, `foreground`, `cursor-color`, `selection-background`, and `palette = 0=#...` through `15=#...`).
+Weft ships with built-in Ghostty color themes and natively parses Ghostty theme files (`background`, `foreground`, `cursor-color`, `selection-background`, and `palette = 0=#...` through `15=#...`):
 
 ```lua title="init.lua"
--- Load a built-in or Ghostty-format theme by name
-weft.set("theme", "TokyoNight Storm")
+-- Follow OS appearance and pick separate dark and light Ghostty themes
+weft.setting("color_scheme", "system")
+weft.setting("dark_theme", "TokyoNight Storm")
+weft.setting("light_theme", "Catppuccin Latte")
 
--- Or switch automatically between light and dark OS appearance
-weft.set("theme_dark",  "Catppuccin Mocha")
-weft.set("theme_light", "Catppuccin Latte")
-
--- Override individual palette entries
-weft.set("palette", {
-  background = "#0b0d12",
-  foreground = "#f3f4f6",
-  cursor     = "#4da3ff",
-})
+-- Or set a single theme for both modes
+weft.setting("theme", "Catppuccin Mocha")
 ```
 
-You can also drop custom Ghostty theme files into `~/.config/weft/themes/` and reference them by filename.
+You can also place custom Ghostty theme files in `~/.config/weft/themes/` and reference them by filename.
 
-## Reloading Safely
+## Validating & Reloading Safely
 
-When you edit `init.lua`, validate and hot-reload without restarting your sessions:
+Generate, inspect, validate, and hot-reload your configuration without restarting running terminals:
 
 ```bash
-weft config validate && weft config reload
+# Generate a starter ~/.config/weft/init.lua
+weft config init
+
+# Inspect evaluated settings
+weft config get
+weft config get dark_theme
+
+# Validate syntax, key specs, and prefix conflicts, then reload live
+weft config check && weft config reload
 ```
 
-If a syntax or runtime error is detected, Weft keeps the previous valid configuration active and reports the exact line number.
+If `init.lua` contains a syntax or evaluation error, Weft keeps the previous valid configuration active and reports the error location. Lua execution runs in a sandboxed VM (no file I/O or `os.execute`) with a 5-second timeout.

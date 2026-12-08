@@ -219,9 +219,9 @@ func (v View) renderSessionTree(cx *core.Scope, lastTapID *string, lastTapAt *ti
 				}},
 				{Label: func() string {
 					if collapsed {
-						return "Expand"
+						return tr.Expand
 					}
-					return "Collapse"
+					return tr.Collapse
 				}(), OnSelect: func() {
 					store.ToggleSessionCollapsed(sess.SessionID)
 				}},
@@ -376,11 +376,12 @@ func (v View) renderSessionTree(cx *core.Scope, lastTapID *string, lastTapAt *ti
 		}
 
 		// Rex-style full-capsule vertical tab pills
+		showActivity := store.Settings.Get().ShowTabActivity
 		for wIdx, w := range sess.Windows {
 			w := w
 			isActiveWin := isActiveSess && sess.ActiveWindowID == w.WindowID
 			ws := store.WindowStatus(w)
-			hasStatus := ws.State != "" && ws.State != protocol.ProgramStateIdle
+			hasStatus := showActivity && ws.State != "" && ws.State != protocol.ProgramStateIdle
 			pulsing := ws.State == protocol.ProgramStateWorking || ws.State == protocol.ProgramStateBlocked
 			paneCount := 0
 			if w.Layout != nil && w.Layout.Tiled != nil && w.Layout.Tiled.Tree != nil {
@@ -621,7 +622,25 @@ func (v View) renderActivityList(cx *core.Scope) core.Node {
 	store := v.Store
 	p := store.Palette()
 	tr := store.Strings()
-	items := store.ActiveItems()
+	allItems := store.ActiveItems()
+	filterQ := strings.ToLower(strings.TrimSpace(store.SidebarFilter.Get()))
+	var items []state.ActivityItem
+	for _, it := range allItems {
+		if filterQ == "" ||
+			strings.Contains(strings.ToLower(it.Block.Title), filterQ) ||
+			strings.Contains(strings.ToLower(it.Block.Status.Label), filterQ) ||
+			strings.Contains(strings.ToLower(it.Block.Status.Message), filterQ) ||
+			strings.Contains(strings.ToLower(it.SessionLabel), filterQ) ||
+			strings.Contains(strings.ToLower(it.WindowLabel), filterQ) {
+			items = append(items, it)
+		}
+	}
+
+	sortMode := store.ActivitySort.Get()
+	sortLabel := tr.SortBySession
+	if sortMode == state.ActivityByPriority {
+		sortLabel = tr.SortByPriority
+	}
 
 	var nodes []core.Node
 	nodes = append(nodes, core.View{
@@ -629,27 +648,78 @@ func (v View) renderActivityList(cx *core.Scope) core.Node {
 			Direction:      core.Row,
 			AlignItems:     core.AlignCenter,
 			JustifyContent: core.JustifySpaceBetween,
-			Padding:        core.Edges{Left: 8, Right: 4, Top: 2, Bottom: 8},
+			Padding:        core.Edges{Left: 8, Right: 4, Top: 2, Bottom: 6},
 		},
 		Children: []core.Node{
 			core.Text{Content: tr.Activity, Style: core.Style{FontSize: 11.5, FontWeight: ui.Semibold, Color: p.TextMuted}},
 			core.View{
-				TestID: "sidebar-tab-sessions",
-				OnPress: func(core.PressEvent) {
-					store.SidebarTab.Set(state.SidebarSessions)
-				},
-				Style: core.Style{
-					Padding:      core.Symmetric(2, 7),
-					CornerRadius: 6,
-					Cursor:       core.CursorPointer,
-					Hover:        &core.Style{Background: p.HoverBG},
-				},
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4},
 				Children: []core.Node{
-					core.Text{Content: tr.Sessions, Style: core.Style{FontSize: 11, Color: p.TextFaint}},
+					core.View{
+						TestID: "sidebar-activity-sort",
+						OnPress: func(core.PressEvent) {
+							if store.ActivitySort.Get() == state.ActivityByPriority {
+								store.ActivitySort.Set(state.ActivityBySession)
+							} else {
+								store.ActivitySort.Set(state.ActivityByPriority)
+							}
+						},
+						Style: core.Style{
+							Padding:      core.Symmetric(2, 6),
+							CornerRadius: 6,
+							Background:   p.InputBG,
+							Cursor:       core.CursorPointer,
+							Hover:        &core.Style{Background: p.HoverBG},
+						},
+						Children: []core.Node{
+							core.Text{Content: sortLabel, Style: core.Style{FontSize: 10, Color: p.TextMuted}},
+						},
+					},
+					core.View{
+						TestID: "sidebar-tab-sessions",
+						OnPress: func(core.PressEvent) {
+							store.SidebarTab.Set(state.SidebarSessions)
+						},
+						Style: core.Style{
+							Padding:      core.Symmetric(2, 7),
+							CornerRadius: 6,
+							Cursor:       core.CursorPointer,
+							Hover:        &core.Style{Background: p.HoverBG},
+						},
+						Children: []core.Node{
+							core.Text{Content: tr.Sessions, Style: core.Style{FontSize: 11, Color: p.TextFaint}},
+						},
+					},
 				},
 			},
 		},
 	})
+	if len(allItems) > 0 || filterQ != "" {
+		nodes = append(nodes, core.View{
+			Style: core.Style{
+				Direction:    core.Row,
+				AlignItems:   core.AlignCenter,
+				Gap:          6,
+				Height:       core.Pt(26),
+				Padding:      core.Symmetric(0, 8),
+				Margin:       core.Edges{Bottom: 6},
+				CornerRadius: 7,
+				Background:   p.InputBG,
+				BorderWidth:  1,
+				BorderColor:  p.Hairline,
+			},
+			Children: []core.Node{
+				ui.Icon(lucide.Search, 11, ui.Fixed(p.TextFaint)),
+				core.Input{
+					TestID:      "sidebar-activity-filter",
+					Placeholder: tr.FilterHint,
+					Value:       store.SidebarFilter.Get,
+					OnChange:    store.SidebarFilter.Set,
+					Style:       core.Style{FlexGrow: 1, FontSize: 11, Color: p.Text, PlaceholderColor: p.TextFaint},
+				},
+			},
+		})
+	}
 
 	for i, it := range items {
 		it := it
@@ -664,6 +734,69 @@ func (v View) renderActivityList(cx *core.Scope) core.Node {
 			subtitle = it.SessionLabel + " · " + it.WindowLabel
 		} else if it.Block.Status.Label != "" {
 			subtitle = subtitle + " · " + it.WindowLabel
+		}
+		cardChildren := []core.Node{
+			core.View{
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: 6},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, FlexGrow: 1, MinWidth: core.Pt(0)},
+						Children: []core.Node{
+							motion.PulseDot{Color: sc, Size: 6, Active: pulsing},
+							core.Text{Content: primaryTitle, MaxLines: 1, Style: core.Style{FontSize: 12, FontWeight: ui.Medium, Color: p.Text}},
+						},
+					},
+					core.Text{
+						Content: shortStatusName(store, it.Block.Status.State),
+						Style:   core.Style{FontSize: 10, FontWeight: ui.Medium, Color: sc},
+					},
+				},
+			},
+			core.Text{
+				Content:  subtitle,
+				MaxLines: 1,
+				Style:    core.Style{FontSize: 11, Color: p.TextMuted},
+			},
+		}
+		if it.Block.Status.State == protocol.ProgramStateBlocked && !it.Block.ReadOnly {
+			blkID := it.Block.BlockID
+			cardChildren = append(cardChildren, core.View{
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, Margin: core.Edges{Top: 4}},
+				Children: []core.Node{
+					core.View{
+						TestID: fmt.Sprintf("activity-approve-%d", i),
+						OnPress: func(core.PressEvent) {
+							store.SendQuickReply(blkID, "y\r")
+						},
+						Style: core.Style{
+							Padding:      core.Symmetric(2, 8),
+							CornerRadius: 6,
+							Background:   theme.WithAlpha(p.StatusDone, 0.16),
+							Cursor:       core.CursorPointer,
+							Hover:        &core.Style{Background: theme.WithAlpha(p.StatusDone, 0.28)},
+						},
+						Children: []core.Node{
+							core.Text{Content: tr.Approve + " (y)", Style: core.Style{FontSize: 10, FontWeight: ui.Semibold, Color: p.StatusDone}},
+						},
+					},
+					core.View{
+						TestID: fmt.Sprintf("activity-deny-%d", i),
+						OnPress: func(core.PressEvent) {
+							store.SendQuickReply(blkID, "n\r")
+						},
+						Style: core.Style{
+							Padding:      core.Symmetric(2, 8),
+							CornerRadius: 6,
+							Background:   theme.WithAlpha(p.StatusError, 0.14),
+							Cursor:       core.CursorPointer,
+							Hover:        &core.Style{Background: theme.WithAlpha(p.StatusError, 0.26)},
+						},
+						Children: []core.Node{
+							core.Text{Content: tr.Deny + " (n)", Style: core.Style{FontSize: 10, FontWeight: ui.Semibold, Color: p.StatusError}},
+						},
+					},
+				},
+			})
 		}
 		nodes = append(nodes, core.View{
 			TestID: fmt.Sprintf("activity-item-%d", i),
@@ -685,29 +818,7 @@ func (v View) renderActivityList(cx *core.Scope) core.Node {
 				Hover:        &core.Style{Background: p.HoverBG},
 				Active:       motion.PressScale(),
 			},
-			Children: []core.Node{
-				core.View{
-					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: 6},
-					Children: []core.Node{
-						core.View{
-							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, FlexGrow: 1, MinWidth: core.Pt(0)},
-							Children: []core.Node{
-								motion.PulseDot{Color: sc, Size: 6, Active: pulsing},
-								core.Text{Content: primaryTitle, MaxLines: 1, Style: core.Style{FontSize: 12, FontWeight: ui.Medium, Color: p.Text}},
-							},
-						},
-						core.Text{
-							Content: shortStatusName(store, it.Block.Status.State),
-							Style:   core.Style{FontSize: 10, FontWeight: ui.Medium, Color: sc},
-						},
-					},
-				},
-				core.Text{
-					Content:  subtitle,
-					MaxLines: 1,
-					Style:    core.Style{FontSize: 11, Color: p.TextMuted},
-				},
-			},
+			Children: cardChildren,
 		})
 	}
 

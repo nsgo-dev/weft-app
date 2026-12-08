@@ -27,12 +27,15 @@ import (
 // Options configures a Weft Server daemon instance.
 type Options struct {
 	SocketPath string
-	TCPAddr    string
-	WSAddr     string
-	Token      string
-	ConfigPath string
-	StateDir   string
-	ExitEmpty  bool
+	TCPAddr         string
+	WSAddr          string
+	TLSCert         string
+	TLSKey          string
+	Token           string
+	ConfigPath      string
+	StateDir        string
+	RestoreSessions bool
+	ExitEmpty       bool
 	Version    string
 	Commit     string
 	BuiltAt    string
@@ -116,6 +119,9 @@ func New(opts Options) (*Server, error) {
 		pendingReplies:  make(map[string]*pendingClientReply),
 	}
 	s.loadHosts()
+	if opts.RestoreSessions {
+		s.restoreWorkspaceSnapshot()
+	}
 	return s, nil
 }
 
@@ -179,6 +185,10 @@ func (s *Server) Start(ctx context.Context) error {
 			s.wg.Add(1)
 			go func() {
 				defer s.wg.Done()
+				if s.opts.TLSCert != "" && s.opts.TLSKey != "" {
+					_ = s.httpSrv.ServeTLS(s.wsLn, s.opts.TLSCert, s.opts.TLSKey)
+					return
+				}
 				_ = s.httpSrv.Serve(s.wsLn)
 			}()
 		}
@@ -227,6 +237,9 @@ func (s *Server) Serve(ctx context.Context) error {
 // Shutdown gracefully stops listeners, active streams, tunnels, and terminal blocks.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.shutdownOnce.Do(func() {
+		if s.opts.RestoreSessions {
+			s.saveWorkspaceSnapshot()
+		}
 		s.mu.Lock()
 		s.running = false
 		s.mu.Unlock()

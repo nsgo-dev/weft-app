@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"runtime"
 	"sync"
 	"time"
@@ -13,8 +14,9 @@ import (
 
 // ClientBackend connects to a remote or daemon Weft server via pkg/client + MirrorConn.
 type ClientBackend struct {
-	addr string
-	cli  *client.Client
+	addr     string
+	cli      *client.Client
+	clientID string
 }
 
 // DialClientBackend dials addr (unix://, tcp://, ws://, wss://, ssh://) and returns a live ClientBackend.
@@ -32,8 +34,14 @@ func DialClientBackend(ctx context.Context, addr, token string) (*ClientBackend,
 	if err != nil {
 		return nil, err
 	}
-	return &ClientBackend{addr: cli.Addr(), cli: cli}, nil
+	cid := ""
+	if me, werr := cli.WhoAmI(ctx); werr == nil && me != nil {
+		cid = me.ClientID
+	}
+	return &ClientBackend{addr: cli.Addr(), cli: cli, clientID: cid}, nil
 }
+
+func (b *ClientBackend) ClientID() string { return b.clientID }
 
 func (b *ClientBackend) Kind() string    { return "remote" }
 func (b *ClientBackend) Address() string { return b.addr }
@@ -58,6 +66,14 @@ func (b *ClientBackend) Close() error {
 }
 
 func (b *ClientBackend) Client() *client.Client { return b.cli }
+
+// SetOnClientPerform registers the handler for server-to-client client.perform RPCs
+// (used by `weft open` and `weft do -C`).
+func (b *ClientBackend) SetOnClientPerform(fn func(req client.ClientPerformRequest) (any, error)) {
+	if b.cli != nil {
+		b.cli.SetOnClientPerform(fn)
+	}
+}
 
 func (b *ClientBackend) OpenBlockTerminal(ctx context.Context, blockID string, settings Settings, cb BlockCallbacks) (*terminal.Terminal, error) {
 	mc, err := b.cli.OpenMirror(ctx, blockID)
@@ -248,12 +264,26 @@ func (b *ClientBackend) SyncBalance(ctx context.Context, sessionID, windowID str
 	return err
 }
 
+func (b *ClientBackend) SyncMoveWindow(ctx context.Context, sessionID, windowID string, index int) error {
+	_, err := b.cli.MoveWindow(ctx, sessionID, windowID, index)
+	return err
+}
+
+func (b *ClientBackend) SyncUndoClose(ctx context.Context, sessionID string) (*protocol.SessionView, error) {
+	return b.cli.UndoClose(ctx, sessionID)
+}
+
 func (b *ClientBackend) SyncFloatBlock(ctx context.Context, sessionID, blockID string) (*protocol.LayerView, error) {
 	return b.cli.FloatBlock(ctx, sessionID, client.FloatBlockParams{BlockID: blockID})
 }
 
 func (b *ClientBackend) SyncNewFloating(ctx context.Context, sessionID, windowID string, bounds *[4]float64) (*protocol.LayerView, error) {
 	return b.cli.NewLayer(ctx, sessionID, client.NewLayerParams{WindowID: windowID, Bounds: bounds})
+}
+
+func (b *ClientBackend) SyncResizeLayer(ctx context.Context, sessionID, layerID string, bounds [4]float64) error {
+	_, err := b.cli.ResizeLayer(ctx, sessionID, layerID, bounds)
+	return err
 }
 
 func (b *ClientBackend) SyncCloseLayer(ctx context.Context, sessionID, layerID string) error {
@@ -263,6 +293,25 @@ func (b *ClientBackend) SyncCloseLayer(ctx context.Context, sessionID, layerID s
 func (b *ClientBackend) SyncMinimizeLayer(ctx context.Context, sessionID, layerID string, minimized bool) error {
 	_, err := b.cli.SetLayerState(ctx, sessionID, layerID, minimized)
 	return err
+}
+
+func (b *ClientBackend) SyncAttachAll(ctx context.Context) ([]protocol.SessionView, error) {
+	return b.cli.AttachAll(ctx)
+}
+
+func (b *ClientBackend) SyncRawCall(ctx context.Context, method, sessionID string, params map[string]any) (any, error) {
+	raw, err := b.cli.RawCall(ctx, method, sessionID, params)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var out any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return string(raw), nil
+	}
+	return out, nil
 }
 
 func (b *ClientBackend) SyncListHosts(ctx context.Context) ([]protocol.HostConfig, error) {

@@ -1187,13 +1187,15 @@ Flags:
 `,
 	"agent": `Usage: weft agent <subcommand> [args...]
 
-Inspect supported AI coding agents, list live agent statuses, or install native hooks.
+Inspect supported AI coding agents, list live agent statuses, or manage native hooks.
 
 Subcommands:
-  list, ls                                     List all supported coding agents
-  status                                       Show active coding agents across all sessions
-  hooks print <claude|codex|gemini>            Print hook config snippet for an agent
-  hooks install <claude|codex|gemini|all>      Idempotently merge Weft hooks into agent config
+  list, ls                                       List all supported coding agents
+  status                                         Show active coding agents across all sessions
+  hooks print <claude|codex|gemini>              Print hook config snippet for an agent
+  hooks install <claude|codex|gemini|all>        Idempotently merge Weft hooks into agent config
+  hooks uninstall <claude|codex|gemini|all>      Remove Weft hooks without touching user hooks
+  hooks status|doctor [claude|codex|gemini|all]  Verify hook installation and weft PATH
 `,
 	"api": `Usage: weft api <subcommand> [args...]
 
@@ -1231,6 +1233,8 @@ Subcommands:
 	"config": `Usage: weft config <subcommand> [args...]
 
 Subcommands:
+  init [--force] [PATH]    Write a starter init.lua configuration file
+  get [KEY]                Print evaluated Lua settings (all or one key)
   check [PATH]             Validate Lua configuration file (alias: validate)
   reload                   Reload configuration on the running Weft server
   path                     Print the active configuration file path

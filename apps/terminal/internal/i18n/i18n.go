@@ -248,6 +248,31 @@ type Strings struct {
 	ShowStatusBar       string
 	DropToInsertPath    string
 	ExtractedLinks      string
+
+	// Agents, approvals, reconnect & polish
+	CatAgents          string
+	InstallHooks       string
+	InstallAllHooks    string
+	UninstallHooks     string
+	HooksInstalled     string
+	HooksNotInstalled  string
+	ZeroConfigDetected string
+	Deny               string
+	Reconnect          string
+	Reconnecting       string
+	ConnectionLost     string
+	TransparentBG      string
+	TokenOptional      string
+	ActiveOnly         string
+	AllSessions        string
+	Find               string
+	Tools              string
+	Expand             string
+	Collapse           string
+	Navigate           string
+	Select             string
+	Delete             string
+	DirectConnect      string
 }
 
 var en = Strings{
@@ -471,6 +496,30 @@ var en = Strings{
 	ShowStatusBar:        "Status Bar",
 	DropToInsertPath:     "Drop to insert quoted path",
 	ExtractedLinks:       "Detected Links & Paths",
+
+	CatAgents:          "Agents",
+	InstallHooks:       "Install Hooks",
+	InstallAllHooks:    "Install All",
+	UninstallHooks:     "Remove",
+	HooksInstalled:     "Hooks Active",
+	HooksNotInstalled:  "Zero-Config",
+	ZeroConfigDetected: "Zero-Config",
+	Deny:               "Deny",
+	Reconnect:          "Reconnect",
+	Reconnecting:       "Reconnecting…",
+	ConnectionLost:     "Connection lost",
+	TransparentBG:      "Transparent Background",
+	TokenOptional:      "Token (optional)",
+	ActiveOnly:         "Active",
+	AllSessions:        "All",
+	Find:               "Find",
+	Tools:              "Tools",
+	Expand:             "Expand",
+	Collapse:           "Collapse",
+	Navigate:           "Navigate",
+	Select:             "Select",
+	Delete:             "Delete",
+	DirectConnect:      "Direct Connect",
 }
 
 var zh = Strings{
@@ -694,6 +743,30 @@ var zh = Strings{
 	ShowStatusBar:        "底部状态条",
 	DropToInsertPath:     "松开以插入转义路径",
 	ExtractedLinks:       "检测到的链接与路径",
+
+	CatAgents:          "Agent 集成",
+	InstallHooks:       "安装 Hook",
+	InstallAllHooks:    "全部安装",
+	UninstallHooks:     "移除",
+	HooksInstalled:     "已安装 Hook",
+	HooksNotInstalled:  "零配置识别",
+	ZeroConfigDetected: "零配置识别",
+	Deny:               "拒绝",
+	Reconnect:          "重新连接",
+	Reconnecting:       "正在重连…",
+	ConnectionLost:     "连接已断开",
+	TransparentBG:      "透明背景（毛玻璃）",
+	TokenOptional:      "令牌（可选）",
+	ActiveOnly:         "仅活跃",
+	AllSessions:        "全部",
+	Find:               "查找",
+	Tools:              "工具",
+	Expand:             "展开",
+	Collapse:           "收起",
+	Navigate:           "选择",
+	Select:             "确认",
+	Delete:             "删除",
+	DirectConnect:      "直连服务器",
 }
 
 // Resolve returns the localized Strings for override or the active scope locale.

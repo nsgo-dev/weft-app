@@ -358,6 +358,9 @@ func (d *Detector) FeedInput(data []byte) {
 	var shouldEmit bool
 	switch d.status.State {
 	case protocol.ProgramStateBlocked:
+		// Clear the answered prompt from the rolling output window so echoed
+		// keystrokes do not immediately re-match the old approval question.
+		d.recentBuf = d.recentBuf[:0]
 		if d.hasAgent {
 			next = d.makeStatusLocked(protocol.ProgramStateWorking, "", now)
 			shouldEmit = true

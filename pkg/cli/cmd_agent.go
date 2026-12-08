@@ -285,8 +285,51 @@ func (s *runState) cmdAgentHooks(args []string) error {
 	if err != nil {
 		return err
 	}
+
+	switch action {
+	case "status", "doctor":
+		targets := []agent.Kind{agent.KindClaude, agent.KindCodex, agent.KindGemini}
+		if len(pf.positionals) > 0 && strings.ToLower(strings.TrimSpace(pf.positionals[0])) != "all" {
+			info, ok := agent.Lookup(pf.positionals[0])
+			if !ok {
+				return errUsage("unknown agent %q (want: claude, codex, gemini, or all)", pf.positionals[0])
+			}
+			targets = []agent.Kind{info.Kind}
+		}
+		var statuses []agent.HookStatus
+		for _, kind := range targets {
+			p := ""
+			if len(targets) == 1 {
+				p = cfgPath
+			}
+			statuses = append(statuses, agent.InspectHooks(kind, agent.InstallOptions{
+				WeftBin: weftBin,
+				Path:    p,
+			}))
+		}
+		if s.global.JSON {
+			return s.writeJSON(statuses)
+		}
+		tw := tabwriter.NewWriter(s.stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "AGENT\tHOOKS\tWEFT BIN\tCONFIG")
+		for _, st := range statuses {
+			hookState := "not installed"
+			if st.Installed {
+				hookState = "installed"
+			} else if !st.SupportsHooks {
+				hookState = "zero-config"
+			}
+			binState := "missing from PATH"
+			if st.WeftInPath {
+				binState = st.WeftPath
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", st.Name, hookState, binState, st.Path)
+		}
+		return tw.Flush()
+	}
+
 	if len(pf.positionals) == 0 {
-		return errUsage("usage: weft agent hooks <print|install> <claude|codex|gemini|all>")
+		return errUsage("usage: weft agent hooks <print|install|uninstall|status|doctor> <claude|codex|gemini|all>")
 	}
 	target := strings.ToLower(strings.TrimSpace(pf.positionals[0]))
 
@@ -303,7 +346,8 @@ func (s *runState) cmdAgentHooks(args []string) error {
 		_, err = fmt.Fprint(s.stdout, out)
 		return err
 
-	case "install":
+	case "install", "uninstall", "remove":
+		removing := action == "uninstall" || action == "remove"
 		var targets []agent.Kind
 		if target == "all" {
 			targets = []agent.Kind{agent.KindClaude, agent.KindCodex, agent.KindGemini}
@@ -320,11 +364,20 @@ func (s *runState) cmdAgentHooks(args []string) error {
 			if len(targets) == 1 {
 				p = cfgPath
 			}
-			res, err := agent.InstallHooks(kind, agent.InstallOptions{
+			opts := agent.InstallOptions{
 				WeftBin: weftBin,
 				Path:    p,
 				DryRun:  dryRun,
-			})
+			}
+			var (
+				res agent.InstallResult
+				err error
+			)
+			if removing {
+				res, err = agent.UninstallHooks(kind, opts)
+			} else {
+				res, err = agent.InstallHooks(kind, opts)
+			}
 			if err != nil {
 				return err
 			}
@@ -338,6 +391,8 @@ func (s *runState) cmdAgentHooks(args []string) error {
 			if r.Changed {
 				if r.DryRun {
 					verb = "would update"
+				} else if removing {
+					verb = "removed"
 				} else {
 					verb = "installed"
 				}
@@ -351,6 +406,6 @@ func (s *runState) cmdAgentHooks(args []string) error {
 		return nil
 
 	default:
-		return errUsage("unknown hooks action %q (want: print, install)", action)
+		return errUsage("unknown hooks action %q (want: print, install, uninstall, status, doctor)", action)
 	}
 }

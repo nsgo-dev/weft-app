@@ -19,6 +19,7 @@ type Settings struct {
 	PanePaddingX                float64
 	PanePaddingY                float64
 	FillPaddingWithProgramColor bool
+	Transparent                 bool
 	ActivePaneBorder            bool
 	InactivePaneDimming         bool
 	PaneHeaders                 string // "auto", "always", "never"
@@ -110,6 +111,7 @@ type PersistedSettings struct {
 	PanePaddingX                float64 `json:"pane_padding_x"`
 	PanePaddingY                float64 `json:"pane_padding_y"`
 	FillPaddingWithProgramColor bool    `json:"fill_padding_with_program_color"`
+	Transparent                 bool    `json:"transparent"`
 	ActivePaneBorder            bool    `json:"active_pane_border"`
 	InactivePaneDimming         bool    `json:"inactive_pane_dimming"`
 	PaneHeaders                 string  `json:"pane_headers"`
@@ -156,6 +158,7 @@ func (s Settings) ToPersisted(sidebarWidth float64) PersistedSettings {
 		PanePaddingX:                s.PanePaddingX,
 		PanePaddingY:                s.PanePaddingY,
 		FillPaddingWithProgramColor: s.FillPaddingWithProgramColor,
+		Transparent:                 s.Transparent,
 		ActivePaneBorder:            s.ActivePaneBorder,
 		InactivePaneDimming:         s.InactivePaneDimming,
 		PaneHeaders:                 s.PaneHeaders,
@@ -205,6 +208,7 @@ func ApplyPersisted(p PersistedSettings) (Settings, float64) {
 		st.PanePaddingY = p.PanePaddingY
 	}
 	st.FillPaddingWithProgramColor = p.FillPaddingWithProgramColor
+	st.Transparent = p.Transparent
 	st.ActivePaneBorder = p.ActivePaneBorder
 	st.InactivePaneDimming = p.InactivePaneDimming
 	if p.PaneHeaders == "auto" || p.PaneHeaders == "always" || p.PaneHeaders == "never" {
@@ -254,6 +258,133 @@ func (s Settings) TerminalCursorStyle() terminal.CursorStyle {
 		return terminal.CursorUnderline
 	default:
 		return terminal.CursorBlock
+	}
+}
+
+// ApplyLuaSettings applies values declared via weft.setting(...) / weft.set(...)
+// in init.lua onto s with safe bounds validation.
+func (s *Settings) ApplyLuaSettings(m map[string]any) {
+	if len(m) == 0 {
+		return
+	}
+	getStr := func(keys ...string) (string, bool) {
+		for _, k := range keys {
+			if raw, ok := m[k]; ok {
+				if v, ok := raw.(string); ok {
+					return v, true
+				}
+			}
+		}
+		return "", false
+	}
+	getBool := func(keys ...string) (bool, bool) {
+		for _, k := range keys {
+			if raw, ok := m[k]; ok {
+				if v, ok := raw.(bool); ok {
+					return v, true
+				}
+			}
+		}
+		return false, false
+	}
+	getNum := func(keys ...string) (float64, bool) {
+		for _, k := range keys {
+			if raw, ok := m[k]; ok {
+				switch v := raw.(type) {
+				case float64:
+					return v, true
+				case int:
+					return float64(v), true
+				case int64:
+					return float64(v), true
+				}
+			}
+		}
+		return 0, false
+	}
+
+	if v, ok := getStr("color_scheme", "appearance"); ok {
+		if v == "dark" || v == "light" || v == "system" {
+			s.ColorScheme = v
+		}
+	}
+	if v, ok := getStr("theme"); ok && v != "" {
+		s.DarkTheme = v
+		s.LightTheme = v
+	}
+	if v, ok := getStr("dark_theme"); ok && v != "" {
+		s.DarkTheme = v
+	}
+	if v, ok := getStr("light_theme"); ok && v != "" {
+		s.LightTheme = v
+	}
+	if v, ok := getBool("tint_with_theme"); ok {
+		s.TintWithTheme = v
+	}
+	if v, ok := getStr("language", "lang"); ok && v != "" {
+		s.Language = i18n.Lang(v)
+	}
+	if v, ok := getStr("font_family", "font"); ok {
+		s.FontFamily = v
+	}
+	if v, ok := getNum("font_size"); ok && v >= 9 && v <= 32 {
+		s.FontSize = v
+	}
+	if v, ok := getStr("cursor_style", "cursor"); ok {
+		if v == "block" || v == "bar" || v == "underline" {
+			s.CursorStyle = v
+		}
+	}
+	if v, ok := getBool("cursor_blink"); ok {
+		s.CursorBlink = v
+	}
+	if v, ok := getNum("minimum_contrast"); ok && v >= 0 && v <= 21 {
+		s.MinimumContrast = v
+	}
+	if v, ok := getBool("option_as_meta"); ok {
+		s.OptionAsMeta = v
+	}
+	if v, ok := getBool("allow_clipboard_read"); ok {
+		s.AllowClipboardRead = v
+	}
+	if v, ok := getBool("allow_clipboard_write"); ok {
+		s.AllowClipboardWrite = v
+	}
+	if v, ok := getBool("no_link_highlight"); ok {
+		s.NoLinkHighlight = v
+	}
+	if v, ok := getNum("scrollback_mb", "scrollback"); ok && v >= 1 && v <= 256 {
+		s.ScrollbackMB = int(v)
+	}
+	if v, ok := getNum("pane_padding_x"); ok && v >= 0 && v <= 32 {
+		s.PanePaddingX = v
+	}
+	if v, ok := getNum("pane_padding_y"); ok && v >= 0 && v <= 32 {
+		s.PanePaddingY = v
+	}
+	if v, ok := getBool("transparent"); ok {
+		s.Transparent = v
+	}
+	if v, ok := getBool("active_pane_border"); ok {
+		s.ActivePaneBorder = v
+	}
+	if v, ok := getBool("inactive_pane_dimming"); ok {
+		s.InactivePaneDimming = v
+	}
+	if v, ok := getStr("pane_headers"); ok && (v == "auto" || v == "always" || v == "never") {
+		s.PaneHeaders = v
+	}
+	if v, ok := getBool("autobalance_splits"); ok {
+		s.AutobalanceSplits = v
+	}
+	if v, ok := getBool("show_status_bar"); ok {
+		s.ShowStatusBar = v
+	}
+	if v, ok := getBool("show_tab_activity"); ok {
+		s.ShowTabActivity = v
+	}
+	if v, ok := getBool("show_system_notifications"); ok {
+		s.ShowSystemNotifications = v
 	}
 }
 

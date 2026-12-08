@@ -244,3 +244,84 @@ func TestGUIConnectedToLivePersistentServerE2E(t *testing.T) {
 	a.Press("id:pane-restart-" + soleID)
 	assertLiveBlockEcho("restarted-pane", "WEFT_RESTARTED_OK")
 }
+
+func TestMultiClientLiveSyncAndOnClientPerformE2E(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	sockDir, err := os.MkdirTemp("", "weft-sync-*")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "s.sock")
+	stateDir := t.TempDir()
+
+	srv, err := server.New(server.Options{
+		SocketPath: sock,
+		StateDir:   stateDir,
+		ConfigPath: filepath.Join(stateDir, "init.lua"),
+	})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	if err := srv.Start(ctx); err != nil {
+		t.Fatalf("server.Start: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
+
+	var store *state.Store
+	a := nsgotest.Start(
+		t,
+		app.NewRoot(state.Options{
+			ServerAddr: "unix://" + sock,
+			ConfigPath: filepath.Join(stateDir, "init.lua"),
+		}, func(s *state.Store) {
+			store = s
+		}),
+		nsgotest.Idiom(core.IdiomDesktop),
+		nsgotest.Size(1280, 800),
+		nsgotest.Locale("en-US"),
+	)
+
+	a.WaitUntil(3*time.Second, func() bool {
+		return store != nil && len(store.Sessions) == 1 && len(store.Sessions[0].Windows) == 1
+	})
+	sessID := store.Sessions[0].SessionID
+
+	// Connect an external CLI client and create a second window; GUI must live-sync it.
+	cli, err := client.Dial(ctx, "unix://"+sock, client.DialOptions{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("dial cli: %v", err)
+	}
+	defer cli.Close()
+
+	if _, err := cli.NewWindow(ctx, sessID, client.NewWindowParams{Label: "FromCLI", Command: []string{"/bin/sh"}}); err != nil {
+		t.Fatalf("cli.NewWindow: %v", err)
+	}
+	a.WaitUntil(4*time.Second, func() bool {
+		return len(store.Sessions) == 1 && len(store.Sessions[0].Windows) == 2 && store.Sessions[0].Windows[1].Label == "FromCLI"
+	})
+
+	// Locate GUI client ID and invoke ClientPerform("client.notify") from CLI -> GUI handles immediately.
+	clients, err := cli.ListClients(ctx)
+	if err != nil {
+		t.Fatalf("ListClients: %v", err)
+	}
+	var guiClientID string
+	for _, rec := range clients {
+		if rec.Info.Kind == "gui" {
+			guiClientID = rec.ClientID
+			break
+		}
+	}
+	if guiClientID == "" {
+		t.Fatalf("expected connected gui client, got %+v", clients)
+	}
+	if _, err := cli.ClientPerform(ctx, guiClientID, sessID, "client.notify", map[string]any{"message": "CLI_PERFORM_OK"}); err != nil {
+		t.Fatalf("ClientPerform client.notify: %v", err)
+	}
+	a.WaitUntil(3*time.Second, func() bool {
+		return store.ToastMessage.Get() == "CLI_PERFORM_OK"
+	})
+}

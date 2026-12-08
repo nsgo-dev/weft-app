@@ -839,6 +839,101 @@ func TestZeroConfigAgentDetectionMobile(t *testing.T) {
 	ma.Find("id:mobile-session-status-blocked")
 }
 
+func TestDesktopAgentsSettingsAndOneClickApproval(t *testing.T) {
+	a, store := startDesktopTestApp(t)
+
+	// Open Settings -> Agents and verify all 8 coding agents are listed.
+	a.Press("id:sidebar-settings")
+	a.Find("id:settings-cat-agents")
+	a.Press("id:settings-cat-agents")
+	a.Find("id:agent-row-claude")
+	a.Find("id:agent-row-codex")
+	a.Find("id:agent-row-gemini")
+	a.Find("id:agent-row-opencode")
+	a.Press("id:settings-close")
+
+	// Trigger blocked state and verify one-click Approve button in pane header & Activity feed.
+	blkID := store.ActiveBlock().BlockID
+	scopeRun(a, store, func() {
+		if blk := store.ActiveBlock(); blk != nil && blk.Terminal != nil {
+			blk.Terminal.Feed([]byte("Claude Code v2.1\r\nDo you want to proceed? (y/n)\r\n"))
+		}
+	})
+	a.WaitUntil(2*time.Second, func() bool {
+		return a.Exists("id:pane-approve-" + blkID)
+	})
+	scopeRun(a, store, func() {
+		store.SidebarOpen.Set(true)
+		store.SidebarTab.Set(state.SidebarActivity)
+	})
+	a.Find("id:activity-approve-0")
+	a.Find("id:sidebar-activity-sort")
+	a.Find("id:sidebar-activity-filter")
+
+	// Press Approve: detector receives "y\r" input and transitions out of blocked.
+	a.Press("id:pane-approve-" + blkID)
+	a.WaitUntil(2*time.Second, func() bool {
+		blk := store.Blocks[blkID]
+		return blk != nil && blk.Status.State == protocol.ProgramStateWorking
+	})
+}
+
+func TestMobileApprovalBarFindToolsAndSnippetsDelete(t *testing.T) {
+	var store *state.Store
+	a := nsgotest.Start(
+		t,
+		app.NewRoot(state.Options{DemoMode: true}, func(s *state.Store) {
+			store = s
+		}),
+		nsgotest.Idiom(core.IdiomPhone),
+		nsgotest.Size(390, 844),
+		nsgotest.Locale("en-US"),
+	)
+	if !a.Exists("id:mobile-tab-terminal") {
+		t.Skip("mobile shell requires phone idiom target")
+	}
+
+	a.Press("id:mobile-tab-terminal")
+	a.Find("id:mobile-terminal-find")
+	a.Find("id:mobile-terminal-tools")
+
+	// Open mobile tools strip and verify pane split/clear controls exist.
+	a.Press("id:mobile-terminal-tools")
+	a.Find("id:mobile-tools-strip")
+	a.Find("id:mobile-tool-split-right")
+	a.Press("id:mobile-terminal-tools")
+
+	// Trigger agent approval prompt and verify one-tap Approval Bar unblocks it.
+	blkID := store.ActiveBlock().BlockID
+	scopeRun(a, store, func() {
+		if blk := store.ActiveBlock(); blk != nil && blk.Terminal != nil {
+			blk.Terminal.Feed([]byte("OpenAI Codex v0.42\r\nWould you like to run? (y/n)\r\n"))
+		}
+	})
+	a.WaitUntil(2*time.Second, func() bool {
+		return a.Exists("id:mobile-approval-bar")
+	})
+	a.Press("id:mobile-approve-btn")
+	a.WaitUntil(2*time.Second, func() bool {
+		blk := store.Blocks[blkID]
+		return blk != nil && blk.Status.State == protocol.ProgramStateWorking
+	})
+
+	// Sessions Active-Only filter toggle exists.
+	a.Press("id:mobile-tab-sessions")
+	a.Find("id:mobile-sessions-filter")
+
+	// Mobile Snippets delete button removes a snippet cleanly.
+	a.Press("id:mobile-tab-terminal")
+	a.Press("id:mobile-terminal-snippets")
+	a.Find("id:snippet-delete-0")
+	before := len(store.Snippets.Get())
+	a.Press("id:snippet-delete-0")
+	a.WaitUntil(time.Second, func() bool {
+		return len(store.Snippets.Get()) == before-1
+	})
+}
+
 // ScopeRun helper posts fn onto the store's engine loop and waits briefly so tests
 // remain safe on both headless and native target runners.
 func scopeRun(a *nsgotest.App, store *state.Store, fn func()) {

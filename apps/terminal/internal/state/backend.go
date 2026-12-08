@@ -69,6 +69,7 @@ type Backend interface {
 
 // RemoteSyncer is optionally implemented by ClientBackend to mirror actions to a Weft server.
 type RemoteSyncer interface {
+	ClientID() string
 	Bootstrap(ctx context.Context) ([]protocol.SessionView, error)
 	SubscribeEvents() (<-chan protocol.Event, func())
 	SyncCreateSession(ctx context.Context, label string) (*protocol.SessionView, error)
@@ -78,6 +79,7 @@ type RemoteSyncer interface {
 	SyncCloseWindow(ctx context.Context, sessionID, windowID string) error
 	SyncFocusWindow(ctx context.Context, sessionID, windowID string) error
 	SyncRenameWindow(ctx context.Context, sessionID, windowID, label string) error
+	SyncMoveWindow(ctx context.Context, sessionID, windowID string, index int) error
 	SyncSplit(ctx context.Context, sessionID, blockID, direction string) (*protocol.BlockView, error)
 	SyncCloseBlock(ctx context.Context, sessionID, blockID string) error
 	SyncFocusBlock(ctx context.Context, sessionID, blockID string) error
@@ -88,10 +90,14 @@ type RemoteSyncer interface {
 	SyncClearBlock(ctx context.Context, sessionID, blockID string) error
 	SyncResetBlock(ctx context.Context, sessionID, blockID string) error
 	SyncBalance(ctx context.Context, sessionID, windowID string) error
+	SyncUndoClose(ctx context.Context, sessionID string) (*protocol.SessionView, error)
 	SyncFloatBlock(ctx context.Context, sessionID, blockID string) (*protocol.LayerView, error)
 	SyncNewFloating(ctx context.Context, sessionID, windowID string, bounds *[4]float64) (*protocol.LayerView, error)
+	SyncResizeLayer(ctx context.Context, sessionID, layerID string, bounds [4]float64) error
 	SyncCloseLayer(ctx context.Context, sessionID, layerID string) error
 	SyncMinimizeLayer(ctx context.Context, sessionID, layerID string, minimized bool) error
+	SyncAttachAll(ctx context.Context) ([]protocol.SessionView, error)
+	SyncRawCall(ctx context.Context, method, sessionID string, params map[string]any) (any, error)
 	SyncListHosts(ctx context.Context) ([]protocol.HostConfig, error)
 	SyncPutHost(ctx context.Context, host protocol.HostConfig) error
 	SyncRemoveHost(ctx context.Context, hostID string) error

@@ -10,26 +10,29 @@ description: Weft 全部命令行子命令、全局连接参数与 JSON 自动�
 | 参数 | 环境变量 | 说明 |
 | --- | --- | --- |
 | `--socket <path>` | `WEFT_SOCKET` | 指定 Unix Domain Socket 路径 |
-| `-S, --server <uri>` | `WEFT_SERVER` | 指定已保存主机名或连接 URI（`unix://`、`tcp://`、`ws://`、`wss://`、`ssh://`） |
+| `-S, --server <uri>` | `WEFT_SERVER` / `WEFT_HOST` | 指定已保存主机名或连接 URI（`unix://`、`tcp://`、`ws://`、`wss://`、`ssh://`） |
 | `--token <secret>` | `WEFT_TOKEN` | 远程服务端认证令牌 |
-| `--session <id\|name>` | `WEFT_SESSION` | 指定目标会话 ID 或名称 |
-| `--window <id>` | `WEFT_WINDOW` | 指定目标窗口（标签页）ID |
-| `-b, --block <id>` | `WEFT_BLOCK` | 指定目标窗格（Block）ID |
-| `--config <path>` | `WEFT_CONFIG` | 指定 `init.lua` 配置文件路径 |
+| `-C, --client <id\|label>` | — | 指定目标客户端 ID 或标签 |
+| `-s, --session <id\|name>` | `WEFT_SESSION` | 指定目标会话 ID、名称或从 1 开始的序号 |
+| `-w, --window <id\|name>` | `WEFT_WINDOW` | 指定目标窗口（标签页）ID、名称或从 1 开始的序号 |
+| `-b, --block <id\|name>` | `WEFT_BLOCK` | 指定目标窗格（Block）ID、名称或从 1 开始的序号 |
 | `--json` | — | 以机器可读 JSON 格式输出 |
-| `--timeout <dur>` | — | RPC 请求超时时间（如 `10s`） |
+| `--autostart` / `--no-autostart` | — | 连接本地 Unix Socket 时自动拉起守护进程（默认开启） |
+| `--timeout <dur>` | — | RPC 请求超时时间（默认 `10s`） |
+| `--color <mode>` | `NO_COLOR` | 彩色输出模式：`auto`、`always` 或 `never` |
+| `-v, --verbose` | — | 开启详细诊断输出 |
 
 ## 工作区与命令执行
 
 ### `weft new`
-创建新会话（或在现有会话内新建窗口），可选直接启动初始命令。
+创建新会话（`weft session new` 的别名），可选直接运行初始命令。
 
 ```bash
 weft new --name backend --cwd ~/api -- go run ./cmd/server
 ```
 
-### `weft ls`
-列出所有活动会话、窗口、窗格、工作目录、标题及 OSC 7501 程序状态。
+### `weft ls`（别名 `list`）
+列出所有活动会话及其窗口/窗格计数、名称与状态摘要。
 
 ```bash
 weft ls
@@ -37,44 +40,48 @@ weft ls --json
 ```
 
 ### `weft run`
-在新建或指定窗格中执行命令。加上 `--wait` 会阻塞等待命令结束并返回退出码。
+在新窗口/窗格中运行命令。加上 `--wait` 会等待进程结束并输出退出码。
 
 ```bash
-weft run --block blk_01j9 --wait -- go test -race ./...
+weft run --wait --dir ~/project --label tests -- go test -race ./...
 ```
 
 ### `weft split`
-在二分分屏树中切分当前或指定窗格（`--split=right|left|up|down`、`--ratio`、`--cwd`、`--float`）。
+在二分分屏树中切分当前或指定窗格（`--split=right|left|above|below|up|down|auto`、`--ratio`、`--dir`/`--cwd`、`--float`）。
 
 ```bash
 weft split --split=right --ratio 0.45 --cwd ~/project
 ```
 
 ### `weft do`
-直接在服务端或当前聚焦客户端上触发内置或 Lua 定义的命名动作。
+在服务端或指定客户端（`-C`）执行内置或 Lua 定义的命名动作，也可通过 `--lua` 直接运行一段沙箱 Lua 脚本。
 
 ```bash
-weft do toggle_zoom
-weft do undo_close
+weft do pane.zoom          # 别名：toggle_zoom
+weft do pane.undo_close    # 别名：undo_close
+weft do client.tab.new
+weft do pane.swap_next
+weft do weft.terminal.clear
+weft do --lua "weft.client.queue('pane.split', { direction = 'right' })"
 ```
 
 ### `weft send`
-向指定窗格的 PTY 写入原始或 UTF-8 文本，加上 `--enter` 自动追加回车。
+向终端窗格写入文本或括号粘贴内容（`--paste`）。若不提供文本参数则读取 stdin；添加 `--newline` 或 `--enter` 发送换行/回车。
 
 ```bash
-weft send blk_01j9 "git status" --enter
+weft send -b blk_01j9 --enter "git status"
 ```
 
 ### `weft send-key`
-向窗格发送结构化按键事件（支持修饰键、功能键与 Kitty 键盘协议编码）。
+向终端窗格发送一个或多个命名按键（如 `ctrl+c`、`enter`、`escape`、`up`、`ctrl+a`）。
 
 ```bash
-weft send-key blk_01j9 ctrl+c
-weft send-key blk_01j9 escape
+weft send-key -b blk_01j9 ctrl+c
+weft send-key -b blk_01j9 escape
 ```
 
 ### `weft capture`
-抓取窗格当前可见屏幕或回滚缓冲区内容，支持纯文本、ANSI 与 JSON 行输出。
+抓取窗格可见屏幕或回滚缓冲区内容（支持 `--format text|plain|ansi|html|vt|json`、`--ansi`、`--scrollback`、`--lines`、`--trim`）。
 
 ```bash
 weft capture blk_01j9 --lines 120
@@ -82,15 +89,15 @@ weft capture blk_01j9 --scrollback --ansi
 ```
 
 ### `weft kill`
-终止指定窗格、窗口或整个会话（可选 `--force` / `--signal`）。
+销毁一个或多个会话（按 ID、名称或 1-based 序号）。关闭单个窗格或标签页请使用 `weft block close` 或 `weft window close`。
 
 ```bash
-weft kill blk_01j9
-weft kill --session dev
+weft kill dev
+weft kill --session api-refactor
 ```
 
 ### `weft open`
-通过附着的客户端调用宿主机原生打开方式打开 URL 或本地文件。
+通过已连接的 Weft 客户端打开一个或多个 URL / 文件路径（传入 `--local` 则直接在本机打开）。
 
 ```bash
 weft open https://localhost:5173
@@ -100,26 +107,28 @@ weft open ./coverage.html
 ## 文件传输与端口转发
 
 ### `weft cp`
-直接复用 Weft 分帧二进制通道在本地与远程服务端之间拷贝文件或目录，无需另开 `scp` / `sftp`。
+通过分帧二进制流在本地与远程 Weft 服务端之间拷贝文件或目录（`-r`）。远程路径格式为 `HOST:PATH`。
 
 ```bash
-weft cp ssh://ops@prod:/var/log/app.log ./app.log
-weft cp ./build.tar.gz ssh://ops@prod:/tmp/
+weft cp prod:/var/log/app.log ./app.log
+weft cp -r ./dist prod:/tmp/dist
 ```
 
-### `weft forward`
-在当前 Weft 连接之上创建和管理本地/远程 TCP 或 Unix 端口转发隧道。
+### `weft forward`（别名 `fwd`）
+复用当前 Weft 连接进行本地（`-L`）或远程（`-R`）TCP/Unix 端口转发，在前台运行直到按 `Ctrl+C` 终止。
 
 ```bash
-weft forward 8080:127.0.0.1:8080
-weft forward ls
-weft forward rm fwd_01
+# 本地端口转发：本机 8080 -> 远端 127.0.0.1:8080
+weft forward -L 8080:127.0.0.1:8080
+
+# 远程端口转发：远端 9000 -> 本机 127.0.0.1:3000
+weft forward -R 9000:127.0.0.1:3000
 ```
 
 ## 布局与导航
 
 ### `weft focus`
-将焦点移动到指定窗格 ID、相邻方向（`left`、`right`、`up`、`down`），或在焦点历史栈中前进/后退（`--back`、`--forward`）。
+聚焦指定窗格或窗口、按方向移动焦点（`left`、`right`、`up`、`down`、`next`、`prev`），或沿焦点历史回退（`--back`）。
 
 ```bash
 weft focus left
@@ -128,120 +137,167 @@ weft focus --back
 ```
 
 ### `weft zoom`
-切换当前或指定窗格的临时全屏缩放状态，不破坏原有分屏树结构。
+切换或显式开启/关闭当前或指定窗格的缩放状态（`--on`、`--off`、`--toggle`）。
 
 ```bash
 weft zoom
-weft zoom --block blk_01j9 --state on
+weft zoom blk_01j9 --on
 ```
 
 ### `weft move`
-将窗格移动到分屏树其他位置、跨窗口迁移，或在平铺层与浮动层之间切换。
+将窗格移动到另一窗格旁（`--beside TARGET --split=right|left|above|below`）、迁移到其他窗口（`--target-window`），或转为浮动图层（`--float`）。
 
 ```bash
-weft move blk_01j9 --to right
+weft move blk_01j9 --beside blk_01ja --split=right
 weft move blk_01j9 --float
 ```
 
 ### `weft swap`
-在不中断进程的前提下交换两个窗格在分屏树中的位置。
+在不重启进程的前提下交换两个窗格在分屏树中的位置。
 
 ```bash
 weft swap blk_01j9 blk_01ja
 ```
 
 ### `weft resize`
-沿指定方向（`left`、`right`、`up`、`down`）调整分屏比例，或设置浮动窗格几何尺寸。
+沿指定方向（`left`、`right`、`up`、`down`）调整窗格尺寸，支持 `--amount`（百分比步进，默认 `5`）、`--delta` 或显式 `--ratio`（`0.1`–`0.9`）。
 
 ```bash
-weft resize right --amount 8
-weft resize --block blk_01j9 --ratio 0.6
+weft resize --direction right --amount 8
+weft resize -b blk_01j9 --direction right --ratio 0.6
 ```
 
 ## 资源对象管理
 
 ### `weft session`
-管理会话生命周期与撤销恢复（`ls`、`new`、`rename`、`kill`、`attach`、`undo-close`）。
+管理会话生命周期与撤销恢复（`new`、`ls`/`list`、`inspect`、`rename`、`move`、`kill`、`undo-close`）。
 
 ```bash
+weft session inspect dev --json
 weft session rename dev api-refactor
 weft session undo-close
 ```
 
 ### `weft window`
-管理会话内的窗口标签页（`ls`、`new`、`rename`、`focus`、`kill`、`next`、`prev`）。
+管理会话内的窗口标签页（`new`、`ls`/`list`、`inspect`、`focus`、`move`、`rename`、`close`/`kill`）。
 
 ```bash
 weft window new --name logs
+weft window focus --next
 weft window rename win_02 tests
 ```
 
 ### `weft block`
-底层窗格检查与控制命令（`ls`、`info`、`title`、`cwd`、`status`、`clear`、`kill`）。
+底层窗格检查与生命周期命令（`new`、`ls`/`list`、`inspect`/`info`、`focus`、`types`、`send`、`send-key`、`capture`、`zoom`、`move`、`swap`、`stream`、`call`、`rename`、`close`/`kill`）。
 
 ```bash
-weft block info blk_01j9 --json
+weft block ls --json
+weft block inspect blk_01j9 --json
+weft block call blk_01j9 weft.terminal.clear
 ```
 
 ### `weft client`
-查看所有已连接的 GUI / CLI 客户端、视口尺寸，或向客户端发送交互动作（`ls`、`info`、`focus`、`notify`）。
+管理已连接的 GUI / CLI 客户端（`ls`/`list`、`inspect`/`info`、`rename`）。如需向客户端派发 UI 动作，请使用 `weft do -C <client> <action>`。
 
 ```bash
 weft client ls --json
+weft client rename cli_01 macbook-pro
 ```
 
-## 事件订阅、等待与原始协议
+## 自动化、Agent 与事件流
 
-### `weft events`
-以 NDJSON 流式订阅服务端实时事件——包括布局变更、窗格生命周期、OSC 7501 程序状态、OSC 7577 续跑记录与系统通知。
+### `weft status`
+向当前终端窗格显式上报 OSC 7501 程序/Agent 状态（`working`、`blocked`、`done`、`error`、`idle`、`clear`）。存在 `WEFT_SOCKET` 与 `WEFT_BLOCK` 时优先走服务端 RPC，否则输出 OSC 7501（加 `--osc` 强制输出到 stdout）。
 
 ```bash
-weft events --filter program_status,notification --json
+weft status working "Running test suite" --agent claude --progress 60
+weft status blocked "Approve migration?" --agent codex
+weft status done "Build complete"
+weft status clear
+```
+
+### `weft agent`
+查看支持的 AI 编程 Agent、列出所有会话中活跃的 Agent，或管理原生 Hook（`list`/`ls`、`status`、`hooks print|install|uninstall|status|doctor`）。
+
+```bash
+weft agent list
+weft agent status --json
+weft agent hooks print claude
+weft agent hooks install all
+weft agent hooks status
+weft agent hooks doctor all
+weft agent hooks uninstall gemini
+```
+
+### `weft events`
+以 NDJSON（`--json`）流式订阅服务端实时事件，覆盖状态变化（`block.status_changed`）、续跑记录（`block.resume_recorded`）、通知（`block.notification`）、工作目录/标题更新与布局变更。
+
+```bash
+weft events --type block.status_changed --json
+weft events --type block.status_changed,block.notification --json
 ```
 
 ### `weft wait`
-阻塞等待条件达成：进程退出、OSC 7501 进入指定状态（`done`、`blocked`、`error`、`idle`）或输出匹配目标模式。
+等待目标窗格进程退出、窗口/会话关闭，或窗格进入指定程序状态（`--status done,blocked,error,idle`）。
 
 ```bash
 weft wait blk_01j9 --status done,blocked --timeout 5m
 ```
 
 ### `weft api`
-从命令行直接调用 `pkg/server` 暴露的任意 JSON-RPC 2.0 原始方法。
+查看并直接调用 `pkg/server` 暴露的原始 JSON-RPC 2.0 方法（`list`/`ls`、`describe`、`call`）。
 
 ```bash
+weft api list --json
+weft api describe session.list
+weft api call session.list
 weft api session.list '{}'
-weft api block.split '{"direction":"right"}'
 ```
 
 ### `weft actions`
-列出全部已注册的内置动作与 Lua 自定义动作，包括描述与参数定义。
+列出服务端、Lua 配置、窗格与指定客户端（`-C`）的可用动作及其参数说明。
 
 ```bash
 weft actions --json
 ```
 
-## 服务端、配置与环境工具
+## 服务端、配对、配置与工具
 
 ### `weft server`
-管理持久化 Weft 守护进程（`start`、`stop`、`restart`、`run`、`status`、`logs`）。
+管理持久化 Weft 守护进程（`run`、`start`、`status`、`logs`、`stop [--if-idle]`、`stdio`、`pair`）。
 
 ```bash
 weft server start
 weft server status --json
-weft server stop
+weft server logs -n 100
+weft server stop --if-idle
+```
+
+### `weft pair`
+通过二维码与 6 位验证码配对移动端或远程设备（`open`、`status`、`confirm`、`reject`、`close`、`ls`/`list`、`remove`/`rm`），也可通过 `weft server pair` 调用。
+
+```bash
+weft pair open --ttl 5m
+weft pair status
+weft pair confirm
+weft pair ls
+weft pair remove <device-id>
 ```
 
 ### `weft config`
-初始化、查看路径、校验或热重载 `~/.config/weft/init.lua`（`init`、`path`、`validate`、`reload`、`get`）。
+初始化、查看、校验或热重载 `~/.config/weft/init.lua`（`init`、`get`、`check`/`validate`、`reload`、`path`）。
 
 ```bash
-weft config validate
+weft config init
+weft config path
+weft config get
+weft config get dark_theme
+weft config check
 weft config reload
 ```
 
 ### `weft keymap`
-查看从 Lua 配置解析出的生效快捷键、和弦前缀与独占模式映射。
+查看从 `init.lua` 解析出的生效快捷键、模式、配置文件路径、代数与 SHA-256 哈希。
 
 ```bash
 weft keymap
@@ -249,43 +305,44 @@ weft keymap --mode repeat
 ```
 
 ### `weft hosts`
-管理常用远程主机连接配置（SSH、TCP、WebSocket），支持列出、添加、连通性测试与删除。
+管理常用远程主机快捷方式（`ls`/`list`、`add`、`remove`/`rm`）。
 
 ```bash
 weft hosts ls
 weft hosts add prod ssh://ops@10.0.4.12
+weft hosts remove prod
 ```
 
 ### `weft whoami`
-打印当前子 PTY 继承的 Weft 上下文（`WEFT_SESSION`、`WEFT_WINDOW`、`WEFT_BLOCK`、`WEFT_SOCKET`、`WEFT_SERVER` 与服务端标识）。
+显示调用者身份、服务端地址、PID、版本以及当前会话/窗口/窗格上下文。
 
 ```bash
 weft whoami --json
 ```
 
 ### `weft terminfo`
-输出或安装 `weft` 的 terminfo 定义（`show`、`install`）。
+查看或安装终端类型定义（`show`、`install`）。
 
 ```bash
 weft terminfo install
 ```
 
 ### `weft completion`
-生成 `bash`、`zsh`、`fish` 或 `powershell` 的命令行自动补全脚本。
+生成 `bash`、`zsh` 或 `fish` 的命令行补全脚本。
 
 ```bash
 weft completion zsh > "${fpath[1]}/_weft"
 ```
 
 ### `weft skill`
-安装、查看或移除 Weft AI Agent Skill 指南（`setup`、`remove`、`show`），让编程 Agent 自动掌握 Weft 操作方法。
+显示、安装或移除内置的 AI 编程 Agent Skill 指南（`show`、`setup`、`remove`）。
 
 ```bash
 weft skill setup
 ```
 
 ### `weft version`
-显示 Weft CLI 版本、协议修订号、Go 运行时版本及目标平台架构。
+打印 CLI 版本、Commit、构建时间、API 修订号（`weft.v1`）与 Go 运行时版本。
 
 ```bash
 weft version --json

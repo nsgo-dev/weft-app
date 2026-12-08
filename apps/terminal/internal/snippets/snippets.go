@@ -670,6 +670,55 @@ func (v View) renderMobile(
 										snippetField(p, "snippet-new-title", tr.SnippetTitle, newTitle.Get, newTitle.Set, saveNew, 1),
 										snippetField(p, "snippet-new-cmd", tr.SnippetCommand, newCmd.Get, newCmd.Set, saveNew, 1),
 										core.View{
+											Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+											Children: []core.Node{
+												snippetField(p, "snippet-new-tag", tr.SnippetTag, newTag.Get, newTag.Set, saveNew, 1),
+												core.View{
+													TestID: "snippet-new-autorun",
+													OnPress: func(core.PressEvent) {
+														cx.PlayHaptic(core.HapticSelection)
+														newAutoRun.Update(func(v bool) bool { return !v })
+													},
+													Style: core.Style{
+														Height:         core.Pt(34),
+														Padding:        core.Symmetric(0, 12),
+														CornerRadius:   9,
+														AlignItems:     core.AlignCenter,
+														JustifyContent: core.JustifyCenter,
+														Background: func() core.Color {
+															if newAutoRun.Get() {
+																return p.AccentSoft
+															}
+															return p.InputBG
+														}(),
+														BorderWidth: 1,
+														BorderColor: p.Hairline,
+														FlexShrink:  core.NoShrink,
+													},
+													Children: []core.Node{
+														core.Text{
+															Content: func() string {
+																if newAutoRun.Get() {
+																	return tr.SnippetAutoRun
+																}
+																return tr.SnippetInsertOnly
+															}(),
+															Style: core.Style{
+																FontSize:   12,
+																FontWeight: ui.Medium,
+																Color: func() core.Color {
+																	if newAutoRun.Get() {
+																		return p.Accent
+																	}
+																	return p.TextMuted
+																}(),
+															},
+														},
+													},
+												},
+											},
+										},
+										core.View{
 											TestID: "snippet-save-btn",
 											OnPress: func(core.PressEvent) {
 												cx.PlayHaptic(core.HapticMedium)
@@ -798,6 +847,27 @@ func (v View) renderMobile(
 																},
 																Children: []core.Node{
 																	core.Text{Content: tr.RunNow, Style: core.Style{FontSize: 12, FontWeight: ui.Semibold, Color: p.Accent}},
+																},
+															},
+															core.View{
+																TestID: fmt.Sprintf("snippet-delete-%d", i),
+																Label:  tr.Delete,
+																OnPress: func(core.PressEvent) {
+																	cx.PlayHaptic(core.HapticLight)
+																	store.DeleteSnippet(sn.ID)
+																},
+																Style: core.Style{
+																	Width:          core.Pt(30),
+																	Height:         core.Pt(30),
+																	CornerRadius:   8,
+																	AlignItems:     core.AlignCenter,
+																	JustifyContent: core.JustifyCenter,
+																	Background:     p.InputBG,
+																	BorderWidth:    1,
+																	BorderColor:    p.Hairline,
+																},
+																Children: []core.Node{
+																	ui.Icon(lucide.Trash, 13.5, ui.Fixed(p.TextFaint)),
 																},
 															},
 														},
