@@ -77,6 +77,8 @@ func (v View) Render(cx *core.Scope) core.Node {
 func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 	store := v.Store
 	toolsOpen := core.NewSignal(cx, false)
+	queueOpen := core.NewSignal(cx, false)
+	queueDraft := core.NewSignal(cx, "")
 
 	// Memoize only the active block ID so high-frequency StatusRev/OnSizeChange updates
 	// never tear down or remount the live terminal view or drop mobile keyboard focus.
@@ -426,8 +428,44 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 							},
 						},
 					}
+					bid := blk.BlockID
+					queueChip := func() core.Node {
+						if blk.ReadOnly {
+							return nil
+						}
+						active := queueOpen.Get()
+						bg := p.SurfaceBG
+						fg := p.Text
+						if active {
+							bg = p.AccentSoft
+							fg = p.Accent
+						}
+						return core.View{
+							TestID: "mobile-queue-toggle",
+							OnPress: func(core.PressEvent) {
+								cx.PlayHaptic(core.HapticLight)
+								queueOpen.Update(func(v bool) bool { return !v })
+							},
+							Style: core.Style{
+								Height:         core.Pt(28),
+								Padding:        core.Symmetric(0, 9),
+								CornerRadius:   8,
+								AlignItems:     core.AlignCenter,
+								JustifyContent: core.JustifyCenter,
+								Background:     bg,
+								BorderWidth:    1,
+								BorderColor:    p.Hairline,
+								FlexShrink:     core.NoShrink,
+								Cursor:         core.CursorPointer,
+								Transition:     motion.FastTransition,
+								Active:         motion.PressScale(),
+							},
+							Children: []core.Node{
+								core.Text{Content: "Queue", MaxLines: 1, Style: core.Style{FontSize: 11.5, FontWeight: ui.Semibold, Color: fg}},
+							},
+						}
+					}
 					if blk.Status.State == protocol.ProgramStateBlocked && !blk.ReadOnly {
-						bid := blk.BlockID
 						quickChip := func(testID, label, seq string, bg, fg core.Color) core.Node {
 							return core.View{
 								TestID: testID,
@@ -465,8 +503,8 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 							},
 							Children: []core.Node{
 								core.View{
-									Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter},
-									Children: []core.Node{statusBadge},
+									Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: 8},
+									Children: []core.Node{statusBadge, queueChip()},
 								},
 								core.View{
 									Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
@@ -483,15 +521,17 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 					} else {
 						chrome = append(chrome, core.View{
 							Style: core.Style{
-								Direction:    core.Row,
-								AlignItems:   core.AlignCenter,
-								Padding:      core.Symmetric(5, 12),
-								Background:   theme.WithAlpha(sc, 0.08),
-								Borders:      core.Edges{Bottom: 1},
-								BorderColors: core.EdgeColors{Bottom: theme.WithAlpha(sc, 0.22)},
-								FlexShrink:   core.NoShrink,
+								Direction:      core.Row,
+								AlignItems:     core.AlignCenter,
+								JustifyContent: core.JustifySpaceBetween,
+								Gap:            8,
+								Padding:        core.Symmetric(5, 12),
+								Background:     theme.WithAlpha(sc, 0.08),
+								Borders:        core.Edges{Bottom: 1},
+								BorderColors:   core.EdgeColors{Bottom: theme.WithAlpha(sc, 0.22)},
+								FlexShrink:     core.NoShrink,
 							},
-							Children: []core.Node{statusBadge},
+							Children: []core.Node{statusBadge, queueChip()},
 						})
 					}
 				}
@@ -635,6 +675,95 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 					Children: chrome,
 				}
 			}),
+			// Stable Prompt Queue composer kept outside StatusRev-driven chrome so live agent
+			// status ticks or terminal resize events never remount the input or drop keyboard focus.
+			core.Show{
+				When: queueOpen.Get,
+				Then: func(cx *core.Scope) core.Node {
+					submitQueue := func(raw string) {
+						txt := strings.TrimSpace(raw)
+						if txt == "" {
+							txt = strings.TrimSpace(queueDraft.Get())
+						}
+						if txt == "" {
+							return
+						}
+						cx.PlayHaptic(core.HapticMedium)
+						bid := activeBlockID.Get()
+						if err := store.QueuePrompt(bid, txt, false); err == nil {
+							queueDraft.Set("")
+							queueOpen.Set(false)
+						}
+					}
+					return core.View{
+						TestID: "mobile-queue-composer",
+						StyleFunc: func() core.Style {
+							p := store.Palette()
+							return core.Style{
+								Direction:    core.Row,
+								AlignItems:   core.AlignCenter,
+								Gap:          8,
+								Padding:      core.Symmetric(6, 12),
+								Background:   p.SidebarBG,
+								Borders:      core.Edges{Bottom: 1},
+								BorderColors: core.EdgeColors{Bottom: p.Hairline},
+								FlexShrink:   core.NoShrink,
+							}
+						},
+						Children: []core.Node{
+							core.Input{
+								TestID:      "mobile-queue-input",
+								Value:       queueDraft.Get,
+								AutoFocus:   true,
+								Placeholder: "Queue follow-up prompt...",
+								OnChange:    func(s string) { queueDraft.Set(s) },
+								OnSubmit:    submitQueue,
+								StyleFunc: func() core.Style {
+									p := store.Palette()
+									return core.Style{
+										FlexGrow:         1,
+										FlexShrink:       core.Shrink(1),
+										MinWidth:         core.Pt(0),
+										Height:           core.Pt(34),
+										Padding:          core.Symmetric(0, 10),
+										CornerRadius:     9,
+										Background:       p.InputBG,
+										BorderWidth:      1,
+										BorderColor:      p.Hairline,
+										FontSize:         13,
+										Color:            p.Text,
+										PlaceholderColor: p.TextFaint,
+									}
+								},
+							},
+							core.View{
+								TestID: "mobile-queue-send",
+								OnPress: func(core.PressEvent) {
+									submitQueue("")
+								},
+								StyleFunc: func() core.Style {
+									p := store.Palette()
+									return core.Style{
+										Height:         core.Pt(34),
+										Padding:        core.Symmetric(0, 12),
+										CornerRadius:   9,
+										AlignItems:     core.AlignCenter,
+										JustifyContent: core.JustifyCenter,
+										Background:     p.Accent,
+										FlexShrink:     core.NoShrink,
+										Cursor:         core.CursorPointer,
+										Transition:     motion.FastTransition,
+										Active:         motion.PressScale(),
+									}
+								},
+								Children: []core.Node{
+									ui.Text("Queue", 12.5, ui.Semibold, func() core.Color { return store.Palette().OnAccent }),
+								},
+							},
+						},
+					}
+				},
+			},
 			// Persistent terminal pane slot — only switches when activeBlockID changes
 			core.Dynamic(func(cx *core.Scope) core.Node {
 				bid := activeBlockID.Get()

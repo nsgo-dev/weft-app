@@ -9,41 +9,31 @@ A cross-platform, server-client terminal emulator and persistent multiplexer bui
 
 ## Highlights
 
-- **Server-Client Separation**: Persistent `weft` server owns PTYs, sessions, windows, split trees, floating layers, and live `base/terminal.Mirror` streams. Close or restart any client without losing running shells, builds, or AI coding agents.
-- **Native Across All Platforms**: Pure Go (zero cgo) native GUI powered by NSGo + `libghostty-vt` on **macOS, Windows, Linux, iOS, Android arm64, and Web/WASM**.
-- **First-Class AI Agent Support**: Native OSC 7501 Program Status (`working`, `blocked`, `error`, `done`, `idle`), OSC 7577 Resume Records, OSC 9/777 Notifications, and full programmatic CLI (`weft run --wait`, `weft capture`, `weft send`, `weft send-key`, `weft events`, `weft wait`).
-- **Lua 5.1 Configuration & Modal Keymaps**: `init.lua` with `weft.bind`, `weft.unbind`, `weft.mode`, `weft.action`, `weft.call`, `weft.client.queue`, multi-stroke chords (`ctrl+a>shift+\`), exclusive modes (`repeat`), and live hot-reload.
-- **Built-in Networking**: Unix domain socket, TCP, WebSocket (for mobile/browser), SSH transport, `weft cp` tar file transfer, and `weft forward` (`-L`/`-R`) port forwarding.
+- **Server-Client Persistence**: A background `weft` daemon owns PTYs, sessions, tabs, binary split trees, floating layers, scrollback snapshots, and live `base/terminal.Mirror` streams. Close or restart any client without interrupting running shells, builds, or AI coding agents.
+- **Native Everywhere (Pure Go, Zero cgo)**: Native GUI on **macOS, Windows, Linux, iOS, Android arm64, and Web/WASM** with desktop Quick Terminal + Menu Bar tray and touch-native iOS/Android pairing via QR code (`weft pair open`).
+- **AI Agent Mission Control**:
+  - Automatic Shell Integration (zsh, bash, fish) with OSC 133 prompt marks and OSC 7 CWD reporting.
+  - Native OSC 7501 Program Status (`working`, `blocked`, `error`, `done`, `idle`), OSC 7577 Resume Records, OSC 99 / 9 / 777 notifications, and OSC 26 progress indicators.
+  - Native hooks & live status tracking for **Claude Code, Codex CLI, and Gemini CLI** (`weft agent hooks install all`).
+  - **FIFO Prompt Queue** (`weft send --submit` + Desktop Inspector & Mobile Queue composer) so follow-up prompts wait safely while an agent is working or awaiting approval.
+  - **Multi-Agent Inbox** (`weft agent message` / `weft agent inbox`), `Cmd+Shift+U` unread alert jump, and one-tap approval bars on desktop & mobile.
+- **Built-in Split Panes & Link Routing**: Open localhost URLs and local files directly inside native **Browser (`core.WebView`)**, **Live Git Diff**, **Markdown Preview**, and **File Viewer** split panes via `weft browser|diff|markdown|view`, clicking terminal links, or Finder/Dock file opens.
+- **Workspace Recipes & Config Import**: Save and restore multi-pane workspace layouts (`weft recipe save|open`), import existing **Ghostty, Kitty, or Alacritty** configs (`weft import ghostty`), and run diagnostics with `weft config doctor`.
+- **Lua 5.1 Configuration & Remote Transport**: Sandboxed `init.lua` with modal chord keymaps, custom actions, `allow_remote_control` guard, Unix/TCP/WebSocket/SSH transport, `weft server install ssh://`, `weft cp`, and `weft forward`.
 
-## Monorepo Structure
+## Install
 
-```
-.
-├── pkg/
-│   ├── protocol/      # JSON-RPC control protocol, binary mirror/data frames, Weft schema
-│   ├── layout/        # Binary split tree & floating layer layout engine
-│   ├── osc/           # Streaming OSC 7501 / 7577 / 9 / 777 / 7 / 0 / 2 parser
-│   ├── config/        # Sandboxed Lua 5.1 init.lua engine & modal chord key matcher
-│   ├── server/        # Persistent Weft server daemon (Unix / TCP / WebSocket / stdio)
-│   ├── client/        # Multi-transport client & MirrorConn for base/terminal
-│   └── cli/           # Complete 34-command Weft CLI
-├── cmd/weft/          # Unified Weft CLI & headless server binary
-├── apps/
-│   ├── terminal/      # Cross-platform NSGo GUI app (macOS, Windows, Linux, iOS, Android, Web)
-│   └── website/       # Official bilingual website (nsgo-website / TanStack Start + Solid + Bun)
-└── docs/public/{en,zh}# Bilingual documentation
-```
-
-## Quick Start
-
-### Build & Run CLI + Server
+### Prebuilt CLI (macOS / Linux)
 
 ```sh
-go build -o bin/weft ./cmd/weft
-./bin/weft server start
-./bin/weft new dev
-./bin/weft split --split=right -- echo "Hello from Weft"
-./bin/weft ls --json
+curl -fsSL https://raw.githubusercontent.com/nsgo-dev/weft-app/main/scripts/install.sh | sh
+```
+
+### Build from Source
+
+```sh
+make install-cli          # builds pure-Go weft CLI and installs to ~/.local/bin/weft
+make doctor               # verify daemon, shell integration, terminfo, and agent hooks
 ```
 
 ### Run Native GUI App
@@ -53,18 +43,58 @@ cd apps/terminal
 go tool nsgo dev
 ```
 
-### Build Website
+## CLI Quick Reference
 
 ```sh
-cd apps/website
-bun install && bun run build
+# Sessions, splits, and in-pane execution
+weft server start
+weft new dev
+weft split --split=right -- npm run dev
+weft exec -- go test ./...                  # run inside existing shell pane + capture exit code
+weft run --wait --keep-open -- make test    # keep scrollback open after command finishes
+
+# AI agents, prompt queue, and peer messaging
+weft agent hooks install all                # wire Claude Code, Codex CLI, and Gemini CLI hooks
+weft send --submit "run the full test suite"
+weft agent message --from reviewer "tests passed"
+weft pair open                              # print QR code for iOS / Android pairing
+
+# Built-in panes, recipes, and config migration
+weft browser http://127.0.0.1:4321
+weft diff
+weft markdown README.md
+weft recipe save dev-stack
+weft import ghostty --write
 ```
 
-### Run Tests
+## Monorepo Structure
+
+```
+.
+├── pkg/
+│   ├── protocol/      # JSON-RPC control protocol, binary mirror/data frames, Weft schema
+│   ├── layout/        # Binary split tree & floating layer layout engine
+│   ├── osc/           # Streaming OSC 7501 / 7577 / 99 / 26 / 9 / 777 / 7 / 0 / 2 parser
+│   ├── shellint/      # Auto-injected zsh / bash / fish shell integration (OSC 133 + OSC 7)
+│   ├── sysinfo/       # Live Git branch/dirty & listening port inspection
+│   ├── config/        # Sandboxed Lua 5.1 init.lua engine, recipes, Ghostty/Kitty/Alacritty import
+│   ├── server/        # Persistent Weft server daemon, PTYs, scrollback snapshots, prompt queue
+│   ├── client/        # Multi-transport client (Unix / TCP / WebSocket / SSH) & MirrorConn
+│   └── cli/           # Complete Weft CLI with shell completions and agent skill guide
+├── cmd/weft/          # Unified Weft CLI & headless server binary
+├── apps/
+│   ├── terminal/      # Cross-platform NSGo GUI app (macOS, Windows, Linux, iOS, Android, Web)
+│   └── website/       # Official bilingual website (nsgo-website / TanStack Start + Solid + Bun)
+├── scripts/install.sh # POSIX installer with SHA-256 verification
+└── docs/public/{en,zh}# Bilingual documentation
+```
+
+## Development & Tests
 
 ```sh
-go test -race ./pkg/... ./cmd/...
-go tool nsgo test ./apps/terminal/...
+make test-all       # 4-platform zero-cgo go vet + -race package/CLI tests + NSGo headless tests
+make test-macos     # Native macOS visual acceptance suite
+make website        # Build and typecheck bilingual website
 ```
 
 ## License

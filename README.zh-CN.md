@@ -9,41 +9,31 @@
 
 ## 核心特性
 
-- **服务端-客户端分离**：常驻 `weft` 服务端托管所有 PTY、Session、Window、二叉树分屏、浮动层以及基于 `base/terminal.Mirror` 的实时镜像流。关闭或重启客户端不会中断后台运行的 Shell、构建任务或 AI 编码代理。
-- **全平台原生运行**：纯 Go（零 cgo），通过 NSGo 与 `libghostty-vt` 覆盖 **macOS、Windows、Linux、iOS、Android arm64 与 Web/WASM**。
-- **一等 AI 代理支持**：原生解析 OSC 7501 程序状态（`working`、`blocked`、`error`、`done`、`idle`）、OSC 7577 恢复记录、OSC 9/777 通知，并提供完整可编程 CLI（`weft run --wait`、`weft capture`、`weft send`、`weft send-key`、`weft events`、`weft wait`）。
-- **Lua 5.1 配置与模态快捷键**：支持 `init.lua`（`weft.bind`、`weft.unbind`、`weft.mode`、`weft.action`、`weft.call`、`weft.client.queue`）、多键和弦（如 `ctrl+a>shift+\`）、独占模式（如 `repeat`）与热重载。
-- **内建网络与文件能力**：支持 Unix Socket、TCP、WebSocket（移动端/浏览器）、SSH 传输、`weft cp` 文件传输与 `weft forward`（`-L`/`-R`）端口转发。
+- **服务端-客户端持久化**：常驻 `weft` 服务端托管所有 PTY、Session、Tab、二叉树分屏、浮动层、回滚缓冲快照以及基于 `base/terminal.Mirror` 的实时镜像流。关闭或重启客户端不会中断后台运行的 Shell、构建任务或 AI 编码代理。
+- **全平台原生（纯 Go，零 cgo）**：原生界面覆盖 **macOS、Windows、Linux、iOS、Android arm64 与 Web/WASM**；桌面端内置全局 Quick Terminal 与菜单栏托盘，移动端支持原生扫码配对（`weft pair open`）。
+- **AI 编码代理协同中心**：
+  - 自动注入 Shell Integration（zsh、bash、fish），支持 OSC 133 命令提示符标记与 OSC 7 工作目录上报。
+  - 原生解析 OSC 7501 程序状态（`working`、`blocked`、`error`、`done`、`idle`）、OSC 7577 恢复记录、OSC 99 / 9 / 777 通知与 OSC 26 进度条。
+  - 内置 **Claude Code、Codex CLI、Gemini CLI** 原生 Hook 安装与状态感知（`weft agent hooks install all`）。
+  - **FIFO 提示词队列**（`weft send --submit` 以及桌面 Inspector / 移动端内联队列输入框），代理忙碌或等待审批时自动排队，空闲后按序派发。
+  - **多代理收件箱**（`weft agent message` / `weft agent inbox`）、`Cmd+Shift+U` 跳转未读告警、桌面与移动端一键审批栏。
+- **内置功能分屏与链接路由**：通过 `weft browser|diff|markdown|view`、直接点击终端链接或从 Finder/Dock 打开文件，直接在分屏中打开内置 **浏览器（`core.WebView`）**、**实时 Git Diff**、**Markdown 预览** 与 **文件查看器**。
+- **工作区配方与配置迁移**：一键保存/恢复多窗格布局配方（`weft recipe save|open`），直接导入 **Ghostty、Kitty、Alacritty** 配置（`weft import ghostty`），并通过 `weft config doctor` 一键体检。
+- **Lua 5.1 配置与远程传输**：沙箱化 `init.lua` 支持模态和弦快捷键、自定义动作、`allow_remote_control` 远程控制守卫、Unix/TCP/WebSocket/SSH 传输、`weft server install ssh://`、`weft cp` 与 `weft forward`。
 
-## Monorepo 结构
+## 安装
 
-```
-.
-├── pkg/
-│   ├── protocol/      # JSON-RPC 控制协议、二进制镜像/数据帧、Weft 数据模型
-│   ├── layout/        # 二叉树分屏与浮动层布局引擎
-│   ├── osc/           # 流式 OSC 7501 / 7577 / 9 / 777 / 7 / 0 / 2 解析器
-│   ├── config/        # 沙箱化 Lua 5.1 init.lua 引擎与和弦/模态按键匹配器
-│   ├── server/        # 常驻 Weft 服务端（Unix / TCP / WebSocket / stdio）
-│   ├── client/        # 多传输客户端与 MirrorConn 适配器
-│   └── cli/           # 完整 34 命令 Weft CLI
-├── cmd/weft/          # 统一 Weft CLI 与服务端二进制入口
-├── apps/
-│   ├── terminal/      # 全平台 NSGo 原生桌面/移动/Web 应用
-│   └── website/       # 双语官网（nsgo-website / TanStack Start + Solid + Bun）
-└── docs/public/{en,zh}# 中英文文档
-```
-
-## 快速开始
-
-### 构建与运行 CLI / 服务端
+### 预编译 CLI（macOS / Linux）
 
 ```sh
-go build -o bin/weft ./cmd/weft
-./bin/weft server start
-./bin/weft new dev
-./bin/weft split --split=right -- echo "Hello from Weft"
-./bin/weft ls --json
+curl -fsSL https://raw.githubusercontent.com/nsgo-dev/weft-app/main/scripts/install.sh | sh
+```
+
+### 从源码构建
+
+```sh
+make install-cli          # 编译纯 Go weft CLI 并安装到 ~/.local/bin/weft
+make doctor               # 检查服务端、Shell Integration、terminfo 与 Agent Hooks
 ```
 
 ### 运行原生终端 App
@@ -53,18 +43,58 @@ cd apps/terminal
 go tool nsgo dev
 ```
 
-### 构建官网
+## CLI 常用命令
 
 ```sh
-cd apps/website
-bun install && bun run build
+# 会话、分屏与现有窗格内执行
+weft server start
+weft new dev
+weft split --split=right -- npm run dev
+weft exec -- go test ./...                  # 在现有交互式 Shell 窗格中执行并捕获输出与退出码
+weft run --wait --keep-open -- make test    # 命令结束后保留窗格与回滚日志
+
+# AI 代理、提示词队列与跨代理通信
+weft agent hooks install all                # 一键接入 Claude Code、Codex CLI、Gemini CLI
+weft send --submit "run the full test suite"
+weft agent message --from reviewer "tests passed"
+weft pair open                              # 生成二维码供 iOS / Android 客户端扫码配对
+
+# 内置分屏、布局配方与配置导入
+weft browser http://127.0.0.1:4321
+weft diff
+weft markdown README.md
+weft recipe save dev-stack
+weft import ghostty --write
 ```
 
-### 运行测试
+## Monorepo 结构
+
+```
+.
+├── pkg/
+│   ├── protocol/      # JSON-RPC 控制协议、二进制镜像/数据帧、Weft 数据模型
+│   ├── layout/        # 二叉树分屏与浮动层布局引擎
+│   ├── osc/           # 流式 OSC 7501 / 7577 / 99 / 26 / 9 / 777 / 7 / 0 / 2 解析器
+│   ├── shellint/      # 自动注入的 zsh / bash / fish Shell Integration（OSC 133 + OSC 7）
+│   ├── sysinfo/       # 实时 Git 分支/脏状态与本地监听端口探测
+│   ├── config/        # 沙箱化 Lua 5.1 init.lua 引擎、布局配方、Ghostty/Kitty/Alacritty 导入
+│   ├── server/        # 常驻 Weft 服务端、PTY、回滚缓冲快照、提示词队列
+│   ├── client/        # 多传输客户端（Unix / TCP / WebSocket / SSH）与 MirrorConn
+│   └── cli/           # 完整 Weft CLI、Shell 自动补全与 Agent Skill 指南
+├── cmd/weft/          # 统一 Weft CLI 与服务端二进制入口
+├── apps/
+│   ├── terminal/      # 全平台 NSGo 原生桌面/移动/Web 应用
+│   └── website/       # 双语官网（nsgo-website / TanStack Start + Solid + Bun）
+├── scripts/install.sh # 带 SHA-256 校验的 POSIX 一键安装脚本
+└── docs/public/{en,zh}# 中英文文档
+```
+
+## 开发与测试
 
 ```sh
-go test -race ./pkg/... ./cmd/...
-go tool nsgo test ./apps/terminal/...
+make test-all       # 四平台零 cgo go vet + -race 包/CLI 测试 + NSGo 无头 UI 测试
+make test-macos     # 原生 macOS 视觉与交互验收测试
+make website        # 构建并类型检查双语官网
 ```
 
 ## 许可证
