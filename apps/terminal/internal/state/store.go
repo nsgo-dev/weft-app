@@ -183,6 +183,8 @@ type Store struct {
 	matcher           *config.Matcher
 	persistedHosts    *core.Persisted[[]SavedPairedHost]
 	persistedSnippets *core.Persisted[[]Snippet]
+	paletteMemo       *core.Memo[theme.ChromePalette]
+	stringsMemo       *core.Memo[i18n.Strings]
 	pairCancel        context.CancelFunc
 
 	sessionSeq int
@@ -249,6 +251,19 @@ func NewStore(cx *core.Scope, opts Options) *Store {
 			{HostID: "local", Name: "Local", Kind: "local", Address: "local"},
 		},
 	}
+
+	s.paletteMemo = core.NewMemo(cx, func() theme.ChromePalette {
+		st := s.Settings.Get()
+		dark := s.IsDark()
+		name := st.LightTheme
+		if dark {
+			name = st.DarkTheme
+		}
+		return theme.Compute(s.cx, dark, name, st.TintWithTheme)
+	})
+	s.stringsMemo = core.NewMemo(cx, func() i18n.Strings {
+		return i18n.Resolve(s.cx, s.Settings.Get().Language)
+	})
 
 	s.initConfig()
 	s.initBackend()
@@ -683,6 +698,9 @@ func (s *Store) ConfigManager() *config.Manager { return s.configMgr }
 
 // Strings returns localized UI strings for the active language setting.
 func (s *Store) Strings() i18n.Strings {
+	if s.stringsMemo != nil {
+		return s.stringsMemo.Get()
+	}
 	return i18n.Resolve(s.cx, s.Settings.Get().Language)
 }
 
@@ -711,8 +729,11 @@ func (s *Store) ActiveThemeName() string {
 	return st.LightTheme
 }
 
-// Palette computes the current theme-tinted Weft chrome palette.
+// Palette returns the memoized theme-tinted Weft chrome palette.
 func (s *Store) Palette() theme.ChromePalette {
+	if s.paletteMemo != nil {
+		return s.paletteMemo.Get()
+	}
 	st := s.Settings.Get()
 	dark := s.IsDark()
 	name := st.LightTheme

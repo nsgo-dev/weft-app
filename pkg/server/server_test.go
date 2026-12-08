@@ -558,3 +558,36 @@ func TestMirrorResizeSyncAndOwnerReleaseOnDisconnect(t *testing.T) {
 		return cols == 110 && rows == 34
 	})
 }
+
+func TestMirrorPollIntervalBackoff(t *testing.T) {
+	if got := mirrorPollInterval(0); got != 16*time.Millisecond {
+		t.Fatalf("active streak 0: got %v, want 16ms", got)
+	}
+	if got := mirrorPollInterval(15); got != 16*time.Millisecond {
+		t.Fatalf("active grace streak 15: got %v, want 16ms", got)
+	}
+	if got := mirrorPollInterval(20); got != 33*time.Millisecond {
+		t.Fatalf("warm idle streak 20: got %v, want 33ms", got)
+	}
+	if got := mirrorPollInterval(40); got != 80*time.Millisecond {
+		t.Fatalf("cool idle streak 40: got %v, want 80ms", got)
+	}
+	if got := mirrorPollInterval(60); got != 150*time.Millisecond {
+		t.Fatalf("deep idle streak 60: got %v, want 150ms", got)
+	}
+
+	tm := time.NewTimer(time.Hour)
+	defer tm.Stop()
+	resetTimer(tm, 5*time.Millisecond)
+	select {
+	case <-tm.C:
+	case <-time.After(time.Second):
+		t.Fatal("resetTimer did not fire active timer")
+	}
+	resetTimer(tm, 5*time.Millisecond)
+	select {
+	case <-tm.C:
+	case <-time.After(time.Second):
+		t.Fatal("resetTimer did not fire after previous fire")
+	}
+}

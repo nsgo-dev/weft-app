@@ -597,7 +597,7 @@ func TestVisualAcceptanceMobile(t *testing.T) {
 
 	// 1. Devices & Pairing landing tab
 	a.Find("id:mobile-shell")
-	a.Find("id:mobile-host-card")
+	a.Find("id:mobile-scan-qr")
 	time.Sleep(180 * time.Millisecond)
 	a.Screenshot("mobile_01_devices")
 
@@ -619,7 +619,13 @@ func TestVisualAcceptanceMobile(t *testing.T) {
 	time.Sleep(180 * time.Millisecond)
 	a.Screenshot("mobile_03_terminal")
 
-	// 4. Responsive Settings modal on 393px iPhone
+	// 4. Dismiss iOS keyboard via one-tap topbar button so bottom tabbar restores, then open Settings
+	if a.Exists("id:mobile-dismiss-keyboard") {
+		a.Press("id:mobile-dismiss-keyboard")
+		a.WaitUntil(2*time.Second, func() bool {
+			return a.Exists("id:mobile-tab-devices")
+		})
+	}
 	a.Press("id:mobile-tab-devices")
 	a.Press("id:mobile-open-settings")
 	a.Find("id:settings-modal")
@@ -633,6 +639,55 @@ func TestVisualAcceptanceMobile(t *testing.T) {
 	})
 	time.Sleep(200 * time.Millisecond)
 	a.Screenshot("mobile_05_light_mode")
+}
+
+func TestCommandPaletteAcronymAndArrowNavigation(t *testing.T) {
+	a, store := startDesktopTestApp(t)
+
+	a.Press("id:toolbar-palette")
+	a.Find("id:palette-modal")
+	// Prefix/fuzzy query "split r" ranks "Split Right" at the top via FuzzyScore.
+	a.Type("id:palette-input", "split r")
+	a.Find("id:palette-item-0")
+	// Navigate down and back up via arrow keys (zero row rebuilds), then press Enter.
+	a.Key("down")
+	a.Key("up")
+	a.Key("enter")
+
+	a.WaitUntil(time.Second, func() bool {
+		w := store.ActiveWindow()
+		return !store.PaletteOpen.Get() && w != nil && len(w.Layout.Tiled.Tree.BlockOrder()) == 2
+	})
+}
+
+func TestSplitDividerDoubleClickBalance(t *testing.T) {
+	a, store := startDesktopTestApp(t)
+
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.split", map[string]any{"direction": "right"})
+	})
+	a.Advance(300 * time.Millisecond)
+
+	// Shift split ratio off-center to 0.30.
+	winID := store.ActiveWindow().WindowID
+	scopeRun(a, store, func() {
+		store.SetSplitRatio(winID, "", 0.30)
+	})
+	a.Advance(300 * time.Millisecond)
+
+	if got := store.ActiveWindow().Layout.Tiled.Tree.Root.Ratio; got > 0.35 {
+		t.Fatalf("expected off-center split ratio ~0.30, got %.3f", got)
+	}
+
+	// Double-click the split divider to smoothly balance back to 0.50.
+	a.Press("id:split-divider-")
+	a.Press("id:split-divider-")
+	a.Advance(300 * time.Millisecond)
+
+	got := store.ActiveWindow().Layout.Tiled.Tree.Root.Ratio
+	if got < 0.49 || got > 0.51 {
+		t.Fatalf("expected double-click on split divider to reset ratio to 0.50, got %.3f", got)
+	}
 }
 
 // ScopeRun helper posts fn onto the store's engine loop and waits briefly so tests

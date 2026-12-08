@@ -162,6 +162,13 @@ func NewTerminalBlock(opts TerminalBlockOptions) (*TerminalBlock, error) {
 		Env:     env,
 		OnTitle: func(title string) {
 			b.handleOSCTitle(title)
+			b.signalWakers()
+		},
+		OnBell: func() {
+			b.signalWakers()
+		},
+		OnCommandMark: func(terminal.CommandMark) {
+			b.signalWakers()
 		},
 		OnExit: func(code int) {
 			b.handleExit(code)
@@ -279,7 +286,9 @@ func (b *TerminalBlock) FeedOSC(data []byte) {
 }
 
 func (b *TerminalBlock) runMonitor() {
-	ticker := time.NewTicker(50 * time.Millisecond)
+	// Title and exit changes arrive immediately via callbacks/Done(); this low-frequency
+	// fallback ticker only tracks CWD and grid dimensions without burning idle CPU.
+	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 
 	doneCh := b.term.Done()
@@ -607,16 +616,17 @@ func (b *TerminalBlock) ServeMirror(ctx context.Context, conn client.DataConn, c
 		return conn.WriteFrame(raw[0], raw[protocol.FrameHeaderSize:])
 	}
 
-	sendFrame := func() (bool, error) {
+	sendFrame := func() (sent bool, due bool, err error) {
 		for attempt := 0; attempt < 4; attempt++ {
 			cols, rows := b.term.Size()
 			if cols > 0 && rows > 0 && (cols != sentCols || rows != sentRows) {
 				if err := sendResize(cols, rows); err != nil {
-					return false, err
+					return false, false, err
 				}
 				sentCols, sentRows = cols, rows
+				sent = true
 			}
-			frame, due := mirror.Frame()
+			frame, frameDue := mirror.Frame()
 			afterCols, afterRows := b.term.Size()
 			if afterCols > 0 && afterRows > 0 && (afterCols != sentCols || afterRows != sentRows) {
 				// A concurrent PTY resize raced with mirror.Frame(); sync the new
@@ -625,23 +635,28 @@ func (b *TerminalBlock) ServeMirror(ctx context.Context, conn client.DataConn, c
 				continue
 			}
 			if len(frame) > 0 {
+				sent = true
 				b.FeedOSC(frame)
 				if err := conn.WriteFrame(protocol.FrameData, frame); err != nil {
-					return false, err
+					return sent, false, err
 				}
 			}
-			return due, nil
+			return sent, frameDue, nil
 		}
-		return true, nil
+		return sent, true, nil
 	}
 
 	// Send initial full snapshot immediately.
-	if _, err := sendFrame(); err != nil {
+	if _, _, err := sendFrame(); err != nil {
 		return err
 	}
 
-	ticker := time.NewTicker(16 * time.Millisecond)
-	defer ticker.Stop()
+	// Adaptive polling: stay at 60Hz (16ms) during active typing/output and for a ~250ms
+	// grace window afterwards, then back off smoothly up to 150ms when idle to save CPU/battery.
+	// Any input, resize, title, bell, or command mark wakes the loop immediately via waker.
+	idleStreak := 0
+	timer := time.NewTimer(mirrorPollInterval(0))
+	defer timer.Stop()
 
 	doneCh := b.term.Done()
 	for {
@@ -653,19 +668,51 @@ func (b *TerminalBlock) ServeMirror(ctx context.Context, conn client.DataConn, c
 			return nil
 		case <-doneCh:
 			// Flush any final screen updates after process exit, then signal EOF.
-			_, _ = sendFrame()
+			_, _, _ = sendFrame()
 			_ = conn.WriteFrame(protocol.FrameEOF, nil)
 			return nil
 		case <-waker:
-			if _, err := sendFrame(); err != nil {
+			idleStreak = 0
+			if _, _, err := sendFrame(); err != nil {
 				return err
 			}
-		case <-ticker.C:
-			if _, err := sendFrame(); err != nil {
+			resetTimer(timer, mirrorPollInterval(0))
+		case <-timer.C:
+			sent, due, err := sendFrame()
+			if err != nil {
 				return err
 			}
+			if sent || due {
+				idleStreak = 0
+			} else {
+				idleStreak++
+			}
+			timer.Reset(mirrorPollInterval(idleStreak))
 		}
 	}
+}
+
+func mirrorPollInterval(idleStreak int) time.Duration {
+	switch {
+	case idleStreak < 16:
+		return 16 * time.Millisecond
+	case idleStreak < 32:
+		return 33 * time.Millisecond
+	case idleStreak < 48:
+		return 80 * time.Millisecond
+	default:
+		return 150 * time.Millisecond
+	}
+}
+
+func resetTimer(t *time.Timer, d time.Duration) {
+	if !t.Stop() {
+		select {
+		case <-t.C:
+		default:
+		}
+	}
+	t.Reset(d)
 }
 
 func (b *TerminalBlock) HandleEvent(_ context.Context, _ *Server, clientID, eventType string, data map[string]any) (any, error) {

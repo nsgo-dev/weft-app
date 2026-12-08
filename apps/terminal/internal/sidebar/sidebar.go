@@ -3,6 +3,7 @@ package sidebar
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
@@ -25,6 +26,14 @@ type View struct {
 
 func (v View) Render(cx *core.Scope) core.Node {
 	store := v.Store
+	var lastTabTapID string
+	var lastTabTapAt time.Time
+
+	cx.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways}, func() {
+		if store.RenamingWindowID.Get() != "" {
+			store.RenamingWindowID.Set("")
+		}
+	})
 
 	var drawerMotion *core.Motion
 	var scrimMotion *core.Motion
@@ -93,7 +102,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 						if store.SidebarTab.Get() == state.SidebarActivity {
 							return v.renderActivityList(cx)
 						}
-						return v.renderSessionTree(cx)
+						return v.renderSessionTree(cx, &lastTabTapID, &lastTabTapAt)
 					}),
 				},
 			},
@@ -178,7 +187,7 @@ func (v View) renderTopBar(cx *core.Scope) core.Node {
 	}
 }
 
-func (v View) renderSessionTree(cx *core.Scope) core.Node {
+func (v View) renderSessionTree(cx *core.Scope, lastTapID *string, lastTapAt *time.Time) core.Node {
 	store := v.Store
 	activeSessID := store.ActiveSessionID.Get()
 	p := store.Palette()
@@ -404,9 +413,9 @@ func (v View) renderSessionTree(cx *core.Scope) core.Node {
 				},
 			})
 
-			renameBuf := core.NewSignal(cx, w.Label)
 			var labelNode core.Node
 			if store.RenamingWindowID.Get() == w.WindowID {
+				renameBuf := core.NewSignal(cx, w.Label)
 				labelNode = core.Input{
 					TestID:    "tab-rename-input",
 					AutoFocus: true,
@@ -441,6 +450,15 @@ func (v View) renderSessionTree(cx *core.Scope) core.Node {
 			nodes = append(nodes, core.View{
 				TestID: tabTestID,
 				OnPress: func(core.PressEvent) {
+					now := time.Now()
+					if !v.Overlay && isActiveWin && *lastTapID == w.WindowID && now.Sub(*lastTapAt) < 350*time.Millisecond {
+						*lastTapID = ""
+						*lastTapAt = time.Time{}
+						store.RenamingWindowID.Set(w.WindowID)
+						return
+					}
+					*lastTapID = w.WindowID
+					*lastTapAt = now
 					store.SelectWindow(sess.SessionID, w.WindowID)
 					if v.Overlay {
 						store.SidebarOpen.Set(false)

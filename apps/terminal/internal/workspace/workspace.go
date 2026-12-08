@@ -37,8 +37,11 @@ func (v View) Render(cx *core.Scope) core.Node {
 	wsSize := core.NewSignal(cx, core.Size{Width: 1000, Height: 700})
 
 	type dragDividerState struct {
-		Active bool
-		Path   string
+		Active  bool
+		Path    string
+		Ratio   float64
+		CenterX float64
+		CenterY float64
 	}
 
 	// Frame-driven spatial animation state for tiled panes.
@@ -49,7 +52,10 @@ func (v View) Render(cx *core.Scope) core.Node {
 	var dragCurRatio float64
 	var dragAxis layout.Axis
 	var dragParentSpan float64
+	var dragParentRect layout.Rect
 	var dragWindowID string
+	var lastDividerTapPath string
+	var lastDividerTapAt time.Time
 
 	prevWinID := ""
 	fromRects := make(map[string]layout.Rect)
@@ -221,7 +227,15 @@ func (v View) Render(cx *core.Scope) core.Node {
 			} else {
 				delta = float64(ev.PagePosition.Y - dragStartPage.Y)
 			}
-			dragCurRatio = dragStartRatio + delta/dragParentSpan
+			dragCurRatio = clampRatio(dragStartRatio + delta/dragParentSpan)
+			cxPos, cyPos := dividerMidpoint(dragAxis, dragParentRect, dragCurRatio)
+			dragState.Set(dragDividerState{
+				Active:  true,
+				Path:    ds.Path,
+				Ratio:   dragCurRatio,
+				CenterX: cxPos,
+				CenterY: cyPos,
+			})
 			store.SetSplitRatio(dragWindowID, ds.Path, dragCurRatio)
 		},
 		OnPressUp: func(core.PressEvent) {
@@ -383,18 +397,37 @@ func (v View) Render(cx *core.Scope) core.Node {
 							handles = append(handles, core.View{
 								TestID: fmt.Sprintf("split-divider-%s", d.Path),
 								OnPressDown: func(ev core.PressEvent) {
+									now := time.Now()
+									if d.Path == lastDividerTapPath && now.Sub(lastDividerTapAt) < 350*time.Millisecond {
+										lastDividerTapPath = ""
+										lastDividerTapAt = time.Time{}
+										store.SetSplitRatio(win.WindowID, d.Path, layout.DefaultRatio)
+										store.CommitSplitRatio(win.WindowID, d.Path, layout.DefaultRatio)
+										return
+									}
+									lastDividerTapPath = d.Path
+									lastDividerTapAt = now
+
 									sz := wsSize.Get()
 									dragWindowID = win.WindowID
 									dragAxis = d.Axis
 									dragStartPage = ev.PagePosition
 									dragStartRatio = d.Ratio
 									dragCurRatio = d.Ratio
+									dragParentRect = d.ParentRect
 									if isHoriz {
 										dragParentSpan = float64(sz.Width) * d.ParentRect.W
 									} else {
 										dragParentSpan = float64(sz.Height) * d.ParentRect.H
 									}
-									dragState.Set(dragDividerState{Active: true, Path: d.Path})
+									cxPos, cyPos := dividerMidpoint(d.Axis, d.ParentRect, d.Ratio)
+									dragState.Set(dragDividerState{
+										Active:  true,
+										Path:    d.Path,
+										Ratio:   d.Ratio,
+										CenterX: cxPos,
+										CenterY: cyPos,
+									})
 								},
 								OnPressUp: func(core.PressEvent) {
 									if ds := dragState.Get(); ds.Active {
@@ -479,6 +512,56 @@ func (v View) Render(cx *core.Scope) core.Node {
 						}
 						return core.Group(handles)
 					}),
+
+					// Live split ratio HUD pill while dragging a split divider
+					core.Show{
+						When: func() bool { return dragState.Get().Active },
+						Then: func(cx *core.Scope) core.Node {
+							return core.View{
+								TestID:        "split-drag-pill",
+								PointerEvents: core.PointerEventsNone,
+								StyleFunc: func() core.Style {
+									p := store.Palette()
+									ds := dragState.Get()
+									return core.Style{
+										Position:        core.Absolute,
+										Left:            core.Pct(float32(ds.CenterX * 100)),
+										Top:             core.Pct(float32(ds.CenterY * 100)),
+										Transform:       core.Transform{TranslateX: -34, TranslateY: -13},
+										ZIndex:          30,
+										Height:          core.Pt(26),
+										Padding:         core.Symmetric(0, 9),
+										CornerRadius:    13,
+										BorderCurve:     core.BorderCurveContinuous,
+										AlignItems:      core.AlignCenter,
+										JustifyContent:  core.JustifyCenter,
+										Background:      p.GlassBG,
+										BackdropFilters: []core.Filter{core.Blur(18)},
+										BorderWidth:     1,
+										BorderColor:     p.Border,
+										Shadows:         motion.CardShadows(p.Dark),
+									}
+								},
+								Children: []core.Node{
+									core.Text{
+										ContentFunc: func() string {
+											pct := int(math.Round(clampRatio(dragState.Get().Ratio) * 100))
+											return fmt.Sprintf("%d%% · %d%%", pct, 100-pct)
+										},
+										StyleFunc: func() core.Style {
+											return core.Style{
+												FontSize:    10.5,
+												FontWeight:  ui.Semibold,
+												FontFamily:  ui.Mono,
+												FontVariant: core.FontTabularNums,
+												Color:       store.Palette().Text,
+											}
+										},
+									},
+								},
+							}
+						},
+					},
 
 					// Zoomed badge overlay (click to unzoom)
 					core.Show{
@@ -725,6 +808,23 @@ func (v View) Render(cx *core.Scope) core.Node {
 			},
 		},
 	}
+}
+
+func clampRatio(r float64) float64 {
+	if r < layout.MinRatio {
+		return layout.MinRatio
+	}
+	if r > layout.MaxRatio {
+		return layout.MaxRatio
+	}
+	return r
+}
+
+func dividerMidpoint(axis layout.Axis, parent layout.Rect, ratio float64) (float64, float64) {
+	if axis == layout.AxisHorizontal {
+		return parent.X + parent.W*ratio, parent.Y + parent.H*0.5
+	}
+	return parent.X + parent.W*0.5, parent.Y + parent.H*ratio
 }
 
 func collectDividers(n *layout.Node, r layout.Rect, path string, out *[]splitDivider) {
