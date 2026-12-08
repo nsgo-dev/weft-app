@@ -885,7 +885,7 @@ func (s *Store) createBlockWithID(blockID, label string) *BlockState {
 		},
 		OnDir: func(dir string) {
 			s.post(func() {
-				if b := s.Blocks[blockID]; b != nil && dir != "" {
+				if b := s.Blocks[blockID]; b != nil && dir != "" && b.Pwd != dir {
 					b.Pwd = dir
 					s.bumpStatus()
 				}
@@ -894,7 +894,7 @@ func (s *Store) createBlockWithID(blockID, label string) *BlockState {
 		OnTitle: func(title string) {
 			blk.AgentDetector.FeedTitle(title)
 			s.post(func() {
-				if b := s.Blocks[blockID]; b != nil && title != "" {
+				if b := s.Blocks[blockID]; b != nil && title != "" && b.Title != title {
 					b.Title = title
 					s.bumpStatus()
 				}
@@ -919,7 +919,7 @@ func (s *Store) openTerminalForBlock(blk *BlockState) *terminal.Terminal {
 				blk.AgentDetector.FeedTitle(title)
 			}
 			s.post(func() {
-				if b := s.Blocks[id]; b != nil && title != "" {
+				if b := s.Blocks[id]; b != nil && title != "" && b.Title != title {
 					b.Title = title
 					s.bumpStatus()
 				}
@@ -927,7 +927,7 @@ func (s *Store) openTerminalForBlock(blk *BlockState) *terminal.Terminal {
 		},
 		OnDir: func(id, dir string) {
 			s.post(func() {
-				if b := s.Blocks[id]; b != nil && dir != "" {
+				if b := s.Blocks[id]; b != nil && dir != "" && b.Pwd != dir {
 					b.Pwd = dir
 					s.bumpStatus()
 				}

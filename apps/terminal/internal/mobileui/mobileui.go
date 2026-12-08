@@ -414,7 +414,6 @@ func (v View) renderSessionsTab(cx *core.Scope) core.Node {
 	store := v.Store
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		store.Rev.Get()
-		store.StatusRev.Get()
 		p := store.Palette()
 		tr := store.Strings()
 		activeSessID := store.ActiveSessionID.Get()
@@ -428,90 +427,10 @@ func (v View) renderSessionsTab(cx *core.Scope) core.Node {
 			for wIdx, w := range sess.Windows {
 				w := w
 				isActiveWin := isActiveSess && sess.ActiveWindowID == w.WindowID
-				ws := store.WindowStatus(w)
-				hasStatus := ws.State != "" && ws.State != protocol.ProgramStateIdle
 				paneCount := 0
-				subtitle := ""
 				if w.Layout != nil && w.Layout.Tiled != nil && w.Layout.Tiled.Tree != nil {
-					order := w.Layout.Tiled.Tree.BlockOrder()
-					paneCount = len(order)
-					if blk := store.Blocks[w.Layout.FocusedBlockID]; blk != nil {
-						if blk.Status.Message != "" {
-							subtitle = blk.Status.Message
-						} else if blk.Pwd != "" {
-							subtitle = blk.Pwd
-						}
-					} else if len(order) > 0 {
-						if blk := store.Blocks[order[0]]; blk != nil && blk.Pwd != "" {
-							subtitle = blk.Pwd
-						}
-					}
+					paneCount = len(w.Layout.Tiled.Tree.BlockOrder())
 				}
-
-				dotCol := p.TextFaint
-				if hasStatus {
-					dotCol = p.StatusColor(ws.State)
-				} else if isActiveWin {
-					dotCol = p.Accent
-				}
-
-				var rightNodes []core.Node
-				if hasStatus {
-					sc := p.StatusColor(ws.State)
-					rightNodes = append(rightNodes, core.View{
-						TestID: fmt.Sprintf("mobile-session-status-%s", ws.State),
-						Style: core.Style{
-							Padding:      core.Symmetric(3, 8),
-							CornerRadius: 10,
-							Background:   theme.WithAlpha(sc, 0.16),
-						},
-						Children: []core.Node{
-							core.Text{
-								Content:  compactAgentStatusLabel(store, ws),
-								MaxLines: 1,
-								Style:    core.Style{FontSize: 10.5, FontWeight: ui.Bold, Color: sc},
-							},
-						},
-					})
-				}
-				if paneCount > 1 {
-					rightNodes = append(rightNodes, core.View{
-						Style: core.Style{
-							Padding:      core.Symmetric(2, 7),
-							CornerRadius: 8,
-							Background:   p.InputBG,
-						},
-						Children: []core.Node{
-							core.Text{
-								Content: fmt.Sprintf("%d", paneCount),
-								Style:   core.Style{FontSize: 11, FontWeight: ui.Medium, Color: p.TextMuted, FontVariant: core.FontTabularNums},
-							},
-						},
-					})
-				}
-				if len(sess.Windows) > 1 {
-					rightNodes = append(rightNodes, core.View{
-						TestID: fmt.Sprintf("mobile-session-%d-tab-%d-close", sIdx, wIdx),
-						Label:  tr.Close,
-						OnPress: func(core.PressEvent) {
-							cx.PlayHaptic(core.HapticLight)
-							store.SelectWindow(sess.SessionID, w.WindowID)
-							store.Dispatch("client.tab.close", map[string]any{"window_id": w.WindowID})
-						},
-						Style: core.Style{
-							Width:          core.Pt(32),
-							Height:         core.Pt(32),
-							CornerRadius:   8,
-							AlignItems:     core.AlignCenter,
-							JustifyContent: core.JustifyCenter,
-							Cursor:         core.CursorPointer,
-						},
-						Children: []core.Node{
-							ui.Icon(lucide.X, 15, ui.Fixed(p.TextFaint)),
-						},
-					})
-				}
-				rightNodes = append(rightNodes, ui.Icon(lucide.ChevronRight, 16, ui.Fixed(p.TextFaint)))
 
 				rowStyle := core.Style{
 					Direction:      core.Row,
@@ -531,21 +450,8 @@ func (v View) renderSessionsTab(cx *core.Scope) core.Node {
 					rowStyle.BorderColors = core.EdgeColors{Bottom: p.Hairline}
 				}
 
-				labelCol := []core.Node{
-					core.Text{
-						Content:  w.Label,
-						MaxLines: 1,
-						Style:    core.Style{FontSize: 15, FontWeight: ui.Medium, Color: p.Text},
-					},
-				}
-				if subtitle != "" {
-					labelCol = append(labelCol, core.Text{
-						Content:  subtitle,
-						MaxLines: 1,
-						Style:    core.Style{FontSize: 12, Color: p.TextMuted},
-					})
-				}
-
+				// Keep the pressable row outside StatusRev so background terminal
+				// title/dir/agent updates never tear down an in-flight tap or scroll.
 				tabRows = append(tabRows, core.View{
 					TestID: fmt.Sprintf("mobile-session-%d-tab-%d", sIdx, wIdx),
 					OnPress: func(core.PressEvent) {
@@ -555,33 +461,139 @@ func (v View) renderSessionsTab(cx *core.Scope) core.Node {
 					},
 					Style: rowStyle,
 					Children: []core.Node{
-						core.View{
-							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12, FlexGrow: 1, MinWidth: core.Pt(0)},
-							Children: []core.Node{
-								core.View{
+						core.Dynamic(func(cx *core.Scope) core.Node {
+							store.StatusRev.Get()
+							ws := store.WindowStatus(w)
+							hasStatus := ws.State != "" && ws.State != protocol.ProgramStateIdle
+							subtitle := ""
+							if w.Layout != nil && w.Layout.Tiled != nil && w.Layout.Tiled.Tree != nil {
+								order := w.Layout.Tiled.Tree.BlockOrder()
+								if blk := store.Blocks[w.Layout.FocusedBlockID]; blk != nil {
+									if blk.Status.Message != "" {
+										subtitle = blk.Status.Message
+									} else if blk.Pwd != "" {
+										subtitle = blk.Pwd
+									}
+								} else if len(order) > 0 {
+									if blk := store.Blocks[order[0]]; blk != nil && blk.Pwd != "" {
+										subtitle = blk.Pwd
+									}
+								}
+							}
+
+							dotCol := p.TextFaint
+							if hasStatus {
+								dotCol = p.StatusColor(ws.State)
+							} else if isActiveWin {
+								dotCol = p.Accent
+							}
+
+							var rightNodes []core.Node
+							if hasStatus {
+								sc := p.StatusColor(ws.State)
+								rightNodes = append(rightNodes, core.View{
+									TestID: fmt.Sprintf("mobile-session-status-%s", ws.State),
 									Style: core.Style{
-										Width:          core.Pt(30),
-										Height:         core.Pt(30),
-										CornerRadius:   15,
-										Background:     theme.WithAlpha(dotCol, 0.16),
-										AlignItems:     core.AlignCenter,
-										JustifyContent: core.JustifyCenter,
-										FlexShrink:     core.NoShrink,
+										Padding:      core.Symmetric(3, 8),
+										CornerRadius: 10,
+										Background:   theme.WithAlpha(sc, 0.16),
 									},
 									Children: []core.Node{
-										ui.Icon(lucide.Terminal, 14, ui.Fixed(dotCol)),
+										core.Text{
+											Content:  compactAgentStatusLabel(store, ws),
+											MaxLines: 1,
+											Style:    core.Style{FontSize: 10.5, FontWeight: ui.Bold, Color: sc},
+										},
+									},
+								})
+							}
+							if paneCount > 1 {
+								rightNodes = append(rightNodes, core.View{
+									Style: core.Style{
+										Padding:      core.Symmetric(2, 7),
+										CornerRadius: 8,
+										Background:   p.InputBG,
+									},
+									Children: []core.Node{
+										core.Text{
+											Content: fmt.Sprintf("%d", paneCount),
+											Style:   core.Style{FontSize: 11, FontWeight: ui.Medium, Color: p.TextMuted, FontVariant: core.FontTabularNums},
+										},
+									},
+								})
+							}
+							if len(sess.Windows) > 1 {
+								rightNodes = append(rightNodes, core.View{
+									TestID: fmt.Sprintf("mobile-session-%d-tab-%d-close", sIdx, wIdx),
+									Label:  tr.Close,
+									OnPress: func(core.PressEvent) {
+										cx.PlayHaptic(core.HapticLight)
+										store.SelectWindow(sess.SessionID, w.WindowID)
+										store.Dispatch("client.tab.close", map[string]any{"window_id": w.WindowID})
+									},
+									Style: core.Style{
+										Width:          core.Pt(32),
+										Height:         core.Pt(32),
+										CornerRadius:   8,
+										AlignItems:     core.AlignCenter,
+										JustifyContent: core.JustifyCenter,
+										Cursor:         core.CursorPointer,
+									},
+									Children: []core.Node{
+										ui.Icon(lucide.X, 15, ui.Fixed(p.TextFaint)),
+									},
+								})
+							}
+							rightNodes = append(rightNodes, ui.Icon(lucide.ChevronRight, 16, ui.Fixed(p.TextFaint)))
+
+							labelCol := []core.Node{
+								core.Text{
+									Content:  w.Label,
+									MaxLines: 1,
+									Style:    core.Style{FontSize: 15, FontWeight: ui.Medium, Color: p.Text},
+								},
+							}
+							if subtitle != "" {
+								labelCol = append(labelCol, core.Text{
+									Content:  subtitle,
+									MaxLines: 1,
+									Style:    core.Style{FontSize: 12, Color: p.TextMuted},
+								})
+							}
+
+							return core.View{
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, FlexGrow: 1, MinWidth: core.Pt(0), Gap: 8},
+								Children: []core.Node{
+									core.View{
+										Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12, FlexGrow: 1, MinWidth: core.Pt(0)},
+										Children: []core.Node{
+											core.View{
+												Style: core.Style{
+													Width:          core.Pt(30),
+													Height:         core.Pt(30),
+													CornerRadius:   15,
+													Background:     theme.WithAlpha(dotCol, 0.16),
+													AlignItems:     core.AlignCenter,
+													JustifyContent: core.JustifyCenter,
+													FlexShrink:     core.NoShrink,
+												},
+												Children: []core.Node{
+													ui.Icon(lucide.Terminal, 14, ui.Fixed(dotCol)),
+												},
+											},
+											core.View{
+												Style:    core.Style{Gap: 2, FlexGrow: 1, MinWidth: core.Pt(0)},
+												Children: labelCol,
+											},
+										},
+									},
+									core.View{
+										Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, FlexShrink: core.NoShrink},
+										Children: rightNodes,
 									},
 								},
-								core.View{
-									Style:    core.Style{Gap: 2, FlexGrow: 1, MinWidth: core.Pt(0)},
-									Children: labelCol,
-								},
-							},
-						},
-						core.View{
-							Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, FlexShrink: core.NoShrink},
-							Children: rightNodes,
-						},
+							}
+						}),
 					},
 				})
 			}

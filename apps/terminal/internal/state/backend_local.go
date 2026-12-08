@@ -37,7 +37,6 @@ func (b *LocalBackend) OpenBlockTerminal(_ context.Context, blockID string, sett
 	if sb <= 0 {
 		sb = 10
 	}
-	var term *terminal.Terminal
 	opts := terminal.Options{
 		Scrollback:  sb << 20,
 		Cursor:      settings.TerminalCursorStyle(),
@@ -55,11 +54,6 @@ func (b *LocalBackend) OpenBlockTerminal(_ context.Context, blockID string, sett
 		OnTitle: func(title string) {
 			if cb.OnTitle != nil {
 				cb.OnTitle(blockID, title)
-			}
-			if cb.OnDir != nil && term != nil {
-				if d := term.Dir(); d != "" {
-					cb.OnDir(blockID, d)
-				}
 			}
 		},
 		OnBell: func() {
@@ -90,8 +84,7 @@ func (b *LocalBackend) OpenBlockTerminal(_ context.Context, blockID string, sett
 	if b.useDemo() {
 		wrapDemo()
 	}
-	var err error
-	term, err = terminal.New(opts)
+	term, err := terminal.New(opts)
 	if err != nil && !b.useDemo() {
 		// Graceful fallback to DemoConn if PTY spawn fails in restricted sandbox.
 		wrapDemo()

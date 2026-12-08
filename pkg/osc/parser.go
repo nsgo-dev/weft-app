@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nsgo-dev/weft-app/pkg/protocol"
@@ -34,9 +35,10 @@ const (
 	stateOSCESC
 )
 
-// Parser is a chunk-safe streaming parser for terminal OSC escape sequences.
+// Parser is a chunk-safe, concurrency-safe streaming parser for terminal OSC escape sequences.
 // Feed raw PTY output chunks of any size (including 1-byte chunks) via Feed.
 type Parser struct {
+	mu       sync.Mutex
 	cb       Callbacks
 	state    parseState
 	buf      []byte
@@ -54,14 +56,22 @@ func NewParser(cb Callbacks) *Parser {
 
 // Reset clears any in-progress OSC sequence state.
 func (p *Parser) Reset() {
+	p.mu.Lock()
 	p.state = stateGround
 	p.buf = p.buf[:0]
 	p.overflow = false
+	p.mu.Unlock()
 }
 
 // Feed consumes raw bytes from a PTY output stream and invokes matching callbacks
 // whenever complete OSC sequences terminate with BEL (\x07) or 7-bit ST (\x1b\\).
 func (p *Parser) Feed(data []byte) {
+	if len(data) == 0 {
+		return
+	}
+	var completed []string
+
+	p.mu.Lock()
 	for _, b := range data {
 		switch p.state {
 		case stateGround:
@@ -84,7 +94,9 @@ func (p *Parser) Feed(data []byte) {
 		case stateOSC:
 			switch b {
 			case 0x07: // BEL terminator
-				p.finishOSC()
+				if payload, ok := p.takeOSCLocked(); ok {
+					completed = append(completed, payload)
+				}
 				p.state = stateGround
 			case 0x1b: // Potential ST (\x1b\\) or interrupting escape sequence
 				p.state = stateOSCESC
@@ -106,7 +118,9 @@ func (p *Parser) Feed(data []byte) {
 		case stateOSCESC:
 			switch b {
 			case '\\': // 7-bit ST terminator
-				p.finishOSC()
+				if payload, ok := p.takeOSCLocked(); ok {
+					completed = append(completed, payload)
+				}
 				p.state = stateGround
 			case ']': // Unterminated previous OSC interrupted immediately by a new OSC
 				p.buf = p.buf[:0]
@@ -122,6 +136,11 @@ func (p *Parser) Feed(data []byte) {
 			}
 		}
 	}
+	p.mu.Unlock()
+
+	for _, payload := range completed {
+		p.dispatch(payload)
+	}
 }
 
 func (p *Parser) now() time.Time {
@@ -131,18 +150,18 @@ func (p *Parser) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (p *Parser) finishOSC() {
+func (p *Parser) takeOSCLocked() (string, bool) {
 	if p.overflow {
 		p.overflow = false
 		p.buf = p.buf[:0]
-		return
+		return "", false
 	}
 	if len(p.buf) == 0 {
-		return
+		return "", false
 	}
 	payload := string(p.buf)
 	p.buf = p.buf[:0]
-	p.dispatch(payload)
+	return payload, true
 }
 
 func (p *Parser) dispatch(payload string) {
