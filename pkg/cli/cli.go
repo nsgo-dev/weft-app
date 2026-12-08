@@ -844,6 +844,10 @@ func (s *runState) dispatch(ctx context.Context, cmd string, args []string) erro
 		return s.cmdEvents(ctx, args)
 	case "wait":
 		return s.cmdWait(ctx, args)
+	case "status":
+		return s.cmdStatus(ctx, args)
+	case "agent":
+		return s.cmdAgent(ctx, args)
 	case "api":
 		return s.cmdAPI(ctx, args)
 	case "actions":
@@ -924,6 +928,8 @@ Resource Commands:
 Automation Commands:
   events [--type TYPE]          Stream live server events (NDJSON with --json)
   wait [-b|-w|-s TARGET]        Wait until a block, window, or session ends
+  status STATE [MSG...]         Report explicit agent/program status (working/blocked/done/error/idle)
+  agent <list|status|hooks>     Inspect coding agents or install Claude/Codex/Gemini status hooks
   api <list|describe|call>      Inspect and invoke raw Weft JSON-RPC methods
   actions [-C CLIENT]           List server, Lua, block, and client actions
 
@@ -1167,6 +1173,27 @@ Wait until a target block exits, a window/session closes, or a block reaches a p
 
 Flags:
   --status STATE           Wait for OSC 7501 status (e.g. done,blocked,error,idle)
+`,
+	"status": `Usage: weft status <working|blocked|done|error|idle|clear> [message...] [flags]
+
+Report explicit agent/program status to the current Weft terminal block.
+Uses server RPC when WEFT_SOCKET and WEFT_BLOCK are set; otherwise emits OSC 7501.
+
+Flags:
+  -a, --agent NAME         Agent identifier (claude, codex, gemini, opencode, aider, goose, amp, cursor)
+  -l, --label LABEL        Display label override
+  -p, --progress VALUE     Progress percentage (0..100 or 0..1)
+      --osc                Always emit raw OSC 7501 sequence to stdout
+`,
+	"agent": `Usage: weft agent <subcommand> [args...]
+
+Inspect supported AI coding agents, list live agent statuses, or install native hooks.
+
+Subcommands:
+  list, ls                                     List all supported coding agents
+  status                                       Show active coding agents across all sessions
+  hooks print <claude|codex|gemini>            Print hook config snippet for an agent
+  hooks install <claude|codex|gemini|all>      Idempotently merge Weft hooks into agent config
 `,
 	"api": `Usage: weft api <subcommand> [args...]
 

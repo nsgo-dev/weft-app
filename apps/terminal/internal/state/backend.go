@@ -17,11 +17,13 @@ import (
 
 // BlockCallbacks routes terminal emulator events back to the Store.
 type BlockCallbacks struct {
-	OnTitle  func(blockID, title string)
-	OnDir    func(blockID, dir string)
-	OnExit   func(blockID string, code int)
-	OnOutput func(blockID string, data []byte)
-	OnSearch func(blockID string, status terminal.SearchStatus)
+	OnTitle       func(blockID, title string)
+	OnDir         func(blockID, dir string)
+	OnExit        func(blockID string, code int)
+	OnOutput      func(blockID string, data []byte)
+	OnBell        func(blockID string)
+	OnCommandMark func(blockID string, mark terminal.CommandMark)
+	OnSearch      func(blockID string, status terminal.SearchStatus)
 }
 
 // tapConn wraps an io.ReadWriteCloser (preserving Resize / ResizePixels) and forwards

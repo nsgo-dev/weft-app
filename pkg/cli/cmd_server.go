@@ -946,7 +946,7 @@ var topLevelCommands = []string{
 	"kill", "open", "cp", "forward", "fwd",
 	"focus", "zoom", "move", "swap", "resize",
 	"session", "window", "block", "client",
-	"events", "wait", "api", "actions",
+	"events", "wait", "status", "agent", "api", "actions",
 	"server", "pair", "config", "keymap", "hosts", "whoami", "terminfo", "completion", "skill", "version", "help",
 }
 

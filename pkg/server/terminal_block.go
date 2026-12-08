@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/nsgo-dev/nsgo/base/terminal"
+	"github.com/nsgo-dev/weft-app/pkg/agent"
 	"github.com/nsgo-dev/weft-app/pkg/client"
 	"github.com/nsgo-dev/weft-app/pkg/osc"
 	"github.com/nsgo-dev/weft-app/pkg/protocol"
@@ -88,6 +89,7 @@ type TerminalBlock struct {
 
 	oscMu     sync.Mutex
 	oscParser *osc.Parser
+	detector  *agent.Detector
 
 	wakeMu   sync.Mutex
 	wakers   map[chan struct{}]struct{}
@@ -148,26 +150,51 @@ func NewTerminalBlock(opts TerminalBlockOptions) (*TerminalBlock, error) {
 		stopCh:     make(chan struct{}),
 	}
 
+	b.detector = agent.NewDetector(b.handleOSCStatus)
+
 	b.oscParser = osc.NewParser(osc.Callbacks{
-		OnStatus:       b.handleOSCStatus,
-		OnResume:       b.handleOSCResume,
-		OnNotification: b.handleOSCNotification,
-		OnDir:          b.handleOSCDir,
-		OnTitle:        b.handleOSCTitle,
+		OnStatus:   b.detector.FeedExplicitStatus,
+		OnProgress: b.detector.FeedOSC9Progress,
+		OnResume:   b.handleOSCResume,
+		OnNotification: func(n protocol.TerminalNotification) {
+			b.handleOSCNotification(n)
+			b.detector.FeedNotification(n)
+		},
+		OnDir: b.handleOSCDir,
+		OnTitle: func(title string) {
+			b.handleOSCTitle(title)
+			b.detector.FeedTitle(title)
+		},
 	})
+
+	// If the block was launched directly with a coding agent command, bind it immediately.
+	if len(opts.Command) > 0 {
+		b.detector.FeedCommandMark(agent.MarkOutputStart, strings.Join(opts.Command, " "), 0, false)
+	}
 
 	term, err := terminal.New(terminal.Options{
 		Command: opts.Command,
 		Dir:     dir,
 		Env:     env,
+		OnOutput: func(p []byte) {
+			b.FeedOSC(p)
+			b.detector.FeedOutput(p)
+			b.signalWakers()
+		},
+		OnDir: func(d string) {
+			b.handleOSCDir(d)
+		},
 		OnTitle: func(title string) {
 			b.handleOSCTitle(title)
+			b.detector.FeedTitle(title)
 			b.signalWakers()
 		},
 		OnBell: func() {
+			b.detector.FeedBell()
 			b.signalWakers()
 		},
-		OnCommandMark: func(terminal.CommandMark) {
+		OnCommandMark: func(mark terminal.CommandMark) {
+			b.detector.FeedCommandMark(agent.MarkKind(mark.Kind), mark.Command, mark.ExitCode, mark.HasExitCode)
 			b.signalWakers()
 		},
 		OnExit: func(code int) {
@@ -407,6 +434,9 @@ func (b *TerminalBlock) WriteInput(data []byte) {
 	if len(data) == 0 || b.term == nil {
 		return
 	}
+	if b.detector != nil {
+		b.detector.FeedInput(data)
+	}
 	b.term.Send(data)
 	b.signalWakers()
 }
@@ -414,6 +444,9 @@ func (b *TerminalBlock) WriteInput(data []byte) {
 func (b *TerminalBlock) Paste(text string) {
 	if b.term == nil {
 		return
+	}
+	if b.detector != nil && len(text) > 0 {
+		b.detector.FeedInput([]byte(text))
 	}
 	b.term.Paste(text)
 	b.signalWakers()
@@ -636,7 +669,6 @@ func (b *TerminalBlock) ServeMirror(ctx context.Context, conn client.DataConn, c
 			}
 			if len(frame) > 0 {
 				sent = true
-				b.FeedOSC(frame)
 				if err := conn.WriteFrame(protocol.FrameData, frame); err != nil {
 					return sent, false, err
 				}

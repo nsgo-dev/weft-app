@@ -591,3 +591,52 @@ func TestMirrorPollIntervalBackoff(t *testing.T) {
 		t.Fatal("resetTimer did not fire after previous fire")
 	}
 }
+
+func TestTerminalBlockRealPTYAgentAndOSCDetection(t *testing.T) {
+	srv := startTestServer(t, Options{})
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	c, err := client.Dial(ctx, "unix://"+srv.SocketPath(), client.DialOptions{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer c.Close()
+
+	boot, err := c.Bootstrap(ctx, client.BootstrapParams{
+		CreateIfMissing: true,
+		Command:         []string{"/bin/sh"},
+	})
+	if err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	sessID := boot.Session.SessionID
+	blkID := boot.Session.Windows[0].FocusedBlockID
+
+	// 1. Zero-config Claude Code output straight from the real child PTY via Options.OnOutput.
+	if err := c.TerminalWrite(ctx, sessID, blkID, []byte("printf 'Claude Code v2.1\\nThinking... (Esc to interrupt)\\n'\n")); err != nil {
+		t.Fatalf("write claude working: %v", err)
+	}
+	waitUntil(t, 5*time.Second, "zero-config Claude Code working detection from real PTY", func() bool {
+		st, err := c.TerminalProgramStatus(ctx, sessID, blkID)
+		return err == nil && st != nil && st.State == protocol.ProgramStateWorking && st.ID == "claude" && st.Label == "Claude Code"
+	})
+
+	// 2. Approval prompt from the real child PTY transitions to blocked.
+	if err := c.TerminalWrite(ctx, sessID, blkID, []byte("printf 'Do you want to proceed? (y/n)\\n'\n")); err != nil {
+		t.Fatalf("write claude approval: %v", err)
+	}
+	waitUntil(t, 5*time.Second, "zero-config Claude Code approval blocked detection from real PTY", func() bool {
+		st, err := c.TerminalProgramStatus(ctx, sessID, blkID)
+		return err == nil && st != nil && st.State == protocol.ProgramStateBlocked && st.Label == "Claude Code"
+	})
+
+	// 3. Raw OSC 7501 printed directly by the child process inside the real PTY.
+	if err := c.TerminalWrite(ctx, sessID, blkID, []byte(`printf '\033]7501;{"id":"claude","label":"Claude Code","state":"done","message":"All tests green"}\007'`+"\n")); err != nil {
+		t.Fatalf("write raw OSC 7501: %v", err)
+	}
+	waitUntil(t, 5*time.Second, "raw OSC 7501 done status from real PTY", func() bool {
+		st, err := c.TerminalProgramStatus(ctx, sessID, blkID)
+		return err == nil && st != nil && st.State == protocol.ProgramStateDone && st.Message == "All tests green"
+	})
+}

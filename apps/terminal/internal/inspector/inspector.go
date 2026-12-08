@@ -185,13 +185,25 @@ func (v View) Render(cx *core.Scope) core.Node {
 							Style: core.Style{Gap: 12},
 							Children: []core.Node{
 								// Live Metadata Card
-								sectionCard(p, []core.Node{
-									metaRow(p, tr.TerminalDimensions, fmt.Sprintf("%d × %d", cols, rows), p.Text),
-									metaRow(p, "Session / Tab", sessLabel+" · "+winLabel, p.Text),
-									metaRow(p, "Host", store.ConnectedHostName.Get(), p.Accent),
-									metaRow(p, "Status", statusName, statusColor),
-									metaRow(p, "Pane ID", blk.BlockID, p.TextMuted),
-								}),
+								sectionCard(p, func() []core.Node {
+									rowsNodes := []core.Node{
+										metaRow(p, tr.TerminalDimensions, fmt.Sprintf("%d × %d", cols, rows), p.Text),
+										metaRow(p, "Session / Tab", sessLabel+" · "+winLabel, p.Text),
+										metaRow(p, "Host", store.ConnectedHostName.Get(), p.Accent),
+									}
+									agentLabel := blk.Status.Label
+									if agentLabel == "" {
+										agentLabel = blk.Status.ID
+									}
+									if agentLabel != "" {
+										rowsNodes = append(rowsNodes, metaRow(p, "Agent", agentLabel, p.Accent))
+									}
+									rowsNodes = append(rowsNodes,
+										metaRow(p, "Status", statusName, statusColor),
+										metaRow(p, "Pane ID", blk.BlockID, p.TextMuted),
+									)
+									return rowsNodes
+								}()),
 
 								// Working Directory Card with Copy & Reveal
 								sectionCard(p, []core.Node{
