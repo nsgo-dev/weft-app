@@ -15,15 +15,18 @@ type ChromePalette struct {
 	TermBG      core.Color
 	TermFG      core.Color
 	WindowBG    core.Color
+	CanvasBG    core.Color
 	SidebarBG   core.Color
 	ToolbarBG   core.Color
 	SurfaceBG   core.Color
 	ElevatedBG  core.Color
+	GlassBG     core.Color
 	InputBG     core.Color
 	HoverBG     core.Color
 	ActiveBG    core.Color
 	Border      core.Color
 	Hairline    core.Color
+	Specular    core.Color
 	Text        core.Color
 	TextMuted   core.Color
 	TextFaint   core.Color
@@ -48,7 +51,7 @@ func ResolveTerminalTheme(name string, dark bool) *terminal.Theme {
 		}
 	}
 	if dark {
-		if th, err := terminal.GhosttyTheme("Catppuccin Mocha"); err == nil && th != nil {
+		if th, err := terminal.GhosttyTheme("GitHub Dark Default"); err == nil && th != nil {
 			return th
 		}
 		return terminal.DarkTheme()
@@ -66,39 +69,44 @@ func Compute(cx *core.Scope, dark bool, themeName string, tintWithTheme bool) Ch
 	fg := th.Foreground
 	if bg == 0 {
 		if dark {
-			bg = core.RGB(0x1e1e2e)
+			bg = core.RGB(0x0d1117)
 		} else {
 			bg = core.RGB(0xffffff)
 		}
 	}
 	if fg == 0 {
 		if dark {
-			fg = core.RGB(0xcdd6f4)
+			fg = core.RGB(0xe6edf3)
 		} else {
-			fg = core.RGB(0x24292f)
+			fg = core.RGB(0x1f2328)
 		}
 	}
 
-	// Pick vibrant accent from theme palette blue/cyan (index 4 or 12) when tinting.
-	accent := core.RGB(0x89b4fa)
+	// Choose a crisp high-contrast accent.
+	accent := core.RGB(0x3b82f6)
 	if !dark {
 		accent = core.RGB(0x0969da)
 	}
 	if cx != nil && !tintWithTheme {
 		accent = cx.Palette().Accent
 	} else if th.Palette[4] != 0 {
-		if dark && th.Palette[12] != 0 {
+		// Prefer saturated primary blue (palette[4]) over washed-out pastel bright blue.
+		accent = th.Palette[4]
+		if dark && luminance(accent) < 0.16 && th.Palette[12] != 0 {
 			accent = th.Palette[12]
-		} else {
-			accent = th.Palette[4]
 		}
 	}
 
-	statusWorking := core.RGB(0x38bdf8) // cyan-blue
+	onAccent := core.RGB(0xffffff)
+	if luminance(accent) > 0.52 {
+		onAccent = core.RGB(0x0b0f19)
+	}
+
+	statusWorking := core.RGB(0x38bdf8) // sky
 	statusBlocked := core.RGB(0xf59e0b) // amber
 	statusError := core.RGB(0xf43f5e)   // rose
-	statusDone := core.RGB(0x10b981)    // emerald
-	statusIdle := core.RGB(0x71717a)    // muted zinc
+	statusDone := core.RGB(0x22c55e)    // emerald
+	statusIdle := core.RGB(0x71717a)    // zinc
 	if !dark {
 		statusWorking = core.RGB(0x0284c7)
 		statusBlocked = core.RGB(0xd97706)
@@ -109,29 +117,37 @@ func Compute(cx *core.Scope, dark bool, themeName string, tintWithTheme bool) Ch
 
 	if !tintWithTheme && cx != nil {
 		p := ui.ColorsOf(cx).Now()
+		glass := withAlpha(p.Raised, 0.88)
+		spec := core.RGBA(0xffffff, 0.09)
+		if !dark {
+			spec = core.RGBA(0xffffff, 0.75)
+		}
 		return ChromePalette{
 			Dark:          dark,
 			TermTheme:     th,
 			TermBG:        bg,
 			TermFG:        fg,
 			WindowBG:      p.Background,
+			CanvasBG:      p.Background,
 			SidebarBG:     p.Surface,
 			ToolbarBG:     p.Surface,
 			SurfaceBG:     p.Surface,
 			ElevatedBG:    p.Raised,
+			GlassBG:       glass,
 			InputBG:       p.Field,
 			HoverBG:       p.Hover,
 			ActiveBG:      withAlpha(p.Accent, 0.16),
 			Border:        p.Border,
 			Hairline:      p.Line,
+			Specular:      spec,
 			Text:          p.Text,
 			TextMuted:     p.Muted,
 			TextFaint:     p.Faint,
 			Accent:        p.Accent,
-			AccentSoft:    withAlpha(p.Accent, 0.18),
+			AccentSoft:    withAlpha(p.Accent, 0.16),
 			OnAccent:      p.OnAccent,
-			PaneBorder:    p.Accent,
-			ModalScrim:    core.RGBA(0x000000, 0.48),
+			PaneBorder:    withAlpha(p.Accent, 0.65),
+			ModalScrim:    core.RGBA(0x04060a, 0.54),
 			StatusWorking: statusWorking,
 			StatusBlocked: statusBlocked,
 			StatusError:   statusError,
@@ -143,37 +159,44 @@ func Compute(cx *core.Scope, dark bool, themeName string, tintWithTheme bool) Ch
 	if dark {
 		black := core.RGB(0x000000)
 		white := core.RGB(0xffffff)
-		sidebarBG := ui.Mix(bg, black, 0.24)
-		toolbarBG := ui.Mix(bg, black, 0.16)
-		surfaceBG := ui.Mix(bg, white, 0.04)
-		elevatedBG := ui.Mix(bg, white, 0.08)
-		inputBG := ui.Mix(bg, black, 0.30)
-		hoverBG := ui.Mix(bg, white, 0.09)
-		border := ui.Mix(bg, fg, 0.16)
-		hairline := ui.Mix(bg, fg, 0.10)
+		// Deep layered obsidian/theme surfaces with crisp translucent specular borders.
+		canvasBG := ui.Mix(bg, black, 0.36)
+		sidebarBG := ui.Mix(bg, black, 0.22)
+		toolbarBG := ui.Mix(bg, black, 0.26)
+		surfaceBG := ui.Mix(bg, white, 0.045)
+		elevatedBG := ui.Mix(bg, white, 0.075)
+		glassBG := withAlpha(ui.Mix(bg, white, 0.065), 0.90)
+		inputBG := ui.Mix(bg, black, 0.32)
+		hoverBG := core.RGBA(0xffffff, 0.065)
+		border := core.RGBA(0xffffff, 0.10)
+		hairline := core.RGBA(0xffffff, 0.065)
+		specular := core.RGBA(0xffffff, 0.11)
 		return ChromePalette{
 			Dark:          true,
 			TermTheme:     th,
 			TermBG:        bg,
 			TermFG:        fg,
-			WindowBG:      bg,
+			WindowBG:      canvasBG,
+			CanvasBG:      canvasBG,
 			SidebarBG:     sidebarBG,
 			ToolbarBG:     toolbarBG,
 			SurfaceBG:     surfaceBG,
 			ElevatedBG:    elevatedBG,
+			GlassBG:       glassBG,
 			InputBG:       inputBG,
 			HoverBG:       hoverBG,
-			ActiveBG:      withAlpha(accent, 0.18),
+			ActiveBG:      withAlpha(accent, 0.16),
 			Border:        border,
 			Hairline:      hairline,
-			Text:          fg,
-			TextMuted:     ui.Mix(fg, bg, 0.36),
+			Specular:      specular,
+			Text:          ui.Mix(fg, white, 0.18),
+			TextMuted:     ui.Mix(fg, bg, 0.38),
 			TextFaint:     ui.Mix(fg, bg, 0.56),
 			Accent:        accent,
-			AccentSoft:    withAlpha(accent, 0.20),
-			OnAccent:      core.RGB(0x0b0f19),
-			PaneBorder:    accent,
-			ModalScrim:    core.RGBA(0x05070c, 0.56),
+			AccentSoft:    withAlpha(accent, 0.18),
+			OnAccent:      onAccent,
+			PaneBorder:    withAlpha(accent, 0.58),
+			ModalScrim:    core.RGBA(0x030509, 0.58),
 			StatusWorking: statusWorking,
 			StatusBlocked: statusBlocked,
 			StatusError:   statusError,
@@ -184,37 +207,43 @@ func Compute(cx *core.Scope, dark bool, themeName string, tintWithTheme bool) Ch
 
 	black := core.RGB(0x000000)
 	white := core.RGB(0xffffff)
-	sidebarBG := ui.Mix(bg, black, 0.04)
+	canvasBG := ui.Mix(bg, black, 0.045)
+	sidebarBG := ui.Mix(bg, black, 0.03)
 	toolbarBG := ui.Mix(bg, black, 0.025)
-	surfaceBG := ui.Mix(bg, white, 0.60)
+	surfaceBG := ui.Mix(bg, white, 0.72)
 	elevatedBG := white
-	inputBG := ui.Mix(bg, black, 0.05)
-	hoverBG := ui.Mix(bg, black, 0.06)
-	border := ui.Mix(bg, black, 0.14)
-	hairline := ui.Mix(bg, black, 0.08)
+	glassBG := withAlpha(white, 0.90)
+	inputBG := ui.Mix(bg, black, 0.04)
+	hoverBG := core.RGBA(0x000000, 0.05)
+	border := core.RGBA(0x000000, 0.11)
+	hairline := core.RGBA(0x000000, 0.065)
+	specular := core.RGBA(0xffffff, 0.85)
 	return ChromePalette{
 		Dark:          false,
 		TermTheme:     th,
 		TermBG:        bg,
 		TermFG:        fg,
-		WindowBG:      bg,
+		WindowBG:      canvasBG,
+		CanvasBG:      canvasBG,
 		SidebarBG:     sidebarBG,
 		ToolbarBG:     toolbarBG,
 		SurfaceBG:     surfaceBG,
 		ElevatedBG:    elevatedBG,
+		GlassBG:       glassBG,
 		InputBG:       inputBG,
 		HoverBG:       hoverBG,
-		ActiveBG:      withAlpha(accent, 0.13),
+		ActiveBG:      withAlpha(accent, 0.12),
 		Border:        border,
 		Hairline:      hairline,
+		Specular:      specular,
 		Text:          fg,
 		TextMuted:     ui.Mix(fg, bg, 0.42),
-		TextFaint:     ui.Mix(fg, bg, 0.62),
+		TextFaint:     ui.Mix(fg, bg, 0.60),
 		Accent:        accent,
-		AccentSoft:    withAlpha(accent, 0.14),
-		OnAccent:      white,
-		PaneBorder:    accent,
-		ModalScrim:    core.RGBA(0x0f172a, 0.32),
+		AccentSoft:    withAlpha(accent, 0.13),
+		OnAccent:      onAccent,
+		PaneBorder:    withAlpha(accent, 0.55),
+		ModalScrim:    core.RGBA(0x0f172a, 0.34),
 		StatusWorking: statusWorking,
 		StatusBlocked: statusBlocked,
 		StatusError:   statusError,
@@ -244,7 +273,39 @@ func WithAlpha(c core.Color, a float32) core.Color {
 	return withAlpha(c, a)
 }
 
+// TagColor resolves a semantic tab/session color tag name to an Apple-inspired accent color.
+func TagColor(name string) (core.Color, bool) {
+	switch name {
+	case "blue":
+		return core.RGB(0x3b82f6), true
+	case "green":
+		return core.RGB(0x22c55e), true
+	case "amber":
+		return core.RGB(0xf59e0b), true
+	case "rose":
+		return core.RGB(0xf43f5e), true
+	case "purple":
+		return core.RGB(0xa855f7), true
+	case "cyan":
+		return core.RGB(0x06b6d4), true
+	default:
+		return 0, false
+	}
+}
+
 func withAlpha(c core.Color, a float32) core.Color {
 	rgb := uint32(c >> 8)
 	return core.RGBA(rgb, a)
+}
+
+func luminance(c core.Color) float64 {
+	r, g, b, _ := c.Components()
+	lin := func(x float64) float64 {
+		if x <= 0.03928 {
+			return x / 12.92
+		}
+		t := (x + 0.055) / 1.055
+		return t * t * (0.85 + 0.15*t)
+	}
+	return 0.2126*lin(r) + 0.7152*lin(g) + 0.0722*lin(b)
 }

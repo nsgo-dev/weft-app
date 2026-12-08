@@ -6,6 +6,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/motion"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/pane"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/theme"
@@ -23,6 +24,29 @@ func (v View) Render(cx *core.Scope) core.Node {
 	wsRef := &core.Ref{}
 	wsSize := core.NewSignal(cx, core.Size{Width: 1000, Height: 700})
 
+	// Trigger native spring spatial layout animation whenever splits, zoom, or floating count change.
+	layoutSig := func() string {
+		store.Rev.Get()
+		w := store.ActiveWindow()
+		if w == nil || w.Layout == nil {
+			return ""
+		}
+		cnt := 0
+		if w.Layout.Tiled != nil && w.Layout.Tiled.Tree != nil {
+			cnt = len(w.Layout.Tiled.Tree.BlockOrder())
+		}
+		return fmt.Sprintf("%s:%d:%s:%d", w.WindowID, cnt, w.Layout.ZoomedBlockID, len(w.Layout.Floating))
+	}
+	prevSig := core.Untracked(cx, layoutSig)
+	cx.Effect(func() {
+		sig := layoutSig()
+		if sig == prevSig {
+			return
+		}
+		prevSig = sig
+		motion.AnimateLayout(cx, motion.SplitLayoutAnim)
+	})
+
 	return core.View{
 		Ref:    wsRef,
 		TestID: "workspace",
@@ -37,10 +61,10 @@ func (v View) Render(cx *core.Scope) core.Node {
 				FlexShrink: core.Shrink(1),
 				MinWidth:   core.Pt(0),
 				MinHeight:  core.Pt(0),
+				Height:     core.Pct(100),
 				Position:   core.Relative,
 				Overflow:   core.Hidden,
-				Background: store.Palette().WindowBG,
-				Padding:    core.All(4),
+				Background: store.Palette().TermBG,
 			}
 		},
 		Children: []core.Node{
@@ -176,6 +200,135 @@ func (v View) Render(cx *core.Scope) core.Node {
 					Children: children,
 				}
 			}),
+
+			// Animated iTerm2-style Broadcast Input bar when active tab broadcasts to all unlocked panes
+			core.Presence{
+				When: func() bool {
+					store.Rev.Get()
+					w := store.ActiveWindow()
+					return w != nil && w.Broadcast
+				},
+				Then: func(cx *core.Scope) core.Node {
+					barMotion := core.NewMotion(cx, &motion.ToastEnter)
+					barMotion.Exit(motion.ToastExit)
+					bcastInput := core.NewSignal(cx, "")
+					sendBroadcast := func() {
+						txt := bcastInput.Get()
+						if txt == "" {
+							return
+						}
+						bcastInput.Set("")
+						store.Dispatch("pane.broadcast.send", map[string]any{"text": txt})
+					}
+					return core.View{
+						TestID: "broadcast-bar",
+						StyleFunc: func() core.Style {
+							p := store.Palette()
+							return core.Style{
+								Direction:       core.Row,
+								AlignItems:      core.AlignCenter,
+								Gap:             10,
+								Height:          core.Pt(40),
+								Padding:         core.Symmetric(0, 12),
+								Background:      theme.WithAlpha(p.StatusBlocked, 0.14),
+								BackdropFilters: []core.Filter{core.Blur(18)},
+								Borders:         core.Edges{Top: 1},
+								BorderColors:    core.EdgeColors{Top: theme.WithAlpha(p.StatusBlocked, 0.45)},
+								FlexShrink:      core.NoShrink,
+								Animated:        barMotion.Style(),
+							}
+						},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7, FlexShrink: core.NoShrink},
+								Children: []core.Node{
+									core.Dynamic(func(cx *core.Scope) core.Node {
+										return motion.PulseDot{Color: store.Palette().StatusBlocked, Size: 7, Active: true}
+									}),
+									core.Text{
+										ContentFunc: func() string {
+											store.Rev.Get()
+											store.StatusRev.Get()
+											n := 0
+											if w := store.ActiveWindow(); w != nil && w.Layout != nil {
+												for _, l := range w.Layout.AllLayers() {
+													if l.Tree == nil {
+														continue
+													}
+													for _, bid := range l.Tree.BlockOrder() {
+														if b := store.Blocks[bid]; b != nil && !b.ReadOnly {
+															n++
+														}
+													}
+												}
+											}
+											return fmt.Sprintf("%s · %d", store.Strings().BroadcastActive, n)
+										},
+										StyleFunc: func() core.Style {
+											return core.Style{FontSize: 10.5, FontWeight: ui.Bold, Color: store.Palette().StatusBlocked}
+										},
+									},
+								},
+							},
+							core.View{
+								StyleFunc: func() core.Style {
+									p := store.Palette()
+									return core.Style{
+										FlexGrow:     1,
+										Height:       core.Pt(26),
+										Padding:      core.Symmetric(0, 9),
+										CornerRadius: 7,
+										BorderCurve:  core.BorderCurveContinuous,
+										Background:   p.InputBG,
+										BorderWidth:  1,
+										BorderColor:  theme.WithAlpha(p.StatusBlocked, 0.35),
+										JustifyContent: core.JustifyCenter,
+									}
+								},
+								Children: []core.Node{
+									core.Input{
+										TestID:      "broadcast-input",
+										Placeholder: store.Strings().BroadcastPlaceholder,
+										Value:       bcastInput.Get,
+										OnChange:    bcastInput.Set,
+										OnSubmit:    func(string) { sendBroadcast() },
+										StyleFunc: func() core.Style {
+											p := store.Palette()
+											return core.Style{FontSize: 12, FontFamily: ui.Mono, Color: p.Text, PlaceholderColor: p.TextFaint}
+										},
+									},
+								},
+							},
+							core.View{
+								TestID: "broadcast-stop",
+								OnPress: func(core.PressEvent) {
+									store.Dispatch("pane.broadcast.toggle", nil)
+								},
+								StyleFunc: func() core.Style {
+									p := store.Palette()
+									return core.Style{
+										Height:         core.Pt(24),
+										Padding:        core.Symmetric(0, 10),
+										CornerRadius:   6,
+										BorderCurve:    core.BorderCurveContinuous,
+										AlignItems:     core.AlignCenter,
+										JustifyContent: core.JustifyCenter,
+										Background:     theme.WithAlpha(p.StatusBlocked, 0.22),
+										BorderWidth:    1,
+										BorderColor:    theme.WithAlpha(p.StatusBlocked, 0.45),
+										Cursor:         core.CursorPointer,
+										Transition:     motion.FastTransition,
+										Active:         motion.PressScale(),
+									}
+								},
+								Children: []core.Node{
+									ui.Textf(func() string { return store.Strings().StopBroadcast }, 11, ui.Semibold, func() core.Color { return store.Palette().StatusBlocked }),
+								},
+							},
+						},
+					}
+				},
+			},
 		},
 	}
 }
@@ -218,11 +371,11 @@ func renderNode(cx *core.Scope, store *state.Store, windowID string, n *layout.N
 
 	dividerCursor := core.CursorRowResize
 	dividerStyle := core.Style{Height: core.Pt(5), FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
-	barStyle := core.Style{Height: core.Pt(1), Width: core.Pct(100)}
+	barStyle := core.Style{Height: core.Pt(1), Width: core.Pct(100), Transition: motion.FastTransition}
 	if isRow {
 		dividerCursor = core.CursorColResize
 		dividerStyle = core.Style{Width: core.Pt(5), FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
-		barStyle = core.Style{Width: core.Pt(1), Height: core.Pct(100)}
+		barStyle = core.Style{Width: core.Pt(1), Height: core.Pct(100), Transition: motion.FastTransition}
 	}
 	dividerStyle.Cursor = dividerCursor
 
@@ -292,7 +445,10 @@ func renderNode(cx *core.Scope, store *state.Store, windowID string, n *layout.N
 							if dragging.Get() {
 								return core.Style{Background: p.Accent}
 							}
-							return core.Style{Background: p.Hairline, Hover: &core.Style{Background: p.Accent}}
+							return core.Style{
+								Background: p.Hairline,
+								Hover:      &core.Style{Background: p.Accent},
+							}
 						},
 					},
 				},
@@ -364,14 +520,14 @@ func renderFloatingLayer(cx *core.Scope, store *state.Store, fl *layout.Layer, f
 				Width:        core.Pct(float32(fl.Bounds[2] * 100)),
 				Height:       core.Pct(float32(fl.Bounds[3] * 100)),
 				ZIndex:       10 + fl.ZIndex,
-				CornerRadius: 10,
+				CornerRadius: 12,
+				BorderCurve:  core.BorderCurveContinuous,
 				Overflow:     core.Hidden,
 				Background:   p.TermBG,
 				BorderWidth:  1,
 				BorderColor:  border,
-				Shadows: []core.BoxShadow{
-					{Color: theme.WithAlpha(core.RGB(0x000000), 0.35), Offset: core.Point{Y: 8}, Blur: 24},
-				},
+				Shadows:      motion.ModalShadows(p.Dark),
+				Transition:   motion.PaneTransition,
 			}
 		},
 		Children: []core.Node{

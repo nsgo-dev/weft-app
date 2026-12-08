@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/motion"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/theme"
 )
@@ -18,6 +19,8 @@ type entry struct {
 	Title    string
 	Subtitle string
 	Shortcut string
+	Icon     func() *core.SVG
+	Swatches []core.Color
 	Run      func()
 }
 
@@ -51,6 +54,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 				Group:    tr.GroupSessions,
 				Title:    sess.Label,
 				Subtitle: fmt.Sprintf("%d tabs", len(sess.Windows)),
+				Icon:     lucide.Layers,
 				Run:      func() { store.SelectSession(sess.SessionID) },
 			})
 		}
@@ -65,6 +69,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 					Group:    tr.GroupTabs,
 					Title:    w.Label,
 					Subtitle: sess.Label,
+					Icon:     lucide.AppWindow,
 					Run:      func() { store.SelectWindow(sess.SessionID, w.WindowID) },
 				})
 			}
@@ -78,6 +83,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 				Group:    tr.GroupPanes,
 				Title:    blk.Title,
 				Subtitle: blk.Pwd,
+				Icon:     lucide.Terminal,
 				Run:      func() { store.FocusBlock(id) },
 			})
 		}
@@ -92,10 +98,21 @@ func (v View) Render(cx *core.Scope) core.Node {
 			{tr.SplitRight, "pane.split", "mod+d", map[string]any{"direction": "right"}},
 			{tr.SplitDown, "pane.split", "shift+mod+d", map[string]any{"direction": "down"}},
 			{tr.BalanceSplits, "pane.balance", "ctrl+a b", nil},
+			{tr.SwapNextPane, "pane.swap_next", "ctrl+a s", nil},
 			{tr.ZoomPane, "pane.zoom", "shift+mod+z", nil},
 			{tr.NewFloatingPane, "pane.new_floating", "", nil},
 			{tr.FloatPane, "pane.float", "ctrl+a f", nil},
+			{tr.BroadcastInput, "pane.broadcast.toggle", "alt+shift+mod+i", nil},
+			{tr.ReadOnlyLock, "pane.readonly.toggle", "ctrl+a r", nil},
 			{tr.CopyMode, "pane.copy_mode.enter", "ctrl+a [", nil},
+			{tr.Snippets, "client.snippets.toggle", "shift+mod+s", nil},
+			{tr.QuickSelect, "client.quick_select.toggle", "shift+mod+o", nil},
+			{tr.Inspector, "client.inspector.toggle", "alt+mod+i", nil},
+			{tr.CopyScrollback, "pane.scrollback.copy", "", nil},
+			{tr.ExportTranscript, "pane.scrollback.export", "", nil},
+			{tr.ShowStatusBar, "client.statusbar.toggle", "", nil},
+			{tr.DuplicateTab, "client.tab.duplicate", "", nil},
+			{tr.Rename, "client.tab.rename", "", nil},
 			{tr.MenuFind, "client.find.open", "mod+f", nil},
 			{tr.ToggleSidebar, "client.sidebar.toggle", "mod+b", nil},
 			{tr.Activity, "client.sidebar.activity.toggle", "", nil},
@@ -118,7 +135,42 @@ func (v View) Render(cx *core.Scope) core.Node {
 				Title:    a.title,
 				Subtitle: a.action,
 				Shortcut: a.shortcut,
+				Icon:     lucide.Command,
 				Run:      func() { store.Dispatch(a.action, a.args) },
+			})
+		}
+
+		// Layout Presets
+		presets := []struct {
+			title, id string
+		}{
+			{tr.LayoutTwoCols, "2-columns"},
+			{tr.LayoutMainStack, "main-stack"},
+			{tr.LayoutGrid2x2, "2x2-grid"},
+			{tr.LayoutThreeCols, "3-columns"},
+		}
+		for _, pr := range presets {
+			pr := pr
+			add(entry{
+				ID:       "layout-" + pr.id,
+				Group:    tr.GroupLayouts,
+				Title:    pr.title,
+				Subtitle: "layout.preset",
+				Icon:     lucide.LayoutGrid,
+				Run:      func() { store.Dispatch("layout.preset", map[string]any{"preset": pr.id}) },
+			})
+		}
+
+		// Saved Command Snippets
+		for _, sn := range store.Snippets.Get() {
+			sn := sn
+			add(entry{
+				ID:       "snip-" + sn.ID,
+				Group:    tr.GroupSnippets,
+				Title:    sn.Title,
+				Subtitle: sn.Command,
+				Icon:     lucide.Bookmark,
+				Run:      func() { store.RunSnippet(sn, false) },
 			})
 		}
 
@@ -131,11 +183,14 @@ func (v View) Render(cx *core.Scope) core.Node {
 		for _, name := range themeNames {
 			name := name
 			if q == "" || fuzzyMatch(q, name+" theme") {
+				th := theme.ResolveTerminalTheme(name, store.IsDark())
 				add(entry{
 					ID:       "theme-" + name,
 					Group:    tr.GroupThemes,
 					Title:    name,
 					Subtitle: "Ghostty Theme",
+					Icon:     lucide.Palette,
+					Swatches: []core.Color{th.Background, th.Palette[1], th.Palette[2], th.Palette[4], th.Palette[5]},
 					Run:      func() { store.Dispatch("client.theme.change", map[string]any{"theme": name}) },
 				})
 				themeHits++
@@ -178,50 +233,59 @@ func (v View) Render(cx *core.Scope) core.Node {
 	})
 	cx.OnKeyWith("enter", core.KeyOptions{When: core.KeyAlways}, executeSelected)
 
+	scrimMotion := core.NewMotion(cx, &motion.ScrimEnter)
+	scrimMotion.Exit(motion.ScrimExit)
+	cardMotion := core.NewMotion(cx, &motion.ModalEnter)
+	cardMotion.Exit(motion.ModalExit)
+
 	return core.View{
 		TestID: "palette-overlay",
 		Style: core.Style{
-			Position:       core.Absolute,
-			Left:           core.Pt(0),
-			Top:            core.Pt(0),
-			Right:          core.Pt(0),
-			Bottom:         core.Pt(0),
-			ZIndex:         100,
-			AlignItems:     core.AlignCenter,
-			Padding:        core.Edges{Top: 64, Left: 16, Right: 16},
+			Position:   core.Absolute,
+			Left:       core.Pt(0),
+			Top:        core.Pt(0),
+			Right:      core.Pt(0),
+			Bottom:     core.Pt(0),
+			ZIndex:     100,
+			AlignItems: core.AlignCenter,
+			Padding:    core.Edges{Top: 68, Left: 16, Right: 16},
 		},
 		Children: []core.Node{
-			// Backdrop
+			// Frosted animated backdrop
 			core.View{
 				OnPress: func(core.PressEvent) { store.PaletteOpen.Set(false) },
 				StyleFunc: func() core.Style {
 					return core.Style{
-						Position:   core.Absolute,
-						Left:       core.Pt(0),
-						Top:        core.Pt(0),
-						Right:      core.Pt(0),
-						Bottom:     core.Pt(0),
-						Background: store.Palette().ModalScrim,
+						Position:        core.Absolute,
+						Left:            core.Pt(0),
+						Top:             core.Pt(0),
+						Right:           core.Pt(0),
+						Bottom:          core.Pt(0),
+						Background:      store.Palette().ModalScrim,
+						BackdropFilters: []core.Filter{core.Blur(8)},
+						Animated:        scrimMotion.Style(),
 					}
 				},
 			},
-			// Palette card
+			// Frosted glass Spotlight-style palette card
 			core.View{
 				TestID: "palette-modal",
 				StyleFunc: func() core.Style {
 					p := store.Palette()
 					return core.Style{
-						Width:        core.Pct(100),
-						MaxWidth:     core.Pt(560),
-						MaxHeight:    core.Pt(460),
-						CornerRadius: 12,
-						Overflow:     core.Hidden,
-						Background:   p.ElevatedBG,
-						BorderWidth:  1,
-						BorderColor:  p.Border,
-						Shadows: []core.BoxShadow{
-							{Color: theme.WithAlpha(core.RGB(0x000000), 0.42), Offset: core.Point{Y: 14}, Blur: 36},
-						},
+						Width:           core.Pct(100),
+						MaxWidth:        core.Pt(580),
+						MaxHeight:       core.Pt(470),
+						CornerRadius:    16,
+						BorderCurve:     core.BorderCurveContinuous,
+						Overflow:        core.Hidden,
+						Background:      p.GlassBG,
+						BackdropFilters: []core.Filter{core.Blur(28)},
+						GlassEffect:     core.GlassRegular,
+						BorderWidth:     1,
+						BorderColor:     p.Border,
+						Shadows:         motion.ModalShadows(p.Dark),
+						Animated:        cardMotion.Style(),
 					}
 				},
 				Children: []core.Node{
@@ -298,11 +362,30 @@ func (v View) Render(cx *core.Scope) core.Node {
 										bg = p.ActiveBG
 									}
 									var right []core.Node
+									if len(item.Swatches) > 0 {
+										var dots []core.Node
+										for _, c := range item.Swatches {
+											dots = append(dots, core.View{
+												Style: core.Style{
+													Width:        core.Pt(10),
+													Height:       core.Pt(10),
+													CornerRadius: 3,
+													Background:   c,
+													BorderWidth:  1,
+													BorderColor:  p.Hairline,
+												},
+											})
+										}
+										right = append(right, core.View{
+											Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 3},
+											Children: dots,
+										})
+									}
 									if item.Shortcut != "" {
 										right = append(right, core.View{
 											Style: core.Style{
 												Padding:      core.Symmetric(2, 6),
-												CornerRadius: 4,
+												CornerRadius: 5,
 												Background:   p.InputBG,
 												BorderWidth:  1,
 												BorderColor:  p.Hairline,
@@ -315,6 +398,26 @@ func (v View) Render(cx *core.Scope) core.Node {
 											},
 										})
 									}
+									iconColor := p.TextFaint
+									if isSel {
+										iconColor = p.Accent
+									}
+									leftChildren := []core.Node{}
+									if item.Icon != nil {
+										leftChildren = append(leftChildren, ui.Icon(item.Icon, 13.5, ui.Fixed(iconColor)))
+									}
+									leftChildren = append(leftChildren,
+										core.Text{
+											Content:  item.Title,
+											MaxLines: 1,
+											Style:    core.Style{FontSize: 12.5, FontWeight: ui.Medium, Color: p.Text},
+										},
+										core.Text{
+											Content:  item.Subtitle,
+											MaxLines: 1,
+											Style:    core.Style{FontSize: 11, Color: p.TextFaint},
+										},
+									)
 									rows = append(rows, core.View{
 										TestID: fmt.Sprintf("palette-item-%d", i),
 										OnPress: func(core.PressEvent) {
@@ -325,31 +428,23 @@ func (v View) Render(cx *core.Scope) core.Node {
 											Direction:      core.Row,
 											AlignItems:     core.AlignCenter,
 											JustifyContent: core.JustifySpaceBetween,
-											Height:         core.Pt(32),
-											Padding:        core.Symmetric(0, 10),
-											CornerRadius:   6,
+											Height:         core.Pt(36),
+											Padding:        core.Symmetric(0, 11),
+											CornerRadius:   9,
+											BorderCurve:    core.BorderCurveContinuous,
 											Background:     bg,
 											Cursor:         core.CursorPointer,
+											Transition:     motion.FastTransition,
 											Hover:          &core.Style{Background: p.HoverBG},
+											Active:         motion.PressScale(),
 										},
 										Children: []core.Node{
 											core.View{
-												Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, FlexGrow: 1, MinWidth: core.Pt(0)},
-												Children: []core.Node{
-													core.Text{
-														Content:  item.Title,
-														MaxLines: 1,
-														Style:    core.Style{FontSize: 12, FontWeight: ui.Medium, Color: p.Text},
-													},
-													core.Text{
-														Content:  item.Subtitle,
-														MaxLines: 1,
-														Style:    core.Style{FontSize: 11, Color: p.TextFaint},
-													},
-												},
+												Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 9, FlexGrow: 1, MinWidth: core.Pt(0)},
+												Children: leftChildren,
 											},
 											core.View{
-												Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter},
+												Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 												Children: right,
 											},
 										},
@@ -359,8 +454,59 @@ func (v View) Render(cx *core.Scope) core.Node {
 							}),
 						},
 					},
+					// Keyboard hints footer bar
+					core.View{
+						StyleFunc: func() core.Style {
+							p := store.Palette()
+							return core.Style{
+								Direction:      core.Row,
+								AlignItems:     core.AlignCenter,
+								JustifyContent: core.JustifySpaceBetween,
+								Height:         core.Pt(32),
+								Padding:        core.Symmetric(0, 14),
+								Borders:        core.Edges{Top: 1},
+								BorderColors:   core.EdgeColors{Top: p.Hairline},
+								FlexShrink:     core.NoShrink,
+							}
+						},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12},
+								Children: []core.Node{
+									keyHintChip(store, "↑↓", "Navigate"),
+									keyHintChip(store, "↵", "Select"),
+									keyHintChip(store, "Esc", "Close"),
+								},
+							},
+							ui.Text("Weft", 10.5, ui.Medium, func() core.Color { return store.Palette().TextFaint }),
+						},
+					},
 				},
 			},
+		},
+	}
+}
+
+func keyHintChip(store *state.Store, k, label string) core.Node {
+	return core.View{
+		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
+		Children: []core.Node{
+			core.View{
+				StyleFunc: func() core.Style {
+					p := store.Palette()
+					return core.Style{
+						Padding:      core.Symmetric(1, 5),
+						CornerRadius: 4,
+						Background:   p.InputBG,
+						BorderWidth:  1,
+						BorderColor:  p.Hairline,
+					}
+				},
+				Children: []core.Node{
+					ui.Text(k, 9.5, ui.Medium, func() core.Color { return store.Palette().TextMuted }),
+				},
+			},
+			ui.Text(label, 10.5, ui.Regular, func() core.Color { return store.Palette().TextFaint }),
 		},
 	}
 }

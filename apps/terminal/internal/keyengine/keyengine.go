@@ -5,8 +5,8 @@ import (
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/motion"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
-	"github.com/nsgo-dev/weft-app/apps/terminal/internal/theme"
 	"github.com/nsgo-dev/weft-app/pkg/config"
 )
 
@@ -58,11 +58,13 @@ type HUD struct {
 
 func (h HUD) Render(cx *core.Scope) core.Node {
 	store := h.Store
-	return core.Show{
+	return core.Presence{
 		When: func() bool {
 			return len(store.PendingChord.Get()) > 0 || store.ActiveMode.Get() != ""
 		},
 		Then: func(cx *core.Scope) core.Node {
+			hudMotion := core.NewMotion(cx, &motion.ToastEnter)
+			hudMotion.Exit(motion.ToastExit)
 			return core.Dynamic(func(cx *core.Scope) core.Node {
 				prefix := store.PendingChord.Get()
 				mode := store.ActiveMode.Get()
@@ -124,21 +126,22 @@ func (h HUD) Render(cx *core.Scope) core.Node {
 				return core.View{
 					TestID: "key-hints-hud",
 					Style: core.Style{
-						Position:     core.Absolute,
-						Right:        core.Pt(14),
-						Bottom:       core.Pt(14),
-						ZIndex:       80,
-						MinWidth:     core.Pt(230),
-						MaxWidth:     core.Pt(320),
-						Padding:      core.All(10),
-						Gap:          6,
-						CornerRadius: 10,
-						Background:   p.ElevatedBG,
-						BorderWidth:  1,
-						BorderColor:  p.Accent,
-						Shadows: []core.BoxShadow{
-							{Color: theme.WithAlpha(core.RGB(0x000000), 0.38), Offset: core.Point{Y: 8}, Blur: 24},
-						},
+						Position:        core.Absolute,
+						Right:           core.Pt(16),
+						Bottom:          core.Pt(16),
+						ZIndex:          80,
+						MinWidth:        core.Pt(240),
+						MaxWidth:        core.Pt(330),
+						Padding:         core.All(12),
+						Gap:             7,
+						CornerRadius:    12,
+						BorderCurve:     core.BorderCurveContinuous,
+						Background:      p.GlassBG,
+						BackdropFilters: []core.Filter{core.Blur(24)},
+						BorderWidth:     1,
+						BorderColor:     p.PaneBorder,
+						Shadows:         motion.ModalShadows(p.Dark),
+						Animated:        hudMotion.Style(),
 					},
 					Children: []core.Node{
 						core.View{

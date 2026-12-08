@@ -7,6 +7,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
+	"github.com/nsgo-dev/weft-app/apps/terminal/internal/motion"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/theme"
 	"github.com/nsgo-dev/weft-app/pkg/protocol"
@@ -20,7 +21,7 @@ type Modal struct {
 // Render implements core.Node.
 func (m Modal) Render(cx *core.Scope) core.Node {
 	store := m.Store
-	return core.Show{
+	return core.Presence{
 		When: store.PairModalOpen.Get,
 		Then: func(cx *core.Scope) core.Node {
 			return m.renderOpen(cx)
@@ -34,6 +35,11 @@ func (m Modal) renderOpen(cx *core.Scope) core.Node {
 	cx.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways}, func() {
 		store.ClosePairModal()
 	})
+
+	scrimMotion := core.NewMotion(cx, &motion.ScrimEnter)
+	scrimMotion.Exit(motion.ScrimExit)
+	cardMotion := core.NewMotion(cx, &motion.ModalEnter)
+	cardMotion.Exit(motion.ModalExit)
 
 	return core.View{
 		TestID: "pair-overlay",
@@ -49,37 +55,41 @@ func (m Modal) renderOpen(cx *core.Scope) core.Node {
 			Padding:        core.All(20),
 		},
 		Children: []core.Node{
-			// Scrim
+			// Frosted animated scrim
 			core.View{
 				OnPress: func(core.PressEvent) { store.ClosePairModal() },
 				StyleFunc: func() core.Style {
 					return core.Style{
-						Position:   core.Absolute,
-						Left:       core.Pt(0),
-						Top:        core.Pt(0),
-						Right:      core.Pt(0),
-						Bottom:     core.Pt(0),
-						Background: store.Palette().ModalScrim,
+						Position:        core.Absolute,
+						Left:            core.Pt(0),
+						Top:             core.Pt(0),
+						Right:           core.Pt(0),
+						Bottom:          core.Pt(0),
+						Background:      store.Palette().ModalScrim,
+						BackdropFilters: []core.Filter{core.Blur(8)},
+						Animated:        scrimMotion.Style(),
 					}
 				},
 			},
-			// Modal dialog card
+			// Frosted glass modal card
 			core.View{
 				TestID: "pair-modal",
 				StyleFunc: func() core.Style {
 					p := store.Palette()
 					return core.Style{
-						Width:        core.Pct(100),
-						MaxWidth:     core.Pt(460),
-						MaxHeight:    core.Pt(640),
-						CornerRadius: 12,
-						Overflow:     core.Hidden,
-						Background:   p.ElevatedBG,
-						BorderWidth:  1,
-						BorderColor:  p.Border,
-						Shadows: []core.BoxShadow{
-							{Color: theme.WithAlpha(core.RGB(0x000000), 0.44), Offset: core.Point{Y: 16}, Blur: 40},
-						},
+						Width:           core.Pct(100),
+						MaxWidth:        core.Pt(450),
+						MaxHeight:       core.Pt(650),
+						CornerRadius:    16,
+						BorderCurve:     core.BorderCurveContinuous,
+						Overflow:        core.Hidden,
+						Background:      p.GlassBG,
+						BackdropFilters: []core.Filter{core.Blur(28)},
+						GlassEffect:     core.GlassRegular,
+						BorderWidth:     1,
+						BorderColor:     p.Border,
+						Shadows:         motion.ModalShadows(p.Dark),
+						Animated:        cardMotion.Style(),
 					}
 				},
 				Children: []core.Node{
@@ -344,11 +354,22 @@ func (m Modal) renderQRSession(cx *core.Scope, sess *protocol.PairingSession, p 
 			Gap:        12,
 		},
 		Children: []core.Node{
-			// Crisp scannable QR card
-			QRView{
-				Data:   sess.PairingURI,
-				Size:   200,
-				TestID: "pair-qr",
+			// Crisp scannable QR card with soft ambient lift
+			core.View{
+				Style: core.Style{
+					Padding:      core.All(4),
+					CornerRadius: 18,
+					BorderCurve:  core.BorderCurveContinuous,
+					Background:   core.RGB(0xffffff),
+					Shadows:      motion.ModalShadows(p.Dark),
+				},
+				Children: []core.Node{
+					QRView{
+						Data:   sess.PairingURI,
+						Size:   196,
+						TestID: "pair-qr",
+					},
+				},
 			},
 			// Verification code badge
 			core.View{
@@ -463,21 +484,14 @@ func (m Modal) renderQRSession(cx *core.Scope, sess *protocol.PairingSession, p 
 					},
 				},
 			},
-			// Waiting status line
+			// Live pulsing radar status line
 			core.View{
-				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 				Children: []core.Node{
-					core.View{
-						Style: core.Style{
-							Width:        core.Pt(6),
-							Height:       core.Pt(6),
-							CornerRadius: 3,
-							Background:   p.StatusWorking,
-						},
-					},
+					motion.PulseDot{Color: p.StatusWorking, Size: 7, Active: true},
 					core.Text{
 						Content: tr.WaitingForScan,
-						Style:   core.Style{FontSize: 11, Color: p.TextMuted},
+						Style:   core.Style{FontSize: 11.5, Color: p.TextMuted},
 					},
 				},
 			},
@@ -563,12 +577,32 @@ func (m Modal) renderPairedDevices(status *protocol.PairingStatus, p theme.Chrom
 							},
 						},
 					},
-					ui.Button{
-						TestID:  "pair-revoke-" + dev.DeviceID,
-						Text:    tr.RevokeDevice,
-						Variant: ui.ButtonDanger,
-						OnPress: func() {
+					core.View{
+						TestID: "pair-revoke-" + dev.DeviceID,
+						Label:  tr.RevokeDevice,
+						OnPress: func(core.PressEvent) {
 							store.RevokePairedDevice(dev.DeviceID)
+						},
+						Style: core.Style{
+							Height:         core.Pt(28),
+							Padding:        core.Symmetric(0, 11),
+							CornerRadius:   7,
+							BorderCurve:    core.BorderCurveContinuous,
+							AlignItems:     core.AlignCenter,
+							JustifyContent: core.JustifyCenter,
+							Background:     theme.WithAlpha(p.StatusError, 0.14),
+							BorderWidth:    1,
+							BorderColor:    theme.WithAlpha(p.StatusError, 0.36),
+							Cursor:         core.CursorPointer,
+							Transition:     motion.FastTransition,
+							Hover:          &core.Style{Background: theme.WithAlpha(p.StatusError, 0.24)},
+							Active:         motion.PressScale(),
+						},
+						Children: []core.Node{
+							core.Text{
+								Content: tr.RevokeDevice,
+								Style:   core.Style{FontSize: 11.5, FontWeight: ui.Semibold, Color: p.StatusError},
+							},
 						},
 					},
 				},

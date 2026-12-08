@@ -24,6 +24,7 @@ type Settings struct {
 	PaneHeaders                 string // "auto", "always", "never"
 	AutobalanceSplits           bool
 	CompactToolbar              bool
+	ShowStatusBar               bool
 
 	// Terminal
 	FontFamily          string
@@ -57,7 +58,7 @@ func DefaultSettings() Settings {
 	return Settings{
 		ColorScheme:   "dark",
 		LightTheme:    "GitHub Light Default",
-		DarkTheme:     "Catppuccin Mocha",
+		DarkTheme:     "GitHub Dark Default",
 		TintWithTheme: true,
 		Language:      i18n.LangAuto,
 
@@ -69,6 +70,7 @@ func DefaultSettings() Settings {
 		PaneHeaders:                 "auto",
 		AutobalanceSplits:           false,
 		CompactToolbar:              false,
+		ShowStatusBar:               true,
 
 		FontFamily:          "",
 		FontSize:            13,
@@ -104,20 +106,20 @@ func (s Settings) TerminalCursorStyle() terminal.CursorStyle {
 
 // PopularThemes lists curated Ghostty themes shown first in the Themes picker & Palette.
 var PopularThemes = []string{
+	"GitHub Dark Default",
+	"TokyoNight",
+	"TokyoNight Storm",
 	"Catppuccin Mocha",
 	"Catppuccin Macchiato",
 	"Catppuccin Frappe",
 	"Catppuccin Latte",
 	"Dracula",
 	"Nord",
-	"TokyoNight",
-	"TokyoNight Storm",
 	"Rose Pine",
 	"Rose Pine Dawn",
 	"Gruvbox Dark",
 	"Gruvbox Light",
 	"One Half Dark",
 	"Solarized Dark Higher Contrast",
-	"GitHub Dark Default",
 	"GitHub Light Default",
 }
