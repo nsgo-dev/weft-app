@@ -52,6 +52,10 @@ func (v View) Render(cx *core.Scope) core.Node {
 		adding.Set(false)
 	}
 
+	if !cx.Env().Desktop() {
+		return v.renderMobile(cx, query, adding, newTitle, newCmd, newTag, newAutoRun, saveNew)
+	}
+
 	return core.View{
 		TestID: "snippets-overlay",
 		Style: core.Style{
@@ -502,6 +506,328 @@ func miniActionBtn(p theme.ChromePalette, label string, onPress func(), primary 
 		},
 		Children: []core.Node{
 			core.Text{Content: label, Style: core.Style{FontSize: 11, FontWeight: ui.Semibold, Color: fg}},
+		},
+	}
+}
+
+// renderMobile renders a full-screen native iOS/Android Snippets manager with safe-area
+// navigation bar, inset-grouped touch rows, and one-tap Run/Insert actions.
+func (v View) renderMobile(
+	cx *core.Scope,
+	query *core.Signal[string],
+	adding *core.Signal[bool],
+	newTitle, newCmd, newTag *core.Signal[string],
+	newAutoRun *core.Signal[bool],
+	saveNew func(),
+) core.Node {
+	store := v.Store
+	return core.View{
+		TestID: "snippets-overlay",
+		StyleFunc: func() core.Style {
+			return core.Style{
+				Position:   core.Absolute,
+				Left:       core.Pt(0),
+				Top:        core.Pt(0),
+				Right:      core.Pt(0),
+				Bottom:     core.Pt(0),
+				ZIndex:     100,
+				Background: store.Palette().WindowBG,
+			}
+		},
+		Children: []core.Node{
+			core.View{
+				TestID: "snippets-modal",
+				Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Width: core.Pct(100)},
+				Children: []core.Node{
+					// Native mobile navigation bar
+					core.View{
+						StyleFunc: func() core.Style {
+							p := store.Palette()
+							sa := cx.Env().SafeArea()
+							return core.Style{
+								Direction:      core.Row,
+								AlignItems:     core.AlignCenter,
+								JustifyContent: core.JustifySpaceBetween,
+								Height:         core.Pt(50 + sa.Top),
+								Padding:        core.Edges{Top: sa.Top, Left: 8, Right: 10},
+								Background:     p.ToolbarBG,
+								Borders:        core.Edges{Bottom: 1},
+								BorderColors:   core.EdgeColors{Bottom: p.Hairline},
+								FlexShrink:     core.NoShrink,
+							}
+						},
+						Children: []core.Node{
+							core.View{
+								TestID: "snippets-close",
+								Label:  store.Strings().Close,
+								OnPress: func(core.PressEvent) {
+									cx.PlayHaptic(core.HapticLight)
+									store.SnippetsOpen.Set(false)
+								},
+								Style: core.Style{
+									Width:          core.Pt(44),
+									Height:         core.Pt(44),
+									CornerRadius:   10,
+									AlignItems:     core.AlignCenter,
+									JustifyContent: core.JustifyCenter,
+									Cursor:         core.CursorPointer,
+								},
+								Children: []core.Node{
+									ui.Icon(lucide.ChevronLeft, 22, func() core.Color { return store.Palette().Accent }),
+								},
+							},
+							ui.Textf(func() string { return store.Strings().Snippets }, 17, ui.Semibold, func() core.Color { return store.Palette().Text }),
+							core.View{
+								TestID: "snippets-add-toggle",
+								Label:  store.Strings().NewSnippet,
+								OnPress: func(core.PressEvent) {
+									cx.PlayHaptic(core.HapticLight)
+									adding.Update(func(v bool) bool { return !v })
+								},
+								StyleFunc: func() core.Style {
+									p := store.Palette()
+									return core.Style{
+										Width:          core.Pt(38),
+										Height:         core.Pt(38),
+										CornerRadius:   19,
+										AlignItems:     core.AlignCenter,
+										JustifyContent: core.JustifyCenter,
+										Background:     p.Accent,
+										Cursor:         core.CursorPointer,
+										Transition:     motion.FastTransition,
+										Active:         motion.PressScale(),
+									}
+								},
+								Children: []core.Node{
+									ui.Icon(lucide.Plus, 19, func() core.Color { return store.Palette().OnAccent }),
+								},
+							},
+						},
+					},
+					// Mobile search input
+					core.View{
+						StyleFunc: func() core.Style {
+							p := store.Palette()
+							return core.Style{
+								Padding:      core.Symmetric(10, 16),
+								Background:   p.WindowBG,
+								FlexShrink:   core.NoShrink,
+							}
+						},
+						Children: []core.Node{
+							core.View{
+								StyleFunc: func() core.Style {
+									p := store.Palette()
+									return core.Style{
+										Direction:    core.Row,
+										AlignItems:   core.AlignCenter,
+										Gap:          8,
+										Height:       core.Pt(42),
+										Padding:      core.Symmetric(0, 12),
+										CornerRadius: 12,
+										Background:   p.SurfaceBG,
+										BorderWidth:  1,
+										BorderColor:  p.Hairline,
+									}
+								},
+								Children: []core.Node{
+									ui.Icon(lucide.Search, 16, func() core.Color { return store.Palette().TextFaint }),
+									core.Input{
+										TestID:      "snippets-search",
+										Placeholder: store.Strings().SearchSnippets,
+										Value:       query.Get,
+										OnChange:    query.Set,
+										Style:       core.Style{FlexGrow: 1, Height: core.Pt(36), FontSize: 15},
+										StyleFunc: func() core.Style {
+											p := store.Palette()
+											return core.Style{Color: p.Text, PlaceholderColor: p.TextFaint}
+										},
+									},
+								},
+							},
+						},
+					},
+					// Optional mobile "New Snippet" composer
+					core.Show{
+						When: adding.Get,
+						Then: func(cx *core.Scope) core.Node {
+							return core.Dynamic(func(cx *core.Scope) core.Node {
+								p := store.Palette()
+								tr := store.Strings()
+								return core.View{
+									TestID: "snippets-new-form",
+									Style: core.Style{
+										Margin:       core.Edges{Left: 16, Right: 16, Bottom: 10},
+										Padding:      core.All(14),
+										Gap:          10,
+										CornerRadius: 14,
+										Background:   p.SurfaceBG,
+										BorderWidth:  1,
+										BorderColor:  p.Hairline,
+										FlexShrink:   core.NoShrink,
+									},
+									Children: []core.Node{
+										snippetField(p, "snippet-new-title", tr.SnippetTitle, newTitle.Get, newTitle.Set, saveNew, 1),
+										snippetField(p, "snippet-new-cmd", tr.SnippetCommand, newCmd.Get, newCmd.Set, saveNew, 1),
+										core.View{
+											TestID: "snippet-save-btn",
+											OnPress: func(core.PressEvent) {
+												cx.PlayHaptic(core.HapticMedium)
+												saveNew()
+											},
+											Style: core.Style{
+												Height:         core.Pt(44),
+												CornerRadius:   12,
+												AlignItems:     core.AlignCenter,
+												JustifyContent: core.JustifyCenter,
+												Background:     p.Accent,
+												Cursor:         core.CursorPointer,
+											},
+											Children: []core.Node{
+												core.Text{Content: tr.SaveSnippet, Style: core.Style{FontSize: 15, FontWeight: ui.Semibold, Color: p.OnAccent}},
+											},
+										},
+									},
+								}
+							})
+						},
+					},
+					// Inset-grouped snippet list
+					core.Scroll{
+						StyleFunc: func() core.Style {
+							sa := cx.Env().SafeArea()
+							return core.Style{
+								FlexGrow:   1,
+								FlexShrink: core.Shrink(1),
+								MinHeight:  core.Pt(0),
+								Padding:    core.Edges{Top: 4, Left: 16, Right: 16, Bottom: sa.Bottom + 24},
+							}
+						},
+						Children: []core.Node{
+							core.Dynamic(func(cx *core.Scope) core.Node {
+								q := strings.ToLower(strings.TrimSpace(query.Get()))
+								all := store.Snippets.Get()
+								p := store.Palette()
+								tr := store.Strings()
+
+								var filtered []state.Snippet
+								for _, sn := range all {
+									if q != "" &&
+										!strings.Contains(strings.ToLower(sn.Title), q) &&
+										!strings.Contains(strings.ToLower(sn.Command), q) &&
+										!strings.Contains(strings.ToLower(sn.Tag), q) {
+										continue
+									}
+									filtered = append(filtered, sn)
+								}
+								if len(filtered) == 0 {
+									return core.View{
+										Style: core.Style{Padding: core.All(32), AlignItems: core.AlignCenter},
+										Children: []core.Node{
+											core.Text{Content: tr.NoSnippets, Style: core.Style{FontSize: 14, Color: p.TextFaint}},
+										},
+									}
+								}
+								rows := make([]core.Node, 0, len(filtered))
+								for i, sn := range filtered {
+									i, sn := i, sn
+									rs := core.Style{
+										Padding:    core.Symmetric(12, 14),
+										Gap:        6,
+										Cursor:     core.CursorPointer,
+										Transition: motion.FastTransition,
+										Active:     &core.Style{Background: p.HoverBG},
+									}
+									if i < len(filtered)-1 {
+										rs.Borders = core.Edges{Bottom: 1}
+										rs.BorderColors = core.EdgeColors{Bottom: p.Hairline}
+									}
+									rows = append(rows, core.View{
+										TestID: fmt.Sprintf("snippet-row-%d", i),
+										OnPress: func(core.PressEvent) {
+											cx.PlayHaptic(core.HapticMedium)
+											store.SnippetsOpen.Set(false)
+											store.RunSnippet(sn, false)
+										},
+										Style: rs,
+										Children: []core.Node{
+											core.View{
+												Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: 8},
+												Children: []core.Node{
+													core.Text{
+														Content:  sn.Title,
+														MaxLines: 1,
+														Style:    core.Style{FontSize: 15, FontWeight: ui.Medium, Color: p.Text, FlexGrow: 1, MinWidth: core.Pt(0)},
+													},
+													core.View{
+														Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, FlexShrink: core.NoShrink},
+														Children: []core.Node{
+															core.View{
+																OnPress: func(core.PressEvent) {
+																	cx.PlayHaptic(core.HapticLight)
+																	store.SnippetsOpen.Set(false)
+																	store.RunSnippet(sn, true)
+																},
+																Style: core.Style{
+																	Height:         core.Pt(30),
+																	Padding:        core.Symmetric(0, 10),
+																	CornerRadius:   8,
+																	AlignItems:     core.AlignCenter,
+																	JustifyContent: core.JustifyCenter,
+																	Background:     p.InputBG,
+																	BorderWidth:    1,
+																	BorderColor:    p.Hairline,
+																},
+																Children: []core.Node{
+																	core.Text{Content: tr.InsertCmd, Style: core.Style{FontSize: 12, FontWeight: ui.Medium, Color: p.Text}},
+																},
+															},
+															core.View{
+																OnPress: func(core.PressEvent) {
+																	cx.PlayHaptic(core.HapticMedium)
+																	store.SnippetsOpen.Set(false)
+																	store.RunSnippet(sn, false)
+																},
+																Style: core.Style{
+																	Height:         core.Pt(30),
+																	Padding:        core.Symmetric(0, 12),
+																	CornerRadius:   8,
+																	AlignItems:     core.AlignCenter,
+																	JustifyContent: core.JustifyCenter,
+																	Background:     p.AccentSoft,
+																},
+																Children: []core.Node{
+																	core.Text{Content: tr.RunNow, Style: core.Style{FontSize: 12, FontWeight: ui.Semibold, Color: p.Accent}},
+																},
+															},
+														},
+													},
+												},
+											},
+											core.Text{
+												Content:  sn.Command,
+												MaxLines: 2,
+												Style:    core.Style{FontSize: 12.5, FontFamily: ui.Mono, Color: p.TextMuted},
+											},
+										},
+									})
+								}
+								return core.View{
+									Style: core.Style{
+										CornerRadius: 14,
+										BorderCurve:  core.BorderCurveContinuous,
+										Overflow:     core.Hidden,
+										Background:   p.SurfaceBG,
+										BorderWidth:  1,
+										BorderColor:  p.Hairline,
+									},
+									Children: rows,
+								}
+							}),
+						},
+					},
+				},
+			},
 		},
 	}
 }

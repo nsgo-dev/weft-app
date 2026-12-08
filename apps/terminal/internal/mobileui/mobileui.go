@@ -76,269 +76,337 @@ func (v View) Render(cx *core.Scope) core.Node {
 
 func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 	store := v.Store
-	return core.Dynamic(func(cx *core.Scope) core.Node {
+
+	// Memoize only the active block ID so high-frequency StatusRev/OnSizeChange updates
+	// never tear down or remount the live terminal view or drop mobile keyboard focus.
+	activeBlockID := core.NewMemo(cx, func() string {
 		store.Rev.Get()
-		store.StatusRev.Get()
-		p := store.Palette()
-		tr := store.Strings()
-		sess := store.ActiveSession()
-		win := store.ActiveWindow()
-		blk := store.ActiveBlock()
-
-		title := tr.AppName
-		if sess != nil {
-			title = sess.Label
-			if win != nil && win.Label != "" {
-				title += " · " + win.Label
-			}
+		if blk := store.ActiveBlock(); blk != nil {
+			return blk.BlockID
 		}
+		return ""
+	})
 
-		var panes []string
-		if win != nil && win.Layout != nil {
-			for _, layer := range win.Layout.AllLayers() {
-				if layer.Minimized || layer.Tree == nil {
-					continue
+	return core.View{
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0)},
+		Children: []core.Node{
+			// Reactive topbar + multi-pane switcher pills
+			core.Dynamic(func(cx *core.Scope) core.Node {
+				store.Rev.Get()
+				store.StatusRev.Get()
+				p := store.Palette()
+				tr := store.Strings()
+				sess := store.ActiveSession()
+				win := store.ActiveWindow()
+				blk := store.ActiveBlock()
+
+				title := tr.AppName
+				if sess != nil {
+					title = sess.Label
+					if win != nil && win.Label != "" {
+						title += " · " + win.Label
+					}
 				}
-				panes = append(panes, layer.Tree.BlockOrder()...)
-			}
-		}
 
-		remote := store.IsRemoteConnected()
-		dotColor := p.TextFaint
-		if remote {
-			dotColor = p.StatusDone
-		} else if store.ConnectionStatus.Get() == "connecting" {
-			dotColor = p.StatusBlocked
-		}
-
-		var headerRight []core.Node
-		if blk != nil && blk.Status.State != "" && blk.Status.State != protocol.ProgramStateIdle {
-			sc := p.StatusColor(blk.Status.State)
-			headerRight = append(headerRight, core.View{
-				TestID: "mobile-terminal-status-" + blk.Status.State,
-				Style: core.Style{
-					Padding:      core.Symmetric(3, 8),
-					CornerRadius: 10,
-					Background:   theme.WithAlpha(sc, 0.16),
-					BorderWidth:  1,
-					BorderColor:  theme.WithAlpha(sc, 0.35),
-					FlexShrink:   core.NoShrink,
-				},
-				Children: []core.Node{
-					core.Text{
-						Content: shortStatusName(store, blk.Status.State),
-						Style:   core.Style{FontSize: 10.5, FontWeight: ui.Bold, Color: sc},
-					},
-				},
-			})
-		}
-
-		// Keyboard-aware topbar action: dismiss keyboard while typing, quick settings otherwise
-		headerRight = append(headerRight, core.Show{
-			When: func() bool { return cx.Env().KeyboardHeight() > 0 },
-			Then: func(cx *core.Scope) core.Node {
-				return core.View{
-					TestID: "mobile-dismiss-keyboard",
-					Label:  tr.Close,
-					OnPress: func(core.PressEvent) {
-						cx.PlayHaptic(core.HapticLight)
-						cx.DismissKeyboard()
-					},
-					Style: core.Style{
-						Width:          core.Pt(36),
-						Height:         core.Pt(34),
-						CornerRadius:   10,
-						BorderCurve:    core.BorderCurveContinuous,
-						AlignItems:     core.AlignCenter,
-						JustifyContent: core.JustifyCenter,
-						Background:     p.SurfaceBG,
-						BorderWidth:    1,
-						BorderColor:    p.Hairline,
-						Cursor:         core.CursorPointer,
-						Transition:     motion.FastTransition,
-						Active:         motion.PressScale(),
-					},
-					Children: []core.Node{
-						ui.Icon(lucide.KeyboardOff, 16, ui.Fixed(p.Text)),
-					},
+				var panes []string
+				if win != nil && win.Layout != nil {
+					for _, layer := range win.Layout.AllLayers() {
+						if layer.Minimized || layer.Tree == nil {
+							continue
+						}
+						panes = append(panes, layer.Tree.BlockOrder()...)
+					}
 				}
-			},
-			Else: func(cx *core.Scope) core.Node {
-				return core.View{
-					TestID: "mobile-terminal-settings",
-					Label:  tr.Settings,
-					OnPress: func(core.PressEvent) {
-						cx.PlayHaptic(core.HapticLight)
-						store.Dispatch("client.settings", nil)
-					},
-					Style: core.Style{
-						Width:          core.Pt(36),
-						Height:         core.Pt(34),
-						CornerRadius:   10,
-						BorderCurve:    core.BorderCurveContinuous,
-						AlignItems:     core.AlignCenter,
-						JustifyContent: core.JustifyCenter,
-						Cursor:         core.CursorPointer,
-						Transition:     motion.FastTransition,
-						Active:         motion.PressScale(),
-					},
-					Children: []core.Node{
-						ui.Icon(lucide.Settings, 17, ui.Fixed(p.TextMuted)),
-					},
-				}
-			},
-		})
 
-		// Compact mobile terminal top bar extending behind the status bar / Dynamic Island
-		sa := cx.Env().SafeArea()
-		topBar := core.View{
-			TestID: "mobile-terminal-topbar",
-			Style: core.Style{
-				Direction:      core.Row,
-				AlignItems:     core.AlignCenter,
-				JustifyContent: core.JustifySpaceBetween,
-				Height:         core.Pt(46 + sa.Top),
-				Padding:        core.Edges{Top: sa.Top, Left: 12, Right: 12},
-				Gap:            8,
-				Background:     p.ToolbarBG,
-				Borders:        core.Edges{Bottom: 1},
-				BorderColors:   core.EdgeColors{Bottom: p.Hairline},
-				FlexShrink:     core.NoShrink,
-			},
-			Children: []core.Node{
-				// Tappable session/tab switcher capsule
-				core.View{
-					TestID: "mobile-terminal-session-pill",
-					OnPress: func(core.PressEvent) {
-						cx.PlayHaptic(core.HapticSelection)
-						cx.DismissKeyboard()
-						store.MobileTab.Set("sessions")
-					},
-					Style: core.Style{
-						Direction:    core.Row,
-						AlignItems:   core.AlignCenter,
-						Gap:          7,
-						Height:       core.Pt(34),
-						Padding:      core.Symmetric(0, 10),
-						CornerRadius: 17,
-						Background:   p.SurfaceBG,
-						BorderWidth:  1,
-						BorderColor:  p.Hairline,
-						FlexShrink:   core.Shrink(1),
-						MinWidth:     core.Pt(0),
-						Cursor:       core.CursorPointer,
-						Transition:   motion.FastTransition,
-						Active:       motion.PressScale(),
-					},
-					Children: []core.Node{
-						motion.PulseDot{Color: dotColor, Size: 7.5, Active: store.ConnectionStatus.Get() == "connecting"},
-						core.Text{
-							Content:  title,
-							MaxLines: 1,
-							Style:    core.Style{FontSize: 13.5, FontWeight: ui.Semibold, Color: p.Text},
+				remote := store.IsRemoteConnected()
+				dotColor := p.TextFaint
+				if remote {
+					dotColor = p.StatusDone
+				} else if store.ConnectionStatus.Get() == "connecting" {
+					dotColor = p.StatusBlocked
+				}
+
+				var headerRight []core.Node
+				if blk != nil && blk.Status.State != "" && blk.Status.State != protocol.ProgramStateIdle {
+					sc := p.StatusColor(blk.Status.State)
+					headerRight = append(headerRight, core.View{
+						TestID: "mobile-terminal-status-" + blk.Status.State,
+						Style: core.Style{
+							Padding:      core.Symmetric(3, 8),
+							CornerRadius: 10,
+							Background:   theme.WithAlpha(sc, 0.16),
+							BorderWidth:  1,
+							BorderColor:  theme.WithAlpha(sc, 0.35),
+							FlexShrink:   core.NoShrink,
 						},
-						ui.Icon(lucide.ChevronDown, 13, ui.Fixed(p.TextFaint)),
-					},
-				},
-				core.View{
-					Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, FlexShrink: core.NoShrink},
-					Children: headerRight,
-				},
-			},
-		}
-
-		children := []core.Node{topBar}
-
-		// Horizontal one-thumb split pane switcher when active tab has multiple panes
-		if len(panes) > 1 && blk != nil {
-			var pills []core.Node
-			for i, bid := range panes {
-				bid := bid
-				isCur := bid == blk.BlockID
-				label := fmt.Sprintf("Pane %d", i+1)
-				if b := store.Blocks[bid]; b != nil && b.Title != "" {
-					label = b.Title
-				}
-				bg := p.SurfaceBG
-				fg := p.TextMuted
-				border := p.Hairline
-				if isCur {
-					bg = p.AccentSoft
-					fg = p.Accent
-					border = p.Accent
-				}
-				pills = append(pills, core.View{
-					TestID: fmt.Sprintf("mobile-pane-pill-%d", i),
-					OnPress: func(core.PressEvent) {
-						cx.PlayHaptic(core.HapticSelection)
-						store.FocusBlock(bid)
-					},
-					Style: core.Style{
-						Height:         core.Pt(32),
-						Padding:        core.Symmetric(0, 12),
-						Margin:         core.Edges{Right: 8},
-						CornerRadius:   16,
-						AlignItems:     core.AlignCenter,
-						JustifyContent: core.JustifyCenter,
-						Background:     bg,
-						BorderWidth:    1,
-						BorderColor:    border,
-						FlexShrink:     core.NoShrink,
-						Cursor:         core.CursorPointer,
-					},
-					Children: []core.Node{
-						core.Text{
-							Content:  label,
-							MaxLines: 1,
-							Style:    core.Style{FontSize: 12, FontWeight: ui.Medium, Color: fg},
+						Children: []core.Node{
+							core.Text{
+								Content: shortStatusName(store, blk.Status.State),
+								Style:   core.Style{FontSize: 10.5, FontWeight: ui.Bold, Color: sc},
+							},
 						},
+					})
+				}
+
+				// Quick mobile power actions: Snippets & Quick-Select URL/SHA extractor
+				headerRight = append(headerRight,
+					core.View{
+						TestID: "mobile-terminal-snippets",
+						Label:  tr.Snippets,
+						OnPress: func(core.PressEvent) {
+							cx.PlayHaptic(core.HapticLight)
+							cx.DismissKeyboard()
+							store.Dispatch("client.snippets.toggle", nil)
+						},
+						Style: core.Style{
+							Width:          core.Pt(34),
+							Height:         core.Pt(34),
+							CornerRadius:   10,
+							BorderCurve:    core.BorderCurveContinuous,
+							AlignItems:     core.AlignCenter,
+							JustifyContent: core.JustifyCenter,
+							Cursor:         core.CursorPointer,
+							Transition:     motion.FastTransition,
+							Active:         motion.PressScale(),
+						},
+						Children: []core.Node{
+							ui.Icon(lucide.Bookmark, 16, ui.Fixed(p.TextMuted)),
+						},
+					},
+					core.View{
+						TestID: "mobile-terminal-quickselect",
+						Label:  tr.QuickSelect,
+						OnPress: func(core.PressEvent) {
+							cx.PlayHaptic(core.HapticLight)
+							cx.DismissKeyboard()
+							store.Dispatch("client.quick_select.toggle", nil)
+						},
+						Style: core.Style{
+							Width:          core.Pt(34),
+							Height:         core.Pt(34),
+							CornerRadius:   10,
+							BorderCurve:    core.BorderCurveContinuous,
+							AlignItems:     core.AlignCenter,
+							JustifyContent: core.JustifyCenter,
+							Cursor:         core.CursorPointer,
+							Transition:     motion.FastTransition,
+							Active:         motion.PressScale(),
+						},
+						Children: []core.Node{
+							ui.Icon(lucide.Link, 16, ui.Fixed(p.TextMuted)),
+						},
+					},
+				)
+
+				// Keyboard-aware topbar action: dismiss keyboard while typing, quick settings otherwise
+				headerRight = append(headerRight, core.Show{
+					When: func() bool { return cx.Env().KeyboardHeight() > 0 },
+					Then: func(cx *core.Scope) core.Node {
+						return core.View{
+							TestID: "mobile-dismiss-keyboard",
+							Label:  tr.Close,
+							OnPress: func(core.PressEvent) {
+								cx.PlayHaptic(core.HapticLight)
+								cx.DismissKeyboard()
+							},
+							Style: core.Style{
+								Width:          core.Pt(36),
+								Height:         core.Pt(34),
+								CornerRadius:   10,
+								BorderCurve:    core.BorderCurveContinuous,
+								AlignItems:     core.AlignCenter,
+								JustifyContent: core.JustifyCenter,
+								Background:     p.SurfaceBG,
+								BorderWidth:    1,
+								BorderColor:    p.Hairline,
+								Cursor:         core.CursorPointer,
+								Transition:     motion.FastTransition,
+								Active:         motion.PressScale(),
+							},
+							Children: []core.Node{
+								ui.Icon(lucide.KeyboardOff, 16, ui.Fixed(p.Text)),
+							},
+						}
+					},
+					Else: func(cx *core.Scope) core.Node {
+						return core.View{
+							TestID: "mobile-terminal-settings",
+							Label:  tr.Settings,
+							OnPress: func(core.PressEvent) {
+								cx.PlayHaptic(core.HapticLight)
+								store.Dispatch("client.settings", nil)
+							},
+							Style: core.Style{
+								Width:          core.Pt(36),
+								Height:         core.Pt(34),
+								CornerRadius:   10,
+								BorderCurve:    core.BorderCurveContinuous,
+								AlignItems:     core.AlignCenter,
+								JustifyContent: core.JustifyCenter,
+								Cursor:         core.CursorPointer,
+								Transition:     motion.FastTransition,
+								Active:         motion.PressScale(),
+							},
+							Children: []core.Node{
+								ui.Icon(lucide.Settings, 17, ui.Fixed(p.TextMuted)),
+							},
+						}
 					},
 				})
-			}
-			children = append(children, core.Scroll{
-				Horizontal:    true,
-				HideIndicator: true,
-				Style: core.Style{
-					Height:       core.Pt(44),
-					Padding:      core.Symmetric(6, 12),
-					Background:   p.SidebarBG,
-					Borders:      core.Edges{Bottom: 1},
-					BorderColors: core.EdgeColors{Bottom: p.Hairline},
-					FlexShrink:   core.NoShrink,
-				},
-				Children: []core.Node{
-					core.View{
-						Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter},
-						Children: pills,
+
+				// Compact mobile terminal top bar extending behind the status bar / Dynamic Island
+				sa := cx.Env().SafeArea()
+				topBar := core.View{
+					TestID: "mobile-terminal-topbar",
+					Style: core.Style{
+						Direction:      core.Row,
+						AlignItems:     core.AlignCenter,
+						JustifyContent: core.JustifySpaceBetween,
+						Height:         core.Pt(46 + sa.Top),
+						Padding:        core.Edges{Top: sa.Top, Left: 12, Right: 12},
+						Gap:            8,
+						Background:     p.ToolbarBG,
+						Borders:        core.Edges{Bottom: 1},
+						BorderColors:   core.EdgeColors{Bottom: p.Hairline},
+						FlexShrink:     core.NoShrink,
 					},
-				},
-			})
-		}
+					Children: []core.Node{
+						// Tappable session/tab switcher capsule
+						core.View{
+							TestID: "mobile-terminal-session-pill",
+							OnPress: func(core.PressEvent) {
+								cx.PlayHaptic(core.HapticSelection)
+								cx.DismissKeyboard()
+								store.MobileTab.Set("sessions")
+							},
+							Style: core.Style{
+								Direction:    core.Row,
+								AlignItems:   core.AlignCenter,
+								Gap:          7,
+								Height:       core.Pt(34),
+								Padding:      core.Symmetric(0, 10),
+								CornerRadius: 17,
+								Background:   p.SurfaceBG,
+								BorderWidth:  1,
+								BorderColor:  p.Hairline,
+								FlexShrink:   core.Shrink(1),
+								MinWidth:     core.Pt(0),
+								Cursor:       core.CursorPointer,
+								Transition:   motion.FastTransition,
+								Active:       motion.PressScale(),
+							},
+							Children: []core.Node{
+								motion.PulseDot{Color: dotColor, Size: 7.5, Active: store.ConnectionStatus.Get() == "connecting"},
+								core.Text{
+									Content:  title,
+									MaxLines: 1,
+									Style:    core.Style{FontSize: 13.5, FontWeight: ui.Semibold, Color: p.Text},
+								},
+								ui.Icon(lucide.ChevronDown, 13, ui.Fixed(p.TextFaint)),
+							},
+						},
+						core.View{
+							Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, FlexShrink: core.NoShrink},
+							Children: headerRight,
+						},
+					},
+				}
 
-		// Full-bleed active terminal pane (includes NSGo ui/terminal Touch Key Bar)
-		if blk != nil {
-			children = append(children, pane.View{
-				Store:      store,
-				BlockID:    blk.BlockID,
-				ShowHeader: false,
-				IsFocused:  true,
-				MultiPane:  len(panes) > 1,
-				TestID:     "mobile-terminal-pane",
-			})
-		} else {
-			children = append(children, core.View{
-				Style: core.Style{FlexGrow: 1, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
-				Children: []core.Node{
-					core.Text{Content: tr.NoPanes, Style: core.Style{FontSize: 14, Color: p.TextMuted}},
-				},
-			})
-		}
+				chrome := []core.Node{topBar}
 
-		return core.View{
-			Style:    core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0)},
-			Children: children,
-		}
-	})
+				// Horizontal one-thumb split pane switcher when active tab has multiple panes
+				if len(panes) > 1 && blk != nil {
+					var pills []core.Node
+					for i, bid := range panes {
+						bid := bid
+						isCur := bid == blk.BlockID
+						label := fmt.Sprintf("Pane %d", i+1)
+						if b := store.Blocks[bid]; b != nil && b.Title != "" {
+							label = b.Title
+						}
+						bg := p.SurfaceBG
+						fg := p.TextMuted
+						border := p.Hairline
+						if isCur {
+							bg = p.AccentSoft
+							fg = p.Accent
+							border = p.Accent
+						}
+						pills = append(pills, core.View{
+							TestID: fmt.Sprintf("mobile-pane-pill-%d", i),
+							OnPress: func(core.PressEvent) {
+								cx.PlayHaptic(core.HapticSelection)
+								store.FocusBlock(bid)
+							},
+							Style: core.Style{
+								Height:         core.Pt(32),
+								Padding:        core.Symmetric(0, 12),
+								Margin:         core.Edges{Right: 8},
+								CornerRadius:   16,
+								AlignItems:     core.AlignCenter,
+								JustifyContent: core.JustifyCenter,
+								Background:     bg,
+								BorderWidth:    1,
+								BorderColor:    border,
+								FlexShrink:     core.NoShrink,
+								Cursor:         core.CursorPointer,
+							},
+							Children: []core.Node{
+								core.Text{
+									Content:  label,
+									MaxLines: 1,
+									Style:    core.Style{FontSize: 12, FontWeight: ui.Medium, Color: fg},
+								},
+							},
+						})
+					}
+					chrome = append(chrome, core.Scroll{
+						Horizontal:    true,
+						HideIndicator: true,
+						Style: core.Style{
+							Height:       core.Pt(44),
+							Padding:      core.Symmetric(6, 12),
+							Background:   p.SidebarBG,
+							Borders:      core.Edges{Bottom: 1},
+							BorderColors: core.EdgeColors{Bottom: p.Hairline},
+							FlexShrink:   core.NoShrink,
+						},
+						Children: []core.Node{
+							core.View{
+								Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter},
+								Children: pills,
+							},
+						},
+					})
+				}
+
+				return core.View{
+					Style:    core.Style{FlexShrink: core.NoShrink},
+					Children: chrome,
+				}
+			}),
+			// Persistent terminal pane slot — only switches when activeBlockID changes
+			core.Dynamic(func(cx *core.Scope) core.Node {
+				bid := activeBlockID.Get()
+				if bid == "" || store.Blocks[bid] == nil {
+					p := store.Palette()
+					return core.View{
+						Style: core.Style{FlexGrow: 1, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+						Children: []core.Node{
+							core.Text{Content: store.Strings().NoPanes, Style: core.Style{FontSize: 14, Color: p.TextMuted}},
+						},
+					}
+				}
+				return pane.View{
+					Store:      store,
+					BlockID:    bid,
+					ShowHeader: false,
+					IsFocused:  true,
+					TestID:     "mobile-terminal-pane",
+				}
+			}),
+		},
+	}
 }
 
 func (v View) renderSessionsTab(cx *core.Scope) core.Node {
@@ -416,6 +484,28 @@ func (v View) renderSessionsTab(cx *core.Scope) core.Node {
 								Content: fmt.Sprintf("%d", paneCount),
 								Style:   core.Style{FontSize: 11, FontWeight: ui.Medium, Color: p.TextMuted, FontVariant: core.FontTabularNums},
 							},
+						},
+					})
+				}
+				if len(sess.Windows) > 1 {
+					rightNodes = append(rightNodes, core.View{
+						TestID: fmt.Sprintf("mobile-session-%d-tab-%d-close", sIdx, wIdx),
+						Label:  tr.Close,
+						OnPress: func(core.PressEvent) {
+							cx.PlayHaptic(core.HapticLight)
+							store.SelectWindow(sess.SessionID, w.WindowID)
+							store.Dispatch("client.tab.close", map[string]any{"window_id": w.WindowID})
+						},
+						Style: core.Style{
+							Width:          core.Pt(32),
+							Height:         core.Pt(32),
+							CornerRadius:   8,
+							AlignItems:     core.AlignCenter,
+							JustifyContent: core.JustifyCenter,
+							Cursor:         core.CursorPointer,
+						},
+						Children: []core.Node{
+							ui.Icon(lucide.X, 15, ui.Fixed(p.TextFaint)),
 						},
 					})
 				}

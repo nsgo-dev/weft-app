@@ -157,6 +157,12 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 			return desktop.IsAvailable(cx) && cx.Env().OS() == core.OSMacOS
 		}
 
+		// Interactive docked sidebar edge drag-to-resize state (180..380pt, double-click resets to 224pt).
+		sidebarDragging := core.NewSignal(cx, false)
+		var dragStartX core.Points
+		var dragStartW float64
+		var lastResizeTapAt time.Time
+
 		return core.View{
 			TestID: "weft-root",
 			StyleFunc: func() core.Style {
@@ -194,6 +200,19 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 					},
 					Else: func(cx *core.Scope) core.Node {
 						return core.View{
+							OnMouseMove: func(ev core.MouseEvent) {
+								if !sidebarDragging.Get() {
+									return
+								}
+								nextW := dragStartW + float64(ev.PagePosition.X-dragStartX)
+								store.SetSidebarWidth(nextW, false)
+							},
+							OnPressUp: func(core.PressEvent) {
+								if sidebarDragging.Get() {
+									sidebarDragging.Set(false)
+									store.SetSidebarWidth(store.SidebarWidth.Get(), true)
+								}
+							},
 							Style: core.Style{
 								Direction:  core.Row,
 								FlexGrow:   1,
@@ -289,6 +308,52 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 											},
 										},
 										statusbar.View{Store: store},
+										// Docked sidebar drag-to-resize handle along the left edge of the terminal canvas
+										core.Show{
+											When: func() bool { return sidebarReveal.Get() > 0.95 },
+											Then: func(cx *core.Scope) core.Node {
+												return core.View{
+													TestID: "sidebar-resize-handle",
+													OnPressDown: func(ev core.PressEvent) {
+														now := time.Now()
+														if now.Sub(lastResizeTapAt) < 350*time.Millisecond {
+															lastResizeTapAt = time.Time{}
+															store.SetSidebarWidth(state.DefaultSidebarWidth, true)
+															return
+														}
+														lastResizeTapAt = now
+														dragStartX = ev.PagePosition.X
+														dragStartW = store.SidebarWidth.Get()
+														sidebarDragging.Set(true)
+													},
+													OnPressUp: func(core.PressEvent) {
+														if sidebarDragging.Get() {
+															sidebarDragging.Set(false)
+															store.SetSidebarWidth(store.SidebarWidth.Get(), true)
+														}
+													},
+													StyleFunc: func() core.Style {
+														p := store.Palette()
+														bg := core.RGBA(0, 0)
+														if sidebarDragging.Get() {
+															bg = p.Accent
+														}
+														return core.Style{
+															Position:   core.Absolute,
+															Left:       core.Pt(-2),
+															Top:        core.Pt(0),
+															Bottom:     core.Pt(0),
+															Width:      core.Pt(5),
+															ZIndex:     25,
+															Cursor:     core.CursorColResize,
+															Background: bg,
+															Transition: motion.FastTransition,
+															Hover:      &core.Style{Background: p.PaneBorder},
+														}
+													},
+												}
+											},
+										},
 										// Subtle top window-drag strip over full-bleed canvas
 										core.View{
 											Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOn},

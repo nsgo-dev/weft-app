@@ -183,6 +183,7 @@ type Store struct {
 	matcher           *config.Matcher
 	persistedHosts    *core.Persisted[[]SavedPairedHost]
 	persistedSnippets *core.Persisted[[]Snippet]
+	persistedSettings *core.Persisted[PersistedSettings]
 	paletteMemo       *core.Memo[theme.ChromePalette]
 	stringsMemo       *core.Memo[i18n.Strings]
 	pairCancel        context.CancelFunc
@@ -203,6 +204,14 @@ func NewStore(cx *core.Scope, opts Options) *Store {
 		savedSnippets = DefaultSnippets()
 	}
 
+	initSettings := DefaultSettings()
+	initSidebarWidth := DefaultSidebarWidth
+	var persistedSettings *core.Persisted[PersistedSettings]
+	if !opts.DemoMode {
+		persistedSettings = core.NewPersisted[PersistedSettings](cx, "weft.settings", DefaultPersistedSettings(), core.PersistOptions{Version: 1})
+		initSettings, initSidebarWidth = ApplyPersisted(persistedSettings.GetUntracked())
+	}
+
 	s := &Store{
 		cx:                cx,
 		opts:              opts,
@@ -211,7 +220,7 @@ func NewStore(cx *core.Scope, opts Options) *Store {
 		KeymapRev:         core.NewSignal(cx, uint64(0)),
 		ActiveSessionID:   core.NewSignal(cx, ""),
 		SidebarOpen:       core.NewSignal(cx, true),
-		SidebarWidth:      core.NewSignal(cx, 224.0),
+		SidebarWidth:      core.NewSignal(cx, initSidebarWidth),
 		SidebarTab:        core.NewSignal(cx, SidebarSessions),
 		ActivitySort:      core.NewSignal(cx, ActivityBySession),
 		SidebarFilter:     core.NewSignal(cx, ""),
@@ -222,19 +231,19 @@ func NewStore(cx *core.Scope, opts Options) *Store {
 		PendingChord:      core.NewSignalFunc[[]string](cx, nil, nil),
 		KeyHints:          core.NewSignalFunc[[]config.KeyHint](cx, nil, nil),
 		ToastMessage:      core.NewSignal(cx, ""),
-		Settings:          core.NewSignalFunc(cx, DefaultSettings(), nil),
+		Settings:          core.NewSignalFunc(cx, initSettings, nil),
 		ConnectedHostID:   core.NewSignal(cx, "local"),
 		ConnectedHostName: core.NewSignal(cx, "Local"),
 		ConnectionStatus:  core.NewSignal(cx, "connected"),
 
-		PairModalOpen:   core.NewSignal(cx, false),
-		PairingStatus:   core.NewSignalFunc[*protocol.PairingStatus](cx, nil, nil),
-		PairingError:    core.NewSignal(cx, ""),
-		MobileTab:       core.NewSignal(cx, "terminal"),
-		MobilePairBusy:  core.NewSignal(cx, false),
-		MobilePairCode:  core.NewSignal(cx, ""),
-		MobilePairHost:  core.NewSignal(cx, ""),
-		MobilePairError: core.NewSignal(cx, ""),
+		PairModalOpen:     core.NewSignal(cx, false),
+		PairingStatus:     core.NewSignalFunc[*protocol.PairingStatus](cx, nil, nil),
+		PairingError:      core.NewSignal(cx, ""),
+		MobileTab:         core.NewSignal(cx, "terminal"),
+		MobilePairBusy:    core.NewSignal(cx, false),
+		MobilePairCode:    core.NewSignal(cx, ""),
+		MobilePairHost:    core.NewSignal(cx, ""),
+		MobilePairError:   core.NewSignal(cx, ""),
 		PairedHosts:       core.NewSignalFunc(cx, savedHosts, nil),
 		persistedHosts:    persistedHosts,
 		SnippetsOpen:      core.NewSignal(cx, false),
@@ -242,6 +251,7 @@ func NewStore(cx *core.Scope, opts Options) *Store {
 		InspectorOpen:     core.NewSignal(cx, false),
 		Snippets:          core.NewSignalFunc(cx, savedSnippets, nil),
 		persistedSnippets: persistedSnippets,
+		persistedSettings: persistedSettings,
 		RenamingWindowID:  core.NewSignal(cx, ""),
 		RenamingSessionID: core.NewSignal(cx, ""),
 
@@ -1481,7 +1491,33 @@ func (s *Store) UpdateSettings(fn func(*Settings)) {
 			s.cx.SetAppearance(core.AppearanceSystem)
 		}
 	}
+	s.persistSettings(st, core.Untracked(s.cx, s.SidebarWidth.Get))
 	s.bumpStatus()
+}
+
+// SetSidebarWidth updates the docked sidebar width within [MinSidebarWidth, MaxSidebarWidth].
+func (s *Store) SetSidebarWidth(w float64, commit bool) {
+	if w < MinSidebarWidth {
+		w = MinSidebarWidth
+	}
+	if w > MaxSidebarWidth {
+		w = MaxSidebarWidth
+	}
+	s.SidebarWidth.Set(w)
+	if commit {
+		s.persistSettings(core.Untracked(s.cx, s.Settings.Get), w)
+	}
+}
+
+// NotifyGridResize triggers lightweight status/inspector updates when a terminal grid resizes.
+func (s *Store) NotifyGridResize() {
+	s.bumpStatus()
+}
+
+func (s *Store) persistSettings(st Settings, sidebarWidth float64) {
+	if s.persistedSettings != nil {
+		s.persistedSettings.Set(st.ToPersisted(sidebarWidth))
+	}
 }
 
 // ApplyPendingChord updates the Key Sequence Hints HUD signals from a Matcher result.

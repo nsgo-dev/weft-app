@@ -224,6 +224,11 @@ func (v View) Render(cx *core.Scope) core.Node {
 								},
 							}
 						}
+						rcAction := terminal.RightClickContextMenu
+						if cx.Env().Desktop() {
+							// Leave desktop secondary clicks to Weft's full native context menu.
+							rcAction = terminal.RightClickIgnore
+						}
 						return uiterminal.View{
 							Terminal:            blk.Terminal,
 							Ref:                 blk.Ref,
@@ -241,6 +246,40 @@ func (v View) Render(cx *core.Scope) core.Node {
 							AllowClipboardWrite: st.AllowClipboardWrite,
 							NoLinkHighlight:     st.NoLinkHighlight,
 							PassKeys:            store.PassKeys(),
+							RightClickAction:    rcAction,
+							OnSizeChange: func(int, int) {
+								store.NotifyGridResize()
+							},
+							KeyBarStyleFunc: func() core.Style {
+								p := store.Palette()
+								return core.Style{
+									Background:   p.ToolbarBG,
+									Borders:      core.Edges{Top: 1},
+									BorderColors: core.EdgeColors{Top: p.Hairline},
+								}
+							},
+							KeyStyleFunc: func() core.Style {
+								p := store.Palette()
+								return core.Style{
+									Background:   p.SurfaceBG,
+									BorderWidth:  1,
+									BorderColor:  p.Border,
+									CornerRadius: 8,
+									BorderCurve:  core.BorderCurveContinuous,
+									Color:        p.Text,
+								}
+							},
+							KeyOnStyleFunc: func() core.Style {
+								p := store.Palette()
+								return core.Style{
+									Background:   p.Accent,
+									BorderWidth:  1,
+									BorderColor:  p.Accent,
+									CornerRadius: 8,
+									BorderCurve:  core.BorderCurveContinuous,
+									Color:        p.OnAccent,
+								}
+							},
 							OnFocus: func() {
 								w := store.ActiveWindow()
 								if w == nil || w.Layout == nil || w.Layout.FindLayer(v.BlockID) == nil {
@@ -594,6 +633,15 @@ func (v View) renderFindBar(cx *core.Scope, blk *state.BlockState) core.Node {
 	cx.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways}, func() {
 		store.Dispatch("client.find.close", nil)
 	})
+	cx.OnKeyWith("shift+enter", core.KeyOptions{When: core.KeyAlways}, func() {
+		store.Dispatch("client.find.previous", nil)
+	})
+	cx.OnKeyWith("mod+g", core.KeyOptions{When: core.KeyAlways}, func() {
+		store.Dispatch("client.find.next", nil)
+	})
+	cx.OnKeyWith("shift+mod+g", core.KeyOptions{When: core.KeyAlways}, func() {
+		store.Dispatch("client.find.previous", nil)
+	})
 
 	barMotion := core.NewMotion(cx, &motion.BarSlideDownEnter)
 	barMotion.Exit(motion.BarSlideDownExit)
@@ -656,7 +704,12 @@ func (v View) renderFindBar(cx *core.Scope, blk *state.BlockState) core.Node {
 				},
 				Style: core.Style{FontSize: 11, FontVariant: core.FontTabularNums},
 				StyleFunc: func() core.Style {
-					return core.Style{Color: store.Palette().TextMuted}
+					store.StatusRev.Get()
+					p := store.Palette()
+					if blk.SearchStatus.Text != "" && blk.SearchStatus.Total == 0 {
+						return core.Style{Color: p.StatusError}
+					}
+					return core.Style{Color: p.TextMuted}
 				},
 			},
 			microBtn(store, lucide.ArrowUp, store.Strings().FindPrev, "find-prev", func() {
