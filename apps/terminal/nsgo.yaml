@@ -6,6 +6,14 @@ url_schemes: [weft]
 
 icon:
   png: assets/Icon.png
+  apple: assets/AppIcon.icns
+  android:
+    foreground: assets/android-foreground.png
+    background: assets/android-background.png
+    monochrome: assets/android-monochrome.png
+
+launch_screen:
+  background: "#0D1117"
 
 release:
   github: nsgo-dev/weft-app
