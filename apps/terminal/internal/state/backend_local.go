@@ -42,6 +42,16 @@ func (b *LocalBackend) OpenBlockTerminal(_ context.Context, blockID string, sett
 		Scrollback:  sb << 20,
 		Cursor:      settings.TerminalCursorStyle(),
 		CursorBlink: settings.CursorBlink,
+		OnOutput: func(p []byte) {
+			if cb.OnOutput != nil {
+				cb.OnOutput(blockID, p)
+			}
+		},
+		OnDir: func(dir string) {
+			if cb.OnDir != nil && dir != "" {
+				cb.OnDir(blockID, dir)
+			}
+		},
 		OnTitle: func(title string) {
 			if cb.OnTitle != nil {
 				cb.OnTitle(blockID, title)
@@ -50,6 +60,16 @@ func (b *LocalBackend) OpenBlockTerminal(_ context.Context, blockID string, sett
 				if d := term.Dir(); d != "" {
 					cb.OnDir(blockID, d)
 				}
+			}
+		},
+		OnBell: func() {
+			if cb.OnBell != nil {
+				cb.OnBell(blockID)
+			}
+		},
+		OnCommandMark: func(mark terminal.CommandMark) {
+			if cb.OnCommandMark != nil {
+				cb.OnCommandMark(blockID, mark)
 			}
 		},
 		OnExit: func(code int) {
@@ -64,14 +84,8 @@ func (b *LocalBackend) OpenBlockTerminal(_ context.Context, blockID string, sett
 		},
 	}
 	wrapDemo := func() {
-		opts.Conn = &tapConn{
-			inner: NewDemoConn("shell"),
-			onOutput: func(p []byte) {
-				if cb.OnOutput != nil {
-					cb.OnOutput(blockID, p)
-				}
-			},
-		}
+		// terminal.Options.OnOutput already receives every chunk read from Conn.
+		opts.Conn = NewDemoConn("shell")
 	}
 	if b.useDemo() {
 		wrapDemo()

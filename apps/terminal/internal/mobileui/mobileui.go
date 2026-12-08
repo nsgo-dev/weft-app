@@ -141,8 +141,9 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 						},
 						Children: []core.Node{
 							core.Text{
-								Content: shortStatusName(store, blk.Status.State),
-								Style:   core.Style{FontSize: 10.5, FontWeight: ui.Bold, Color: sc},
+								Content:  compactAgentStatusLabel(store, blk.Status),
+								MaxLines: 1,
+								Style:    core.Style{FontSize: 10.5, FontWeight: ui.Bold, Color: sc},
 							},
 						},
 					})
@@ -466,8 +467,9 @@ func (v View) renderSessionsTab(cx *core.Scope) core.Node {
 						},
 						Children: []core.Node{
 							core.Text{
-								Content: shortStatusName(store, ws.State),
-								Style:   core.Style{FontSize: 10.5, FontWeight: ui.Bold, Color: sc},
+								Content:  compactAgentStatusLabel(store, ws),
+								MaxLines: 1,
+								Style:    core.Style{FontSize: 10.5, FontWeight: ui.Bold, Color: sc},
 							},
 						},
 					})
@@ -1347,6 +1349,23 @@ func (v View) renderBottomBar(cx *core.Scope) core.Node {
 			tabBtn("devices", "mobile-tab-devices", lucide.Smartphone, func() string { return store.Strings().MobileTabDevices }, true),
 		},
 	}
+}
+
+func compactAgentStatusLabel(store *state.Store, st protocol.ProgramStatus) string {
+	stateStr := shortStatusName(store, st.State)
+	brand := strings.TrimSpace(st.Label)
+	switch brand {
+	case "Claude Code":
+		brand = "Claude"
+	case "Gemini CLI":
+		brand = "Gemini"
+	case "Cursor Agent":
+		brand = "Cursor"
+	}
+	if brand != "" {
+		return brand + " · " + stateStr
+	}
+	return stateStr
 }
 
 func shortStatusName(store *state.Store, st string) string {

@@ -1,0 +1,192 @@
+package agent
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/weft-app/pkg/protocol"
+)
+
+func TestIdentifyFromCommandAndTitle(t *testing.T) {
+	cmdCases := []struct {
+		cmd  string
+		want Kind
+	}{
+		{"claude --resume abc", KindClaude},
+		{"ANTHROPIC_API_KEY=x npx @anthropic-ai/claude-code", KindClaude},
+		{"codex --model o3", KindCodex},
+		{"npx -y @openai/codex@latest", KindCodex},
+		{"gemini", KindGemini},
+		{"opencode .", KindOpenCode},
+		{"uvx aider --model sonnet", KindAider},
+		{"goose session start", KindGoose},
+		{"amp", KindAmp},
+		{"cursor-agent", KindCursor},
+		{"go test ./...", KindUnknown},
+	}
+	for _, tc := range cmdCases {
+		got, ok := IdentifyFromCommand(tc.cmd)
+		if tc.want == KindUnknown {
+			if ok {
+				t.Fatalf("IdentifyFromCommand(%q) = %q, want no match", tc.cmd, got.Kind)
+			}
+			continue
+		}
+		if !ok || got.Kind != tc.want {
+			t.Fatalf("IdentifyFromCommand(%q) = (%q, %v), want %q", tc.cmd, got.Kind, ok, tc.want)
+		}
+	}
+
+	titleCases := []struct {
+		title string
+		want  Kind
+	}{
+		{"⠋ Claude Code", KindClaude},
+		{"✳ Claude Code", KindClaude},
+		{"codex — ~/repo", KindCodex},
+		{"✦ Gemini", KindGemini},
+		{"opencode", KindOpenCode},
+		{"aider: main.go", KindAider},
+	}
+	for _, tc := range titleCases {
+		got, ok := IdentifyFromTitle(tc.title)
+		if !ok || got.Kind != tc.want {
+			t.Fatalf("IdentifyFromTitle(%q) = (%q, %v), want %q", tc.title, got.Kind, ok, tc.want)
+		}
+	}
+}
+
+func TestDetectorClaudeCodeLifecycle(t *testing.T) {
+	var events []protocol.ProgramStatus
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	d := NewDetector(func(st protocol.ProgramStatus) {
+		events = append(events, st)
+	})
+	d.nowFunc = func() time.Time { return now }
+
+	// 1. User launches Claude Code (OSC 133;C).
+	d.FeedCommandMark(MarkOutputStart, "claude", 0, false)
+	if len(events) != 1 || events[0].State != protocol.ProgramStateWorking || events[0].ID != "claude" {
+		t.Fatalf("step 1: got %+v", events)
+	}
+
+	// 2. Rapid title spinner frames do not spam duplicate working events.
+	d.FeedTitle("⠋ Claude Code")
+	d.FeedTitle("⠙ Claude Code")
+	d.FeedTitle("⠹ Claude Code")
+	if len(events) != 1 {
+		t.Fatalf("expected spinner frames to debounce, got %d events", len(events))
+	}
+
+	// 3. Claude requests tool permission in raw ANSI-styled PTY output -> Blocked.
+	d.FeedOutput([]byte("\x1b[1;33mDo you want to proceed?\x1b[0m\r\n1. Yes, allow once\r\n"))
+	if len(events) != 2 || events[1].State != protocol.ProgramStateBlocked {
+		t.Fatalf("step 3 blocked: got %+v", events)
+	}
+
+	// 4. User hits Enter to approve -> Working again.
+	d.FeedInput([]byte("\r"))
+	if len(events) != 3 || events[2].State != protocol.ProgramStateWorking {
+		t.Fatalf("step 4 resume working: got %+v", events)
+	}
+
+	// 5. Claude finishes turn (steady '✳' title) -> Done.
+	d.FeedTitle("✳ Claude Code")
+	if len(events) != 4 || events[3].State != protocol.ProgramStateDone {
+		t.Fatalf("step 5 done: got %+v", events)
+	}
+
+	// 6. Explicit OSC 7501 hook takes precedence over heuristics during grace window.
+	d.FeedExplicitStatus(protocol.ProgramStatus{State: protocol.ProgramStateBlocked, Message: "Hook approval"})
+	if len(events) != 5 || events[4].State != protocol.ProgramStateBlocked || events[4].Message != "Hook approval" {
+		t.Fatalf("step 6 explicit hook: got %+v", events)
+	}
+	d.FeedTitle("⠋ Claude Code") // Ignored while explicit grace is active.
+	if len(events) != 5 {
+		t.Fatalf("heuristic should yield during explicit grace window, got %+v", events)
+	}
+
+	// 7. Process exits cleanly (OSC 133;D) -> Done & agent cleared.
+	now = now.Add(20 * time.Second)
+	d.FeedCommandMark(MarkCommandEnd, "claude", 0, true)
+	if _, ok := d.ActiveAgent(); ok {
+		t.Fatal("expected active agent cleared after command exit")
+	}
+}
+
+func TestDetectorCodexAndAiderZeroConfig(t *testing.T) {
+	var last protocol.ProgramStatus
+	d := NewDetector(func(st protocol.ProgramStatus) { last = st })
+
+	// Codex banner in raw output + working + approval prompt.
+	d.FeedOutput([]byte("\x1b[36mOpenAI Codex\x1b[0m v0.42\r\nWorking (12s • Esc to interrupt)\r\n"))
+	if last.ID != "codex" || last.State != protocol.ProgramStateWorking {
+		t.Fatalf("codex working: got %+v", last)
+	}
+	d.FeedOutput([]byte("Would you like to run `rm -rf build`?\r\n"))
+	if last.State != protocol.ProgramStateBlocked {
+		t.Fatalf("codex approval blocked: got %+v", last)
+	}
+
+	// Aider zero-config detection via command mark + edit completion.
+	d2 := NewDetector(func(st protocol.ProgramStatus) { last = st })
+	d2.FeedCommandMark(MarkOutputStart, "aider main.go", 0, false)
+	d2.FeedOutput([]byte("Applied edit to main.go\r\n> \r\n"))
+	if last.ID != "aider" || last.State != protocol.ProgramStateDone {
+		t.Fatalf("aider done: got %+v", last)
+	}
+}
+
+func TestInstallHooksIdempotent(t *testing.T) {
+	tmp := t.TempDir()
+
+	// Claude JSON merge preserves existing keys and is idempotent.
+	claudePath := filepath.Join(tmp, "claude_settings.json")
+	if err := os.WriteFile(claudePath, []byte(`{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo hi"}]}]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res1, err := InstallHooks(KindClaude, InstallOptions{Path: claudePath, WeftBin: "weft"})
+	if err != nil {
+		t.Fatalf("InstallHooks claude 1: %v", err)
+	}
+	if !res1.Changed {
+		t.Fatal("expected first install to report Changed=true")
+	}
+	if !strings.Contains(res1.Preview, `"theme": "dark"`) || !strings.Contains(res1.Preview, "echo hi") {
+		t.Fatalf("existing settings/hooks must be preserved:\n%s", res1.Preview)
+	}
+	res2, err := InstallHooks(KindClaude, InstallOptions{Path: claudePath, WeftBin: "weft"})
+	if err != nil {
+		t.Fatalf("InstallHooks claude 2: %v", err)
+	}
+	if res2.Changed {
+		t.Fatal("expected second install to be idempotent (Changed=false)")
+	}
+
+	// Codex TOML install preserves custom config and is idempotent.
+	codexPath := filepath.Join(tmp, "config.toml")
+	if err := os.WriteFile(codexPath, []byte("model = \"o3\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cres1, err := InstallHooks(KindCodex, InstallOptions{Path: codexPath, WeftBin: "weft"})
+	if err != nil || !cres1.Changed {
+		t.Fatalf("InstallHooks codex 1: res=%+v err=%v", cres1, err)
+	}
+	cres2, err := InstallHooks(KindCodex, InstallOptions{Path: codexPath, WeftBin: "weft"})
+	if err != nil || cres2.Changed {
+		t.Fatalf("InstallHooks codex 2 should be idempotent: res=%+v err=%v", cres2, err)
+	}
+
+	// Gemini JSON dry-run does not create file.
+	geminiPath := filepath.Join(tmp, "gemini_settings.json")
+	gres, err := InstallHooks(KindGemini, InstallOptions{Path: geminiPath, DryRun: true})
+	if err != nil || !gres.Changed || !gres.DryRun {
+		t.Fatalf("InstallHooks gemini dry-run: res=%+v err=%v", gres, err)
+	}
+	if _, err := os.Stat(geminiPath); !os.IsNotExist(err) {
+		t.Fatal("dry-run must not write file")
+	}
+}

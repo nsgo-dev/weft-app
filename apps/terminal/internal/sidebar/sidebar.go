@@ -655,9 +655,15 @@ func (v View) renderActivityList(cx *core.Scope) core.Node {
 		it := it
 		sc := p.StatusColor(it.Block.Status.State)
 		pulsing := it.Block.Status.State == protocol.ProgramStateWorking || it.Block.Status.State == protocol.ProgramStateBlocked
+		primaryTitle := it.Block.Title
+		if it.Block.Status.Label != "" {
+			primaryTitle = it.Block.Status.Label
+		}
 		subtitle := it.Block.Status.Message
 		if subtitle == "" {
 			subtitle = it.SessionLabel + " · " + it.WindowLabel
+		} else if it.Block.Status.Label != "" {
+			subtitle = subtitle + " · " + it.WindowLabel
 		}
 		nodes = append(nodes, core.View{
 			TestID: fmt.Sprintf("activity-item-%d", i),
@@ -687,7 +693,7 @@ func (v View) renderActivityList(cx *core.Scope) core.Node {
 							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, FlexGrow: 1, MinWidth: core.Pt(0)},
 							Children: []core.Node{
 								motion.PulseDot{Color: sc, Size: 6, Active: pulsing},
-								core.Text{Content: it.Block.Title, MaxLines: 1, Style: core.Style{FontSize: 12, FontWeight: ui.Medium, Color: p.Text}},
+								core.Text{Content: primaryTitle, MaxLines: 1, Style: core.Style{FontSize: 12, FontWeight: ui.Medium, Color: p.Text}},
 							},
 						},
 						core.Text{

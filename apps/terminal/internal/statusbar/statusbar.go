@@ -11,6 +11,7 @@ import (
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/motion"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/theme"
+	"github.com/nsgo-dev/weft-app/pkg/protocol"
 )
 
 // View renders a whisper-thin 24px Ghostty/Zellij-inspired bottom status strip
@@ -76,6 +77,27 @@ func (v View) Render(cx *core.Scope) core.Node {
 						},
 					},
 				)
+				if blk != nil && blk.Status.State != "" && blk.Status.State != protocol.ProgramStateIdle {
+					sc := p.StatusColor(blk.Status.State)
+					badge := blk.Status.State
+					switch blk.Status.State {
+					case protocol.ProgramStateWorking:
+						badge = tr.StatusWorking
+					case protocol.ProgramStateBlocked:
+						badge = tr.StatusBlocked
+					case protocol.ProgramStateDone:
+						badge = tr.StatusDone
+					case protocol.ProgramStateError:
+						badge = tr.StatusError
+					}
+					if blk.Status.Label != "" {
+						badge = blk.Status.Label + " · " + badge
+					}
+					leftItems = append(leftItems, statusChip(sc, badge, func() {
+						store.SidebarOpen.Set(true)
+						store.SidebarTab.Set(state.SidebarActivity)
+					}))
+				}
 				if broadcast {
 					leftItems = append(leftItems, statusChip(p.StatusBlocked, tr.BroadcastActive, func() {
 						store.Dispatch("pane.broadcast.toggle", nil)

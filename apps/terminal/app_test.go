@@ -778,6 +778,67 @@ func TestMobileNativeSnippetsAndQuickSelect(t *testing.T) {
 	})
 }
 
+func TestZeroConfigAgentDetectionDesktop(t *testing.T) {
+	// Desktop: zero-config Codex output fed through local terminal triggers pane header,
+	// statusbar chip, and Activity Feed entry with Agent brand label.
+	a, store := startDesktopTestApp(t)
+	scopeRun(a, store, func() {
+		if blk := store.ActiveBlock(); blk != nil && blk.Terminal != nil {
+			blk.Terminal.Feed([]byte("OpenAI Codex v0.42\r\nWorking (4s • Esc to interrupt)\r\n"))
+		}
+	})
+	a.WaitUntil(2*time.Second, func() bool {
+		blk := store.ActiveBlock()
+		return blk != nil && blk.Status.State == protocol.ProgramStateWorking && blk.Status.Label == "Codex"
+	})
+
+	// Transition to Blocked on approval prompt.
+	scopeRun(a, store, func() {
+		if blk := store.ActiveBlock(); blk != nil && blk.Terminal != nil {
+			blk.Terminal.Feed([]byte("Would you like to run the following command? (y/n)\r\n"))
+		}
+	})
+	a.WaitUntil(2*time.Second, func() bool {
+		blk := store.ActiveBlock()
+		return blk != nil && blk.Status.State == protocol.ProgramStateBlocked && blk.Status.Label == "Codex"
+	})
+	// Open Activity tab and verify the item is listed.
+	scopeRun(a, store, func() {
+		store.SidebarOpen.Set(true)
+		store.SidebarTab.Set(state.SidebarActivity)
+	})
+	a.Find("id:activity-item-0")
+}
+
+func TestZeroConfigAgentDetectionMobile(t *testing.T) {
+	// Mobile: topbar and Sessions tab show compact Claude blocked status pill.
+	var mStore *state.Store
+	ma := nsgotest.Start(
+		t,
+		app.NewRoot(state.Options{DemoMode: true}, func(s *state.Store) {
+			mStore = s
+		}),
+		nsgotest.Idiom(core.IdiomPhone),
+		nsgotest.Size(390, 844),
+		nsgotest.Locale("en-US"),
+	)
+	if !ma.Exists("id:mobile-tab-terminal") {
+		t.Skip("mobile shell requires phone idiom target")
+	}
+	ma.Press("id:mobile-tab-terminal")
+	ma.Find("id:mobile-terminal-topbar")
+	scopeRun(ma, mStore, func() {
+		if blk := mStore.ActiveBlock(); blk != nil && blk.Terminal != nil {
+			blk.Terminal.Feed([]byte("Claude Code v2.1\r\nDo you want to proceed? (y/n)\r\n"))
+		}
+	})
+	ma.WaitUntil(2*time.Second, func() bool {
+		return ma.Exists("id:mobile-terminal-status-blocked")
+	})
+	ma.Press("id:mobile-tab-sessions")
+	ma.Find("id:mobile-session-status-blocked")
+}
+
 // ScopeRun helper posts fn onto the store's engine loop and waits briefly so tests
 // remain safe on both headless and native target runners.
 func scopeRun(a *nsgotest.App, store *state.Store, fn func()) {

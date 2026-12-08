@@ -15,6 +15,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/i18n"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/theme"
+	"github.com/nsgo-dev/weft-app/pkg/agent"
 	"github.com/nsgo-dev/weft-app/pkg/config"
 	"github.com/nsgo-dev/weft-app/pkg/layout"
 	"github.com/nsgo-dev/weft-app/pkg/osc"
@@ -70,9 +71,10 @@ type BlockState struct {
 	Status    protocol.ProgramStatus
 	Exited    bool
 	ExitCode  int
-	Terminal  *terminal.Terminal
-	Ref       *terminal.Ref
-	OSCParser *osc.Parser
+	Terminal      *terminal.Terminal
+	Ref           *terminal.Ref
+	OSCParser     *osc.Parser
+	AgentDetector *agent.Detector
 
 	FindOpen     bool
 	FindQuery    string
@@ -857,13 +859,16 @@ func (s *Store) createBlockWithID(blockID, label string) *BlockState {
 		Ref:       &terminal.Ref{},
 		CreatedAt: time.Now(),
 	}
+	blk.AgentDetector = agent.NewDetector(func(st protocol.ProgramStatus) {
+		s.post(func() {
+			s.UpdateBlockStatus(blockID, st)
+		})
+	})
 	blk.OSCParser = osc.NewParser(osc.Callbacks{
-		OnStatus: func(st protocol.ProgramStatus) {
-			s.post(func() {
-				s.UpdateBlockStatus(blockID, st)
-			})
-		},
+		OnStatus:   blk.AgentDetector.FeedExplicitStatus,
+		OnProgress: blk.AgentDetector.FeedOSC9Progress,
 		OnNotification: func(n protocol.TerminalNotification) {
+			blk.AgentDetector.FeedNotification(n)
 			s.post(func() {
 				if core.Untracked(s.cx, s.Settings.Get).ShowSystemNotifications {
 					msg := n.Body
@@ -887,6 +892,7 @@ func (s *Store) createBlockWithID(blockID, label string) *BlockState {
 			})
 		},
 		OnTitle: func(title string) {
+			blk.AgentDetector.FeedTitle(title)
 			s.post(func() {
 				if b := s.Blocks[blockID]; b != nil && title != "" {
 					b.Title = title
@@ -906,8 +912,12 @@ func (s *Store) openTerminalForBlock(blk *BlockState) *terminal.Terminal {
 		return nil
 	}
 	blockID := blk.BlockID
+	isLocal := s.backend.Kind() == "local"
 	cb := BlockCallbacks{
 		OnTitle: func(id, title string) {
+			if isLocal && blk.AgentDetector != nil {
+				blk.AgentDetector.FeedTitle(title)
+			}
 			s.post(func() {
 				if b := s.Blocks[id]; b != nil && title != "" {
 					b.Title = title
@@ -929,8 +939,26 @@ func (s *Store) openTerminalForBlock(blk *BlockState) *terminal.Terminal {
 			})
 		},
 		OnOutput: func(id string, data []byte) {
+			if !isLocal {
+				// Remote Weft server runs OSCParser + agent.Detector on the true raw PTY stream
+				// and pushes authoritative block.status_changed events.
+				return
+			}
 			if blk.OSCParser != nil {
 				blk.OSCParser.Feed(data)
+			}
+			if blk.AgentDetector != nil {
+				blk.AgentDetector.FeedOutput(data)
+			}
+		},
+		OnBell: func(id string) {
+			if isLocal && blk.AgentDetector != nil {
+				blk.AgentDetector.FeedBell()
+			}
+		},
+		OnCommandMark: func(id string, mark terminal.CommandMark) {
+			if isLocal && blk.AgentDetector != nil {
+				blk.AgentDetector.FeedCommandMark(agent.MarkKind(mark.Kind), mark.Command, mark.ExitCode, mark.HasExitCode)
 			}
 		},
 		OnSearch: func(id string, st terminal.SearchStatus) {

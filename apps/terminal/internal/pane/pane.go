@@ -179,7 +179,8 @@ func (v View) Render(cx *core.Scope) core.Node {
 						return true
 					}
 					store.StatusRev.Get()
-					return v.ShowHeader || isMultiPane() || isZoomed() || blk.ReadOnly
+					hasActiveStatus := blk.Status.State != "" && blk.Status.State != protocol.ProgramStateIdle
+					return v.ShowHeader || isMultiPane() || isZoomed() || blk.ReadOnly || hasActiveStatus
 				},
 				Then: func(cx *core.Scope) core.Node {
 					return v.renderHeader(cx, blk, isFocused)
@@ -875,25 +876,32 @@ func shortDir(dir string) string {
 
 func statusLabel(store *state.Store, st protocol.ProgramStatus) string {
 	tr := store.Strings()
-	base := tr.StatusIdle
+	stateText := tr.StatusIdle
 	switch st.State {
 	case protocol.ProgramStateWorking:
-		base = tr.StatusWorking
+		stateText = tr.StatusWorking
 	case protocol.ProgramStateBlocked:
-		base = tr.StatusBlocked
+		stateText = tr.StatusBlocked
 	case protocol.ProgramStateError:
-		base = tr.StatusError
+		stateText = tr.StatusError
 	case protocol.ProgramStateDone:
-		base = tr.StatusDone
+		stateText = tr.StatusDone
 	}
-	if st.Label != "" {
-		base = st.Label
-	} else if st.Message != "" {
-		msg := st.Message
-		if len(msg) > 22 {
-			msg = msg[:22] + "…"
-		}
-		base = base + " · " + msg
+	msg := strings.TrimSpace(st.Message)
+	if r := []rune(msg); len(r) > 24 {
+		msg = string(r[:24]) + "…"
+	}
+
+	var base string
+	switch {
+	case st.Label != "" && msg != "" && !strings.EqualFold(msg, st.Label):
+		base = st.Label + " · " + msg
+	case st.Label != "":
+		base = st.Label + " · " + stateText
+	case msg != "":
+		base = stateText + " · " + msg
+	default:
+		base = stateText
 	}
 	if st.Progress != nil {
 		base = fmt.Sprintf("%s %d%%", base, int(*st.Progress*100+0.5))

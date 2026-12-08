@@ -18,6 +18,7 @@ const MaxBufferSize = 64 * 1024
 // Callbacks receives parsed events emitted by the streaming OSC parser.
 type Callbacks struct {
 	OnStatus       func(protocol.ProgramStatus)
+	OnProgress     func(protocol.ProgramStatus) // Optional: if nil, OSC 9;4 falls back to OnStatus.
 	OnResume       func(protocol.ResumeRecord)
 	OnNotification func(protocol.TerminalNotification)
 	OnDir          func(dir string)
@@ -200,7 +201,9 @@ func parseOSC7Dir(body string) string {
 // and ConEmu/Ghostty progress reporting (`9;4;<state>[;<progress>]`).
 func (p *Parser) handleOSC9(body string) {
 	if status, isProgress := parseOSC9Progress(body, p.now()); isProgress {
-		if p.cb.OnStatus != nil {
+		if p.cb.OnProgress != nil {
+			p.cb.OnProgress(status)
+		} else if p.cb.OnStatus != nil {
 			p.cb.OnStatus(status)
 		}
 		return

@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/coder/websocket v1.8.14
 	github.com/google/uuid v1.6.0
-	github.com/nsgo-dev/nsgo v0.5.1-nightly.20261206.0.20261207081819-7b1c9d62de14
+	github.com/nsgo-dev/nsgo v0.5.1-nightly.20261207.0.20261208092928-b86210cc38d9
 	github.com/yuin/gopher-lua v1.1.1
 	rsc.io/qr v0.2.0
 )
