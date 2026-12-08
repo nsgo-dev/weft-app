@@ -115,14 +115,14 @@ func (v View) Render(cx *core.Scope) core.Node {
 			st := store.Settings.Get()
 			op := core.Alpha(1)
 			if !v.IsFocused && st.InactivePaneDimming && v.MultiPane && !v.IsFloating {
-				op = core.Alpha(0.76)
+				op = core.Alpha(0.72)
 			}
-			// Edge-to-edge minimalist panes: subtle top accent bar on focused multi-pane, no heavy outer box.
+			// Edge-to-edge minimalist panes: subtle focus hairline on active split, zero outer chrome.
 			var topBorder core.Points
 			var topColor core.Color
 			if v.IsFocused && st.ActivePaneBorder && v.MultiPane && !v.IsFloating {
-				topBorder = 2
-				topColor = p.Accent
+				topBorder = 1.5
+				topColor = theme.WithAlpha(p.Accent, 0.72)
 			}
 			return core.Style{
 				FlexGrow:     1,
@@ -300,18 +300,16 @@ func (v View) renderHeader(cx *core.Scope, blk *state.BlockState) core.Node {
 				Direction:      core.Row,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifySpaceBetween,
-				Height:         core.Pt(26),
-				Padding:        core.Symmetric(0, 10),
+				Height:         core.Pt(24),
+				Padding:        core.Edges{Left: 14, Right: 10, Top: 4},
 				Gap:            8,
 				FlexShrink:     core.NoShrink,
 				Background:     p.TermBG,
-				Borders:        core.Edges{Bottom: 1},
-				BorderColors:   core.EdgeColors{Bottom: p.Hairline},
 				Transition:     motion.FastTransition,
 			}
 		},
 		Children: []core.Node{
-			// Left: pulsing status dot + title + short cwd + status badge
+			// Left: pulsing status dot + single clean title + subtle inline status text (no chunky pills)
 			core.View{
 				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Overflow: core.Hidden},
 				Children: []core.Node{
@@ -326,11 +324,14 @@ func (v View) renderHeader(cx *core.Scope, blk *state.BlockState) core.Node {
 						} else if v.IsFocused {
 							col = p.Accent
 						}
-						return motion.PulseDot{Color: col, Size: 6.5, Active: pulsing}
+						return motion.PulseDot{Color: col, Size: 5.5, Active: pulsing}
 					}),
 					core.Text{
 						ContentFunc: func() string {
 							store.StatusRev.Get()
+							if d := shortDir(blk.Pwd); d != "" {
+								return d
+							}
 							if blk.Title != "" {
 								return blk.Title
 							}
@@ -340,25 +341,14 @@ func (v View) renderHeader(cx *core.Scope, blk *state.BlockState) core.Node {
 						Style:    core.Style{FontSize: 11, FontWeight: ui.Medium, FlexShrink: core.Shrink(1)},
 						StyleFunc: func() core.Style {
 							p := store.Palette()
-							c := p.TextMuted
+							c := p.TextFaint
 							if v.IsFocused {
-								c = p.Text
+								c = p.TextMuted
 							}
 							return core.Style{Color: c}
 						},
 					},
-					core.Text{
-						ContentFunc: func() string {
-							store.StatusRev.Get()
-							return shortDir(blk.Pwd)
-						},
-						MaxLines: 1,
-						Style:    core.Style{FontSize: 10, FlexShrink: core.Shrink(2)},
-						StyleFunc: func() core.Style {
-							return core.Style{Color: store.Palette().TextFaint}
-						},
-					},
-					// Live OSC 7501 status badge
+					// Live OSC 7501 status inline label (clean typographic accent, zero boxed badges)
 					core.Dynamic(func(cx *core.Scope) core.Node {
 						store.StatusRev.Get()
 						st := blk.Status
@@ -371,19 +361,14 @@ func (v View) renderHeader(cx *core.Scope, blk *state.BlockState) core.Node {
 						return core.View{
 							TestID: "pane-status-" + st.State,
 							Style: core.Style{
-								Direction:    core.Row,
-								AlignItems:   core.AlignCenter,
-								Padding:      core.Symmetric(1, 6),
-								CornerRadius: 9,
-								Background:   theme.WithAlpha(sc, 0.16),
-								BorderWidth:  1,
-								BorderColor:  theme.WithAlpha(sc, 0.35),
-								FlexShrink:   core.NoShrink,
+								Direction:  core.Row,
+								AlignItems: core.AlignCenter,
+								FlexShrink: core.NoShrink,
 							},
 							Children: []core.Node{
 								core.Text{
-									Content: label,
-									Style:   core.Style{FontSize: 10, FontWeight: ui.Semibold, Color: sc},
+									Content: "·  " + label,
+									Style:   core.Style{FontSize: 10.5, FontWeight: ui.Medium, Color: sc},
 								},
 							},
 						}

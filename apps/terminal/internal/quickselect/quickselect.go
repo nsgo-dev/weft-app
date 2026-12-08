@@ -71,21 +71,24 @@ func (v View) Render(cx *core.Scope) core.Node {
 				TestID: "quickselect-modal",
 				StyleFunc: func() core.Style {
 					p := store.Palette()
-					return core.Style{
+					s := core.Style{
 						Width:           core.Pct(100),
-						MaxWidth:        core.Pt(580),
-						MaxHeight:       core.Pt(440),
-						CornerRadius:    16,
+						MaxWidth:        core.Pt(560),
+						MaxHeight:       core.Pt(420),
+						CornerRadius:    14,
 						BorderCurve:     core.BorderCurveContinuous,
 						Overflow:        core.Hidden,
 						Background:      p.GlassBG,
-						BackdropFilters: []core.Filter{core.Blur(28)},
-						GlassEffect:     core.GlassRegular,
+						BackdropFilters: []core.Filter{core.Blur(32)},
 						BorderWidth:     1,
 						BorderColor:     p.Border,
 						Shadows:         motion.ModalShadows(p.Dark),
 						Animated:        cardMotion.Style(),
 					}
+					if !p.Dark {
+						s.GlassEffect = core.GlassRegular
+					}
+					return s
 				},
 				Children: []core.Node{
 					// Header
