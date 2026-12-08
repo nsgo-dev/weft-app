@@ -400,6 +400,9 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 					if blk.Status.Message != "" {
 						statusLabel += " · " + blk.Status.Message
 					}
+					if len(blk.QueuedPrompts) > 0 {
+						statusLabel += fmt.Sprintf(" · Q:%d", len(blk.QueuedPrompts))
+					}
 					statusBadge := core.View{
 						TestID: "mobile-terminal-status-" + blk.Status.State,
 						Style: core.Style{
@@ -543,6 +546,9 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 								TestID: "mobile-tools-strip",
 								Style:  core.Style{Direction: core.Row, AlignItems: core.AlignCenter},
 								Children: []core.Node{
+									toolChip("mobile-tool-unread", "Next Unread", false, func() { store.Dispatch("client.unread.next", nil); toolsOpen.Set(false) }),
+									toolChip("mobile-tool-diff", "Git Diff", false, func() { store.Dispatch("client.diff.open", nil); toolsOpen.Set(false) }),
+									toolChip("mobile-tool-browser", "Browser", false, func() { store.Dispatch("client.browser.open", nil); toolsOpen.Set(false) }),
 									toolChip("mobile-tool-split-right", tr.SplitRight, false, func() { store.Dispatch("pane.split", map[string]any{"direction": "right"}) }),
 									toolChip("mobile-tool-split-down", tr.SplitDown, false, func() { store.Dispatch("pane.split", map[string]any{"direction": "down"}) }),
 									toolChip("mobile-tool-close-pane", tr.Close, false, func() { store.Dispatch("pane.close", nil) }),

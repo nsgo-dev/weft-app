@@ -26,12 +26,14 @@ type windowSnapshot struct {
 }
 
 type treeNodeSnapshot struct {
-	Axis   layout.Axis       `json:"axis,omitempty"`
-	Ratio  float64           `json:"ratio,omitempty"`
-	First  *treeNodeSnapshot `json:"first,omitempty"`
-	Second *treeNodeSnapshot `json:"second,omitempty"`
-	Label  string            `json:"label,omitempty"`
-	Dir    string            `json:"dir,omitempty"`
+	Axis       layout.Axis       `json:"axis,omitempty"`
+	Ratio      float64           `json:"ratio,omitempty"`
+	First      *treeNodeSnapshot `json:"first,omitempty"`
+	Second     *treeNodeSnapshot `json:"second,omitempty"`
+	Label      string            `json:"label,omitempty"`
+	Dir        string            `json:"dir,omitempty"`
+	Command    []string          `json:"command,omitempty"`
+	Scrollback string            `json:"scrollback,omitempty"`
 }
 
 func (s *Server) snapshotPath() string {
@@ -104,10 +106,14 @@ func (s *Server) snapshotTreeLocked(n *layout.Node) *treeNodeSnapshot {
 		if entry := s.blocks[n.BlockID]; entry != nil {
 			leaf.Label = entry.label
 			leaf.Dir = entry.dir
+			if len(entry.command) > 0 {
+				leaf.Command = append([]string(nil), entry.command...)
+			}
 			if tb, ok := entry.runtime.(*TerminalBlock); ok {
 				if pwd := tb.Pwd(); pwd != "" {
 					leaf.Dir = pwd
 				}
+				leaf.Scrollback = tb.ScrollbackTail(150, 24*1024)
 			}
 		}
 		return leaf
@@ -178,6 +184,9 @@ func (s *Server) restoreWorkspaceSnapshot() {
 				rootBlkID = wv.FocusedBlockID
 			}
 			if rootBlkID != "" && ws.Tree != nil {
+				if leaf := leftmostLeaf(ws.Tree); leaf != nil && leaf.Scrollback != "" {
+					s.feedScrollbackToBlock(rootBlkID, leaf.Scrollback)
+				}
 				s.restoreSplits(sv.SessionID, rootBlkID, ws.Tree)
 			}
 			if ws.Muted && winID != "" {
@@ -238,6 +247,23 @@ func (s *Server) restoreSplits(sessID, anchorBlockID string, node *treeNodeSnaps
 	if err != nil || bv == nil {
 		return
 	}
+	if secondLeaf != nil && secondLeaf.Scrollback != "" {
+		s.feedScrollbackToBlock(bv.BlockID, secondLeaf.Scrollback)
+	}
 	s.restoreSplits(sessID, anchorBlockID, node.First)
 	s.restoreSplits(sessID, bv.BlockID, node.Second)
+}
+
+func (s *Server) feedScrollbackToBlock(blockID, transcript string) {
+	if blockID == "" || transcript == "" {
+		return
+	}
+	s.mu.RLock()
+	entry := s.blocks[blockID]
+	s.mu.RUnlock()
+	if entry != nil {
+		if tb, ok := entry.runtime.(*TerminalBlock); ok {
+			tb.FeedRecoveryTranscript(transcript)
+		}
+	}
 }

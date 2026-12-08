@@ -7,6 +7,8 @@ const luaSnippet = `-- ~/.config/weft/init.lua
 weft.setting("dark_theme", "TokyoNight")
 weft.setting("font_size", 13.5)
 weft.setting("cursor_style", "bar")
+weft.setting("quick_terminal_enabled", true)
+weft.setting("quick_terminal_hotkey", "alt+grave")
 
 -- Chord keymaps (tmux-style prefix)
 weft.bind("ctrl+a>|", "pane.split", { direction = "right" })
@@ -34,19 +36,19 @@ weft.action({
 const cliSnippet = `# Start or connect to the persistent Weft server
 weft server start
 
-# Create a workspace session and split a right pane
-SID=$(weft new --name api-refactor --cwd ~/project)
-PANE=$(weft split --session "$SID" --split=right)
+# Open a workspace recipe or built-in Browser / Git Diff split
+weft recipe open agent-dev --dir ~/project
+weft diff --staged --split right
 
-# Run a command in a new window and wait for exit status
-weft run --wait --dir ~/project -- go test -race ./...
+# Execute synchronously inside a shell pane with exact exit code
+weft exec -b blk_01j9 -- go test -race ./...
 
-# Capture clean screen output and inspect live coding agents
-weft capture "$PANE" --lines 80
+# Queue an agent prompt safely and inspect live coding agents
+weft send -b blk_01j9 --submit "Summarize test results"
 weft agent status --json
 
-# Stream live agent/program status transitions
-weft events --type block.status_changed --json`;
+# Audit config, shell integration, and agent hooks
+weft config doctor`;
 
 export default defineSite({
 	languages: ['en', 'zh'],
@@ -143,33 +145,33 @@ export default defineSite({
 					items: [
 						{
 							icon: 'server-bolt',
-							title: 'Multi-Client Live Sync',
-							text: 'Sessions survive GUI restarts, network drops, and device switches. Attach desktop, mobile, and CLI clients simultaneously with frame-one libghostty-vt mirroring.',
+							title: 'Live Sync, Auto Shell Integration & Recovery',
+							text: 'Sessions survive restarts and network drops with libghostty-vt mirroring, dimmed scrollback snapshot recovery, and zero-dotfile OSC 133/7 integration for zsh, bash, and fish.',
 						},
 						{
 							icon: 'bot-sparkle',
-							title: '8-Agent Live Status & One-Tap Approval',
-							text: 'Zero-config live detection for Claude Code, Codex, Gemini CLI, OpenCode, Aider, Goose, Amp, and Cursor Agent—plus native hooks and one-tap Approve (y) / Deny (n) on desktop and mobile.',
+							title: '8-Agent Status, Prompt Queue & Unread Jump',
+							text: 'Zero-config detection for Claude Code, Codex, Gemini CLI, OpenCode, Aider, Goose, Amp, and Cursor Agent—with OSC 26/99/7501, blocked-safe Prompt Queue, Notification Ring, and Cmd+Shift+U jump.',
 						},
 						{
 							icon: 'columns',
-							title: 'Splits, Layout Presets & Vim Copy Mode',
-							text: 'Binary split trees, floating overlays, Layout Presets, pane zoom, undo-close recovery, Broadcast Input, Read-Only Lock, and keyboard-driven Vim Copy Mode.',
+							title: 'Built-In Browser, Diff, Markdown & Recipes',
+							text: 'Open WebView Browser, live Git Diff, Markdown, and File Viewer panes inside any split tree, launch Workspace Recipes (agent-dev, agent-review, web-preview), and drag-reorder tabs or sessions.',
 						},
 						{
 							icon: 'sliders',
-							title: 'Inspector, Snippets & Quick-Select',
-							text: 'Inspect live terminal and OSC state in Terminal Inspector, organize tagged auto-run Command Snippets, and pick URLs or file paths with Quick-Select.',
+							title: 'Quick Terminal, Git & Port Badges',
+							text: 'Drop-down Global Quick Terminal (Alt+`), Menu Bar Tray alerts, live sidebar Git branch/dirty badges, clickable Listening Ports opening Browser splits, plus Inspector, Snippets, and Vim Copy Mode.',
 						},
 						{
 							icon: 'code-sparkle',
-							title: 'Lua 5.1 Config & Exclusive Modes',
-							text: 'Configure live GUI settings, chord keymaps, exclusive modal bindings, Ghostty themes, and Command Palette actions in ~/.config/weft/init.lua.',
+							title: 'Lua 5.1 Config & Ghostty Import',
+							text: 'Configure live settings, chord keymaps, exclusive modes, Remote Control Guard, and Command Palette actions in init.lua—or import existing Ghostty, Kitty, and Alacritty configs.',
 						},
 						{
 							icon: 'plug-bolt',
 							title: 'Pure Go, Zero cgo & Multi-Transport',
-							text: 'Unix sockets, TCP, desktop OpenSSH stdio (ssh -T ... weft server stdio), and WebSocket QR pairing with per-device tokens—plus weft cp and weft forward.',
+							text: 'Unix sockets, TCP, OpenSSH stdio, remote bootstrap (weft server install), WebSocket QR pairing with per-device tokens—plus weft cp and weft forward.',
 						},
 					],
 				},
@@ -191,8 +193,8 @@ export default defineSite({
 						},
 						{
 							icon: 'sliders',
-							title: 'Live GUI Settings & Ghostty Themes',
-							text: 'Apply dark_theme, light_theme, font_size, cursor_style, and scrollback_mb live from init.lua without restarting.',
+							title: 'Live GUI Settings & Ghostty/Kitty/Alacritty Import',
+							text: 'Apply themes, Quick Terminal hotkey, tray icon, and Remote Control Guard live—or run weft import ghostty --apply.',
 						},
 					],
 					code: { lang: 'lua', code: luaSnippet },
@@ -201,17 +203,17 @@ export default defineSite({
 					type: 'split',
 					eyebrow: 'Automation & Agents',
 					title: 'Scriptable CLI for humans and AI coding agents',
-					text: 'Every workspace operation is exposed through a JSON-capable CLI and JSON-RPC 2.0 control protocol. Spawn panes, run commands, inspect active agents, and capture rendered buffers deterministically.',
+					text: 'Every workspace operation is exposed through a JSON-capable CLI and JSON-RPC 2.0 control protocol. Execute commands in-pane, queue prompts safely, message across agent panes, and capture rendered buffers.',
 					items: [
 						{
 							icon: 'terminal',
-							title: 'Complete Workspace & Agent CLI',
-							text: 'From weft split, weft run --wait, and weft capture to weft status, weft agent hooks, weft pair, weft cp, and weft forward—with --json support throughout.',
+							title: 'In-Pane Exec, Recipes & Built-In Panes',
+							text: 'Run weft exec for exact exit codes, weft recipe open for multi-pane layouts, weft browser/diff/view/markdown for side-by-side panes, and weft config doctor to audit everything.',
 						},
 						{
 							icon: 'activity',
-							title: 'Real-Time Event Pub/Sub',
-							text: 'Subscribe to pane exits, notifications, and block.status_changed transitions with weft events and weft wait.',
+							title: 'Prompt Queue, Agent Inbox & Live Events',
+							text: 'Queue prompts with weft send --submit, message panes via weft agent message/inbox, and stream status transitions with weft events and weft wait.',
 						},
 						{
 							icon: 'bell-ring',
@@ -261,33 +263,33 @@ export default defineSite({
 					items: [
 						{
 							icon: 'server-bolt',
-							title: '多客户端实时同步',
-							text: '会话在界面重启、网络波动或切换设备后持续存活。桌面端、移动端与 CLI 可同时附着，通过 libghostty-vt 镜像首帧还原现场。',
+							title: '多端同步、自动 Shell 集成与快照恢复',
+							text: '会话在重启和网络切换后持续存活，通过 libghostty-vt 镜像同步、暗化回滚快照恢复，并为 zsh/bash/fish 自动注入免改 dotfiles 的 OSC 133/7 集成。',
 						},
 						{
 							icon: 'bot-sparkle',
-							title: '8 款 Agent 实时监测与一键审批',
-							text: '零配置检测 Claude Code、Codex、Gemini CLI、OpenCode、Aider、Goose、Amp 与 Cursor Agent，配合原生 Hook 及桌面/移动端一键允许（y）/拒绝（n）。',
+							title: '8 款 Agent、提示词队列与未读直达',
+							text: '零配置检测 Claude Code、Codex、Gemini CLI、OpenCode、Aider、Goose、Amp 与 Cursor Agent，支持 OSC 26/99/7501、防误触提示词队列、通知边框环与 Cmd+Shift+U 跳转。',
 						},
 						{
 							icon: 'columns',
-							title: '分屏、布局预设与 Vim 复制模式',
-							text: '支持二分分屏树、浮动图层、布局预设、窗格缩放、关闭撤销恢复、广播输入、只读锁定与全键盘 Vim 复制模式。',
+							title: '内置浏览器、Diff、Markdown 与工作区模板',
+							text: '在任意分屏树中打开原生 WebView 浏览器、实时 Git Diff、Markdown 与文件查看器，一键应用工作区模板（agent-dev/agent-review/web-preview），并支持拖拽重排标签与会话。',
 						},
 						{
 							icon: 'sliders',
-							title: '检查器、命令片段与快速选取',
-							text: '在 Terminal Inspector 中实时排查终端与 OSC 状态，使用带标签与自动执行的命令片段，并用 Quick-Select 快速提取链接和路径。',
+							title: '全局 Quick Terminal、Git 与端口徽章',
+							text: '提供全局下拉 Quick Terminal（Alt+`）、菜单栏托盘告警计数、侧边栏实时 Git 分支/脏状态、可点击打开浏览器的监听端口筹码，以及检查器、命令片段与 Vim 复制模式。',
 						},
 						{
 							icon: 'code-sparkle',
-							title: 'Lua 5.1 配置与独占模式',
-							text: '在 ~/.config/weft/init.lua 中编写实时生效的 GUI 设置、和弦快捷键、独占模式、Ghostty 主题与命令面板自定义动作。',
+							title: 'Lua 5.1 配置与 Ghostty 导入',
+							text: '在 init.lua 中配置实时选项、和弦键位、独占模式、远程控制守卫与命令面板自定义动作，并支持一键导入 Ghostty、Kitty 与 Alacritty 配置。',
 						},
 						{
 							icon: 'plug-bolt',
 							title: '纯 Go 零 cgo 与多传输协议',
-							text: '支持 Unix Socket、TCP、桌面端 OpenSSH stdio（ssh -T ... weft server stdio）以及带扫码与单设备令牌的 WebSocket，内置 weft cp 与 weft forward。',
+							text: '支持 Unix Socket、TCP、OpenSSH stdio、远端部署（weft server install）及扫码配对 WebSocket，内置 weft cp 与 weft forward。',
 						},
 					],
 				},
@@ -309,8 +311,8 @@ export default defineSite({
 						},
 						{
 							icon: 'sliders',
-							title: '实时 GUI 设置与 Ghostty 主题',
-							text: '在 init.lua 中配置 dark_theme、light_theme、font_size、cursor_style 与 scrollback_mb，重载后立即生效。',
+							title: '实时 GUI 设置与 Ghostty/Kitty/Alacritty 导入',
+							text: '实时生效主题、Quick Terminal 快捷键、托盘图标与远程控制守卫，也可运行 weft import ghostty --apply 一键导入。',
 						},
 					],
 					code: { lang: 'lua', code: luaSnippet },
@@ -319,17 +321,17 @@ export default defineSite({
 					type: 'split',
 					eyebrow: '自动化与 Agent',
 					title: '面向开发者与 AI Agent 的 CLI 套件',
-					text: '所有工作区操作均通过支持 --json 的 CLI 与 JSON-RPC 2.0 控制协议暴露。创建窗格、执行命令、查看活跃 Agent 并确定性抓取终端画面。',
+					text: '所有工作区操作均通过支持 --json 的 CLI 与 JSON-RPC 2.0 控制协议暴露。窗格内同步执行命令、安全排队提示词、多 Agent 收件箱协作并抓取终端画面。',
 					items: [
 						{
 							icon: 'terminal',
-							title: '完整工作区与 Agent 命令集',
-							text: '涵盖 weft split、weft run --wait、weft capture、weft status、weft agent hooks、weft pair、weft cp 与 weft forward，全程支持 --json。',
+							title: '窗格同步执行、模板与内置窗格',
+							text: '使用 weft exec 获取精确退出码，weft recipe open 展开多窗格模板，weft browser/diff/view/markdown 打开内置分屏，weft config doctor 一键体检。',
 						},
 						{
 							icon: 'activity',
-							title: '实时事件发布订阅',
-							text: '通过 weft events 与 weft wait 订阅窗格退出、系统通知以及 block.status_changed 状态跃迁。',
+							title: '提示词队列、Agent 收件箱与事件流',
+							text: '通过 weft send --submit 排队发送指令、weft agent message/inbox 跨窗格传信，并用 weft events 与 weft wait 订阅状态跃迁。',
 						},
 						{
 							icon: 'bell-ring',

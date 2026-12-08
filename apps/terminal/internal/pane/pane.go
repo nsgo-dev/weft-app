@@ -38,6 +38,10 @@ func (v View) Render(cx *core.Scope) core.Node {
 		return core.View{Style: ui.FillRest}
 	}
 
+	if blk.Flavor != "" && blk.Flavor != "terminal" {
+		return v.renderSpecialPane(cx, blk)
+	}
+
 	paneTestID := v.TestID
 	if paneTestID == "" {
 		paneTestID = "pane-" + v.BlockID
@@ -138,18 +142,28 @@ func (v View) Render(cx *core.Scope) core.Node {
 		StyleFunc: func() core.Style {
 			p := store.Palette()
 			st := store.Settings.Get()
+			store.StatusRev.Get()
 			focused := isFocused()
 			multi := isMultiPane()
 			op := core.Alpha(1)
-			if !focused && st.InactivePaneDimming && multi && !v.IsFloating {
+			if !focused && st.InactivePaneDimming && multi && !v.IsFloating && !blk.Unread && blk.Status.State != protocol.ProgramStateBlocked {
 				op = core.Alpha(0.72)
 			}
-			// Edge-to-edge minimalist panes: subtle focus hairline on active split, zero outer chrome.
-			var topBorder core.Points
-			var topColor core.Color
-			if focused && st.ActivePaneBorder && multi && !v.IsFloating {
-				topBorder = 1.5
-				topColor = theme.WithAlpha(p.Accent, 0.72)
+			// Notification Ring on unread/blocked panes (cmux-style attention border),
+			// otherwise subtle active hairline on focused split.
+			var borders core.Edges
+			var borderColors core.EdgeColors
+			if blk.Status.State == protocol.ProgramStateBlocked && !v.IsFloating {
+				c := theme.WithAlpha(p.StatusBlocked, 0.85)
+				borders = core.All(1.5)
+				borderColors = core.EdgeColors{Top: c, Right: c, Bottom: c, Left: c}
+			} else if blk.Unread && !focused && !v.IsFloating {
+				c := theme.WithAlpha(p.Accent, 0.78)
+				borders = core.All(1.5)
+				borderColors = core.EdgeColors{Top: c, Right: c, Bottom: c, Left: c}
+			} else if focused && st.ActivePaneBorder && multi && !v.IsFloating {
+				borders = core.Edges{Top: 1.5}
+				borderColors = core.EdgeColors{Top: theme.WithAlpha(p.Accent, 0.72)}
 			}
 			return core.Style{
 				FlexGrow:     1,
@@ -159,8 +173,8 @@ func (v View) Render(cx *core.Scope) core.Node {
 				Position:     core.Relative,
 				Overflow:     core.Hidden,
 				Background:   p.TermBG,
-				Borders:      core.Edges{Top: topBorder},
-				BorderColors: core.EdgeColors{Top: topColor},
+				Borders:      borders,
+				BorderColors: borderColors,
 				Opacity:      op,
 				Transition:   motion.PaneTransition,
 			}
@@ -531,6 +545,22 @@ func (v View) renderHeader(cx *core.Scope, blk *state.BlockState, isFocused func
 								Content: "·  " + label,
 								Style:   core.Style{FontSize: 10.5, FontWeight: ui.Medium, Color: sc},
 							},
+						}
+						if len(blk.QueuedPrompts) > 0 {
+							nodes = append(nodes, core.View{
+								TestID: "pane-queue-badge-" + v.BlockID,
+								Style: core.Style{
+									Padding:      core.Symmetric(1, 6),
+									CornerRadius: 6,
+									Background:   p.AccentSoft,
+								},
+								Children: []core.Node{
+									core.Text{
+										Content: fmt.Sprintf("Queued: %d", len(blk.QueuedPrompts)),
+										Style:   core.Style{FontSize: 10, FontWeight: ui.Semibold, Color: p.Accent},
+									},
+								},
+							})
 						}
 						if st.State == protocol.ProgramStateBlocked && !blk.ReadOnly {
 							tr := store.Strings()

@@ -18,6 +18,7 @@ Manage your configuration from the CLI:
 - `weft config init [--force] [PATH]` — write a starter `init.lua` configuration file.
 - `weft config get [KEY]` — inspect all evaluated Lua settings (or a single key).
 - `weft config check [PATH]` (alias `validate`) — validate Lua syntax, key specs, and prefix conflicts without reloading.
+- `weft config doctor` — audit `init.lua`, server health, automatic shell integration, and native agent hooks.
 - `weft config reload` — hot-reload `init.lua` on the running Weft server and GUI.
 
 ## Core Lua API
@@ -41,9 +42,21 @@ weft.setting("scrollback_mb", 10)             -- 1..256
 weft.set("active_pane_border", true)
 weft.set("inactive_pane_dimming", false)
 weft.set("show_status_bar", true)
+
+-- Desktop Quick Terminal, Menu Bar Tray & Remote Control Guard
+weft.setting("quick_terminal_enabled", true)
+weft.setting("quick_terminal_hotkey", "alt+grave") -- default: Alt+`
+weft.setting("show_tray_icon", true)
+weft.setting("allow_remote_control", true)         -- set false to block remote UI actions
 ```
 
 Other supported live GUI settings include `theme` (sets both dark and light themes), `tint_with_theme`, `language`, `minimum_contrast`, `option_as_meta`, `allow_clipboard_read`, `allow_clipboard_write`, `no_link_highlight`, `pane_padding_x`, `pane_padding_y`, `transparent`, `autobalance_splits`, `show_tab_activity`, and `show_system_notifications`.
+
+### Quick Terminal, Menu Bar Tray & Remote Control Guard
+
+- **`quick_terminal_enabled`** (`false` by default) & **`quick_terminal_hotkey`** (`"alt+grave"` by default): Enables a top-docked drop-down Quick Terminal panel on desktop that hides on blur and toggles globally from any application via the configured hotkey (or `client.quick_terminal.toggle`).
+- **`show_tray_icon`** (`false` by default): Displays a desktop Menu Bar Tray icon showing live agent alert counts (`Weft (N!)` when panes are blocked, `Weft (N)` when working) with quick actions to toggle Quick Terminal, jump to the next unread agent, open a new window, or open Settings.
+- **`allow_remote_control`** (`true` by default): Acts as a **Remote Control Guard** for incoming remote UI commands (`client.perform`). When set to `false` (via `init.lua` or **Settings → Interface → Allow Remote UI Control**), remote CLI/client UI actions targeting that desktop window are blocked and surfaced as a notice.
 
 ### `weft.bind(keySpec, actionName, args?)` & `weft.unbind(keySpec)`
 
@@ -145,9 +158,56 @@ weft.setting("theme", "Catppuccin Mocha")
 
 You can also place custom Ghostty theme files in `~/.config/weft/themes/` and reference them by filename.
 
+## Importing Ghostty, Kitty & Alacritty Settings
+
+Migrate your existing terminal setup in one command without rewriting settings by hand:
+
+```bash
+# Preview the generated Lua snippet from ~/.config/ghostty/config
+weft import ghostty
+
+# Append imported settings directly into ~/.config/weft/init.lua
+weft import ghostty --apply
+weft import kitty --path ~/.config/kitty/kitty.conf --apply
+weft import alacritty --apply
+```
+
+On desktop, you can also click **Import Ghostty Config** under **Settings → Interface** (`Import ~/.config/ghostty/config`) to apply your Ghostty font, theme, cursor, opacity, Option-as-Meta, scrollback, padding, and clipboard settings live.
+
+## Workspace Recipes & Scrollback Snapshot Recovery
+
+### Workspace Recipes
+
+Save any session's multi-tab and split-pane layout (including terminal commands, working directories, and built-in Browser, Diff, Markdown, or File panes) as a reusable JSON recipe in `~/.config/weft/recipes/<name>.json`. Three starter recipes ship out of the box:
+
+- **`agent-dev`** — Coding agent pane on the left, dev server top-right, tests bottom-right.
+- **`agent-review`** — Shell pane on the left alongside a live Git Diff viewer on the right.
+- **`web-preview`** — Dev terminal on the left with a built-in localhost Browser split on the right.
+
+```bash
+weft recipe list
+weft recipe open agent-dev --dir ~/project
+weft recipe save backend-dev --description "API, worker, and git diff"
+weft recipe delete backend-dev
+```
+
+Recipes can also be opened and saved directly from the GUI Command Palette (`client.recipe.open` / `client.recipe.save`).
+
+### Scrollback Snapshot Recovery
+
+When the Weft server persists workspace snapshots across restarts, each terminal pane stores its split tree position, working directory, launch command, and up to 150 lines (24 KB) of recent scrollback. On restart, Weft restores the layout and feeds the previous scrollback transcript dimmed above a `--- restored session ---` divider so you keep context immediately.
+
+## Built-In Workspace Panes & Live Sidebar Context
+
+Weft extends split panes and the desktop sidebar beyond plain shells:
+
+- **Built-In Non-Terminal Split Panes**: Open a native WebView **Browser** (`weft browser open <url>`), live **Git Diff** viewer (`weft diff [--staged|--branch]` with Unstaged / Staged / Last Commit tabs and copy/refresh controls), **Markdown** preview (`weft markdown <file>`), or numbered **File Viewer** (`weft view <file>`) directly inside any split tree.
+- **Live Sidebar Git & Listening Ports**: Each sidebar tab displays the active pane's live Git branch and dirty indicator (`*`), while the sidebar **PORTS** section surfaces local listening ports as clickable chips (`:3000`, `:5173`, etc.) that open a built-in WebView Browser split for `http://127.0.0.1:<port>`.
+- **Drag-and-Drop Reordering**: Drag sessions vertically in the sidebar or tabs horizontally in the tab bar (and vertically in the sidebar tree) to reorder your workspace without disturbing running processes.
+
 ## Validating & Reloading Safely
 
-Generate, inspect, validate, and hot-reload your configuration without restarting running terminals:
+Generate, inspect, validate, audit, and hot-reload your configuration without restarting running terminals:
 
 ```bash
 # Generate a starter ~/.config/weft/init.lua
@@ -156,6 +216,9 @@ weft config init
 # Inspect evaluated settings
 weft config get
 weft config get dark_theme
+
+# Audit config, server status, shell integration, and agent hooks
+weft config doctor
 
 # Validate syntax, key specs, and prefix conflicts, then reload live
 weft config check && weft config reload

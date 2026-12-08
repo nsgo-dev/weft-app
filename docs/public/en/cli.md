@@ -40,10 +40,30 @@ weft ls --json
 ```
 
 ### `weft run`
-Run a command in a new window/block. Pass `--wait` to wait until the process exits and report its exit code.
+Run a command in a new window/block. Pass `--wait` to wait until the process exits and report its exit code, or `--keep-open` to keep the pane open after exit until Enter is pressed.
 
 ```bash
 weft run --wait --dir ~/project --label tests -- go test -race ./...
+weft run --keep-open --dir ~/project -- make build
+```
+
+### `weft exec`
+Execute a command synchronously inside an existing shell pane via `weft.terminal.exec`, printing captured output and returning the command's exact exit code (`--timeout-sec`, default `60`).
+
+```bash
+weft exec -b blk_01j9 -- go test ./pkg/...
+weft exec -b blk_01j9 --timeout-sec 120 --json -- make check
+```
+
+### `weft pane`
+Concise pane command group for executing commands and managing blocks (`run`/`exec`, `list`/`ls`, `capture`, `split`, `close`). `weft pane run` and `weft pane exec` are aliases of `weft exec`.
+
+```bash
+weft pane run -b blk_01j9 -- git status -sb
+weft pane list --json
+weft pane capture blk_01j9 --lines 80
+weft pane split --split=right
+weft pane close blk_01j9
 ```
 
 ### `weft split`
@@ -53,6 +73,32 @@ Split the focused or target block into a binary split tree node (`--split=right|
 weft split --split=right --ratio 0.45 --cwd ~/project
 ```
 
+### `weft recipe`
+Manage reusable workspace layout templates (`list`/`ls`, `save`, `open`/`apply`, `delete`/`rm`). Ships with built-in starter recipes (`agent-dev`, `agent-review`, `web-preview`) and stores user recipes in `~/.config/weft/recipes/<name>.json`.
+
+```bash
+weft recipe list
+weft recipe open agent-dev --dir ~/project
+weft recipe open web-preview --new-session
+weft recipe save my-stack --description "API, worker, and diff pane"
+weft recipe delete my-stack
+```
+
+### `weft browser`, `weft diff`, `weft view`, `weft markdown`
+Open built-in non-terminal split panes alongside your terminals (`--split right|down`, default `right`):
+
+- `weft browser open <url> [--split right|down]` — open a native WebView browser pane (defaults to `http://127.0.0.1:3000`).
+- `weft diff [--staged|--branch] [--split right|down] [--dir PATH]` — open a live Git Diff viewer (defaults to unstaged changes).
+- `weft view <file> [--split right|down]` — open a read-only file viewer with line numbers (`.md` / `.markdown` files automatically use Markdown preview).
+- `weft markdown <file> [--split right|down]` — open a rendered Markdown preview pane.
+
+```bash
+weft browser open http://localhost:5173 --split right
+weft diff --staged
+weft view ./pkg/server/server.go --split down
+weft markdown ./README.md
+```
+
 ### `weft do`
 Perform a named server, client (`-C`), or Lua action, or evaluate an inline sandboxed Lua snippet via `--lua`.
 
@@ -60,16 +106,24 @@ Perform a named server, client (`-C`), or Lua action, or evaluate an inline sand
 weft do pane.zoom          # alias: toggle_zoom
 weft do pane.undo_close    # alias: undo_close
 weft do client.tab.new
+weft do client.unread.next
 weft do pane.swap_next
 weft do weft.terminal.clear
 weft do --lua "weft.client.queue('pane.split', { direction = 'right' })"
 ```
 
 ### `weft send`
-Write text or bracketed paste (`--paste`) input to a terminal block. Reads stdin if no text is provided. Add `--newline` or `--enter` to submit.
+Write text or bracketed paste (`--paste`) input to a terminal block. Reads stdin if no text is provided. Add `--newline` or `--enter` to send a line ending.
+
+For agent panes, pass `--submit` or `--submit-now` to route through the per-pane FIFO **Prompt Queue** (`weft.terminal.queue_prompt`):
+
+- `--submit` submits immediately when the pane is idle, or queues the prompt while `working`/`blocked` and flushes automatically on turn completion.
+- `--submit-now` submits immediately even while `working`, but refuses with a conflict error while the pane is `blocked` awaiting approval.
 
 ```bash
 weft send -b blk_01j9 --enter "git status"
+weft send -b blk_01j9 --submit "Run the full test suite next"
+weft send -b blk_01j9 --submit-now "Stop and summarize changes"
 ```
 
 ### `weft send-key`
@@ -217,7 +271,7 @@ weft status clear
 ```
 
 ### `weft agent`
-Inspect supported AI coding agents, list live active agents across all sessions, or manage native hooks (`list`/`ls`, `status`, `hooks print|install|uninstall|status|doctor`).
+Inspect supported AI coding agents, list live active agents across all sessions, manage native hooks, or exchange multi-agent inbox messages (`list`/`ls`, `status`, `hooks print|install|uninstall|status|doctor`, `message`/`msg`, `inbox`).
 
 ```bash
 weft agent list
@@ -227,7 +281,13 @@ weft agent hooks install all
 weft agent hooks status
 weft agent hooks doctor all
 weft agent hooks uninstall gemini
+
+# Multi-agent inbox messaging
+weft agent message blk_01ja --from reviewer --submit "Please re-run migrations"
+weft agent inbox --block blk_01ja --unread --mark-read
 ```
+
+`weft agent message <target> [--from NAME] [--reply-to ID] [--submit] <text>` stores a message in the target block's inbox, publishes an `agent.message` event, and optionally queues it through the target pane's Prompt Queue when `--submit` is set. `weft agent inbox [--block ID] [--unread] [--mark-read]` lists inbox messages for a block (or across all blocks).
 
 ### `weft events`
 Stream real-time server pub/sub events as NDJSON (`--json`)—covering block status transitions (`block.status_changed`), resume records (`block.resume_recorded`), notifications (`block.notification`), CWD/title updates, and layout changes.
@@ -264,13 +324,17 @@ weft actions --json
 ## Daemon, Pairing, Config & Utilities
 
 ### `weft server`
-Manage the persistent Weft daemon (`run`, `start`, `status`, `logs`, `stop [--if-idle]`, `stdio`, `pair`).
+Manage the persistent Weft daemon (`run`, `start`, `status`, `logs`, `stop [--if-idle]`, `stdio`, `pair`, `install`).
+
+`weft server install ssh://USER@HOST [--label NAME] [--binary PATH] [--dry-run]` probes the remote host, uploads the `weft` binary to `~/.local/bin/weft`, starts `weft server start --daemon`, and registers the host shortcut locally.
 
 ```bash
 weft server start
 weft server status --json
 weft server logs -n 100
 weft server stop --if-idle
+weft server install ssh://ops@10.0.4.12 --label prod
+weft server install ssh://ops@10.0.4.12 --dry-run
 ```
 
 ### `weft pair`
@@ -285,7 +349,9 @@ weft pair remove <device-id>
 ```
 
 ### `weft config`
-Initialize, inspect, validate, or reload `~/.config/weft/init.lua` (`init`, `get`, `check`/`validate`, `reload`, `path`).
+Initialize, inspect, validate, audit, or reload `~/.config/weft/init.lua` (`init`, `get`, `check`/`validate`, `doctor`, `reload`, `path`).
+
+`weft config doctor` audits `init.lua` syntax and bindings, running server status, automatic shell integration scripts, and native agent hook installation across supported coding agents.
 
 ```bash
 weft config init
@@ -293,7 +359,18 @@ weft config path
 weft config get
 weft config get dark_theme
 weft config check
+weft config doctor
 weft config reload
+```
+
+### `weft import`
+Import terminal settings (font, theme, cursor, opacity, option-as-meta, scrollback, padding, clipboard) from Ghostty, Kitty, or Alacritty into Weft Lua settings (`ghostty`, `kitty`, `alacritty`). Prints the generated Lua snippet by default, or appends it to `~/.config/weft/init.lua` when `--apply` is passed.
+
+```bash
+weft import ghostty
+weft import ghostty --apply
+weft import kitty --path ~/.config/kitty/kitty.conf --apply
+weft import alacritty --apply
 ```
 
 ### `weft keymap`

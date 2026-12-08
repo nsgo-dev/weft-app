@@ -385,6 +385,36 @@ func (v View) renderInterface(cx *core.Scope) core.Node {
 			toggleRow(store, tr.ShowStatusBar, "setting-status-bar",
 				func() bool { return store.Settings.Get().ShowStatusBar },
 				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.ShowStatusBar = on }) }),
+			toggleRow(store, "Quick Terminal (Alt+`)", "setting-quick-terminal",
+				func() bool { return store.Settings.Get().QuickTerminalEnabled },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.QuickTerminalEnabled = on }) }),
+			toggleRow(store, "Menu Bar Tray Icon", "setting-tray-icon",
+				func() bool { return store.Settings.Get().ShowTrayIcon },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.ShowTrayIcon = on }) }),
+			toggleRow(store, "Allow Remote UI Control", "setting-remote-control",
+				func() bool { return store.Settings.Get().AllowRemoteControl },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.AllowRemoteControl = on }) }),
+			settingRow(store, "Import Ghostty Config", core.View{
+				TestID: "setting-import-ghostty",
+				OnPress: func(core.PressEvent) {
+					_ = store.ImportGhosttyConfig("")
+				},
+				StyleFunc: func() core.Style {
+					p := store.Palette()
+					return core.Style{
+						Padding:      core.Symmetric(5, 11),
+						CornerRadius: 7,
+						Background:   p.SurfaceBG,
+						BorderWidth:  1,
+						BorderColor:  p.Border,
+						Cursor:       core.CursorPointer,
+						Hover:        &core.Style{Background: p.HoverBG},
+					}
+				},
+				Children: []core.Node{
+					ui.Text("Import ~/.config/ghostty/config", 11.5, ui.Medium, func() core.Color { return store.Palette().Text }),
+				},
+			}),
 		},
 	}
 }

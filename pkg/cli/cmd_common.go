@@ -135,6 +135,7 @@ func (s *runState) cmdListSessions(ctx context.Context, args []string) error {
 func (s *runState) cmdRun(ctx context.Context, args []string) error {
 	var (
 		waitFlag bool
+		keepOpen bool
 		dir      string
 		label    string
 		hostID   string
@@ -142,6 +143,7 @@ func (s *runState) cmdRun(ctx context.Context, args []string) error {
 	)
 	parsed, err := s.parseCommandFlags(args, []flagDef{
 		{name: "wait", kind: flagBool, onBool: func(v bool) { waitFlag = v }},
+		{name: "keep-open", kind: flagBool, onBool: func(v bool) { keepOpen = v }},
 		{name: "dir", kind: flagString, onString: func(v string) { dir = v }},
 		{name: "cwd", kind: flagString, onString: func(v string) { dir = v }},
 		{name: "label", kind: flagString, onString: func(v string) { label = v }},
@@ -165,6 +167,14 @@ func (s *runState) cmdRun(ctx context.Context, args []string) error {
 	}
 	if len(command) == 0 {
 		return errUsage("run requires a command (e.g. 'weft run -- echo hello')")
+	}
+	if keepOpen {
+		quoted := make([]string, len(command))
+		for i, a := range command {
+			quoted[i] = "'" + strings.ReplaceAll(a, "'", "'\\''") + "'"
+		}
+		script := strings.Join(quoted, " ") + `; __ec=$?; printf '\n[process exited %d — press Enter to close]\n' "$__ec"; read _; exit "$__ec"`
+		command = []string{"/bin/sh", "-c", script}
 	}
 
 	c, err := s.dial(ctx)
@@ -631,14 +641,18 @@ func (s *runState) printRawResult(raw json.RawMessage, fallback string) error {
 
 func (s *runState) cmdSend(ctx context.Context, args []string) error {
 	var (
-		newline bool
-		enter   bool
-		paste   bool
+		newline   bool
+		enter     bool
+		paste     bool
+		submit    bool
+		submitNow bool
 	)
 	parsed, err := s.parseCommandFlags(args, []flagDef{
 		{name: "newline", kind: flagBool, onBool: func(v bool) { newline = v }},
 		{name: "enter", kind: flagBool, onBool: func(v bool) { enter = v }},
 		{name: "paste", kind: flagBool, onBool: func(v bool) { paste = v }},
+		{name: "submit", kind: flagBool, onBool: func(v bool) { submit = v }},
+		{name: "submit-now", kind: flagBool, onBool: func(v bool) { submitNow = v }},
 	})
 	if err != nil {
 		return err
@@ -665,6 +679,31 @@ func (s *runState) cmdSend(ctx context.Context, args []string) error {
 			return errUsage("send requires text arguments or stdin input")
 		}
 		payload = data
+	}
+
+	if submit || submitNow {
+		c, err := s.dial(ctx)
+		if err != nil {
+			return err
+		}
+		defer c.Close()
+		target, err := s.resolveBlock(ctx, c, "")
+		if err != nil {
+			return err
+		}
+		raw, err := c.RawCall(ctx, "weft.terminal.queue_prompt", target.SessionID, map[string]any{
+			"block_id": target.Block.BlockID,
+			"text":     string(payload),
+			"now":      submitNow,
+			"source":   "cli",
+		})
+		if err != nil {
+			return err
+		}
+		if s.global.JSON {
+			return s.writeJSON(json.RawMessage(raw))
+		}
+		return nil
 	}
 
 	if paste {

@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -494,6 +495,53 @@ func (s *Store) Dispatch(action string, args map[string]any) {
 	case "client.settings.agents":
 		s.SettingsCategory.Set(SettingsAgents)
 		s.SettingsOpen.Set(true)
+
+	case "client.unread.next":
+		s.JumpNextUnread()
+
+	case "client.browser.open":
+		u := strArg(args, "url", "http://127.0.0.1:3000")
+		s.OpenSpecialPane("browser", "Browser", u, "")
+
+	case "client.diff.open":
+		src := strArg(args, "source", "unstaged")
+		s.OpenSpecialPane("diff", "Git Diff", "", src)
+
+	case "client.markdown.open":
+		p := strArg(args, "path", "")
+		if p != "" {
+			s.OpenSpecialPane("markdown", filepath.Base(p), p, "")
+		}
+
+	case "client.file.open_pane":
+		p := strArg(args, "path", "")
+		if p != "" {
+			s.OpenSpecialPane("file", filepath.Base(p), p, "")
+		}
+
+	case "client.recipe.open":
+		if name := strArg(args, "name", ""); name != "" {
+			s.OpenRecipe(name)
+		}
+
+	case "client.recipe.save":
+		name := strArg(args, "name", "")
+		if name == "" {
+			if sess := s.ActiveSession(); sess != nil {
+				name = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(sess.Label), " ", "-"))
+			}
+			if name == "" {
+				name = "workspace"
+			}
+		}
+		s.SaveRecipe(name, strArg(args, "description", ""))
+
+	case "client.quick_terminal.toggle":
+		if s.OnQuickTerminal != nil {
+			s.OnQuickTerminal()
+		} else {
+			s.QuickTerminalOpen.Update(func(v bool) bool { return !v })
+		}
 
 	// --- Keymap modes ---
 	case "client.mode.enter", "client.mode.exit", "client.mode.exit_all":

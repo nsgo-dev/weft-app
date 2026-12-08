@@ -143,14 +143,28 @@ func (v View) Render(cx *core.Scope) core.Node {
 			}
 		}
 
-		// Panes
+		// Panes (Open Quickly enriched with Git branch & live agent state)
 		for id, blk := range store.Blocks {
 			id, blk := id, blk
+			subParts := []string{}
+			if blk.GitBranch != "" {
+				br := blk.GitBranch
+				if blk.GitDirty {
+					br += "*"
+				}
+				subParts = append(subParts, br)
+			}
+			if blk.Pwd != "" {
+				subParts = append(subParts, blk.Pwd)
+			}
+			if blk.Status.State != "" && blk.Status.State != "idle" {
+				subParts = append(subParts, blk.Status.State)
+			}
 			add(entry{
 				ID:       "pane-" + id,
 				Group:    tr.GroupPanes,
 				Title:    blk.Title,
-				Subtitle: blk.Pwd,
+				Subtitle: strings.Join(subParts, " · "),
 				IconKind: iconPane,
 				Run:      func() { store.FocusBlock(id) },
 			})
@@ -196,6 +210,11 @@ func (v View) Render(cx *core.Scope) core.Node {
 			{tr.MenuFontReset, "client.font.reset", "mod+0", nil},
 			{"Previous Command Prompt", "client.prompt.previous", "mod+up", nil},
 			{"Next Command Prompt", "client.prompt.next", "mod+down", nil},
+			{"Jump to Next Unread Agent", "client.unread.next", "shift+mod+u", nil},
+			{"Open Built-in Browser Split", "client.browser.open", "", map[string]any{"url": "http://127.0.0.1:3000"}},
+			{"Open Live Git Diff Split", "client.diff.open", "", map[string]any{"source": "unstaged"}},
+			{"Save Current Layout as Recipe", "client.recipe.save", "", nil},
+			{"Toggle Quick Terminal", "client.quick_terminal.toggle", "alt+grave", nil},
 			{"AI Coding Agents & Hooks…", "client.settings.agents", "", nil},
 		}
 		for i, a := range actions {
@@ -230,6 +249,19 @@ func (v View) Render(cx *core.Scope) core.Node {
 				Title:    pr.title,
 				IconKind: iconLayout,
 				Run:      func() { store.Dispatch("layout.preset", map[string]any{"preset": pr.id}) },
+			})
+		}
+
+		// Workspace Recipes (built-in & user-saved layout templates)
+		for _, r := range store.ListRecipes() {
+			r := r
+			add(entry{
+				ID:       "recipe-" + r.Name,
+				Group:    "Recipes",
+				Title:    "Recipe: " + r.Name,
+				Subtitle: r.Description,
+				IconKind: iconLayout,
+				Run:      func() { store.OpenRecipe(r.Name) },
 			})
 		}
 

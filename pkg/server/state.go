@@ -410,6 +410,14 @@ func (s *Server) spawnBlock(spec blockSpawnSpec) (*blockEntry, error) {
 			creator = CreatorTunnel
 		case "onboarding":
 			creator = CreatorOnboard2
+		case "browser":
+			creator = CreatorBrowser
+		case "markdown":
+			creator = CreatorMarkdown
+		case "diff":
+			creator = CreatorDiff
+		case "file":
+			creator = CreatorFile
 		default:
 			creator = CreatorTerminal
 		}
@@ -442,6 +450,18 @@ func (s *Server) spawnBlock(spec blockSpawnSpec) (*blockEntry, error) {
 		creator = CreatorOnboard2
 		step := stringArg(spec.Args, "step")
 		rt = NewOnboardingBlock(step)
+	case CreatorBrowser, "browser":
+		creator = CreatorBrowser
+		rt = NewBrowserBlock(stringArg(spec.Args, "url"))
+	case CreatorMarkdown, "markdown":
+		creator = CreatorMarkdown
+		rt = NewMarkdownBlock(stringArg(spec.Args, "path", "file_path"))
+	case CreatorDiff, "diff":
+		creator = CreatorDiff
+		rt = NewDiffBlock(spec.Dir, stringArg(spec.Args, "source"), stringArg(spec.Args, "patch"))
+	case CreatorFile, "file":
+		creator = CreatorFile
+		rt = NewFileBlock(stringArg(spec.Args, "path", "file_path"))
 	default:
 		return nil, protocol.NewRPCError(protocol.ErrCodeInvalidArgument, fmt.Sprintf("unknown block creator %q", creator), nil)
 	}

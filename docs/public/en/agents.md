@@ -1,6 +1,6 @@
 ---
 title: AI Agent Integration & OSC 7501
-description: Zero-config live detection for 8 AI coding agents, multi-signal status fusion, native hooks, one-tap approval, OSC 7501/7577, and CLI orchestration.
+description: Zero-config live detection for 8 AI coding agents, multi-signal status fusion, OSC 26/99/7501/7577, Prompt Queue, Notification Ring, multi-agent inbox, and automatic shell integration.
 ---
 
 Modern development routinely runs multiple AI coding agents across parallel panes. Weft builds agent observability, approval controls, and deterministic CLI orchestration directly into the terminal server (`pkg/agent`, `pkg/osc`, `pkg/server`).
@@ -24,11 +24,11 @@ Out of the box—without installing plugins or hooks—Weft's built-in detector 
 
 `pkg/agent.Detector` fuses multiple terminal signals into a single debounced `ProgramStatus` stream, prioritized from highest to lowest authority:
 
-1. **Explicit OSC 7501 & Hooks** (`weft status`, native agent hooks, or raw OSC 7501) — authoritative, with a 15-second grace window so noisy PTY output cannot overwrite explicit state transitions.
+1. **Explicit OSC 7501, OSC 26 (Terminal Agent Protocol) & Hooks** (`weft status`, native agent hooks, raw OSC 7501, or OSC 26) — authoritative, with a 15-second grace window so noisy PTY output cannot overwrite explicit state transitions.
 2. **OSC 9;4 Native Progress** — ConEmu/Ghostty progress sequences emitted natively by modern CLIs and agents (5-second grace window).
-3. **OSC 9 / OSC 777 Notifications** — desktop notification titles and bodies classified into `blocked` (permission/approval prompts), `error`, or `done`.
+3. **OSC 9 / OSC 99 / OSC 777 Notifications** — desktop notification titles and bodies (including multi-chunk and base64 Kitty OSC 99 notifications) classified into `blocked` (permission/approval prompts), `error`, or `done`.
 4. **OSC 0/2 Window Titles & Spinners** — Braille and star spinner runes indicate `working`; steady completion markers (such as `✳`) transition to `done`; reclaiming a shell title returns to `idle`.
-5. **OSC 133 Command Marks** — semantic prompt/command boundaries (`A`/`B`/`C`/`D`) track command execution and exit codes.
+5. **OSC 133 Command Marks** — semantic prompt/command boundaries (`A`/`B`/`C`/`D`) injected automatically by Weft's shell integration track command execution and exit codes.
 6. **PTY Output Classification** — streaming ANSI-stripped output analysis detects agent banners, interactive approval prompts, failures, and completion cues.
 
 ## Native Agent Hooks & One-Tap Approval
@@ -66,6 +66,52 @@ Whenever a pane enters the `blocked` state (for example, waiting on a tool permi
 - **Desktop**: The pane header renders inline **Approve (`y`)** and **Deny (`n`)** buttons right next to the status badge.
 - **Mobile**: A dedicated **Approval Quick-Reply bar** appears above the terminal with one-tap **Approve (`y↵`)**, **Deny (`n↵`)**, **Enter (`↵`)**, **Esc**, and **Ctrl+C** actions.
 
+## Attention Management: Notification Ring & Jump to Next Unread
+
+When running agents across multiple sessions and tabs, Weft highlights panes that need attention without interrupting your current focus:
+
+- **Notification Ring**: Any `blocked` pane renders a full-perimeter alert border ring, and any unfocused `unread` pane (from a completion, error, or desktop notification) renders an accent border ring. Unread and blocked panes stay undimmed even when `inactive_pane_dimming` is enabled.
+- **Jump to Next Unread Agent (`Cmd+Shift+U` / `Ctrl+Shift+U`)**: Press `Cmd+Shift+U` on macOS or `Ctrl+Shift+U` on Linux/Windows (`shift+mod+u`, action `client.unread.next`) to jump across sessions and tabs to the highest-priority pane needing attention (`blocked` → unread `error` → `unread` → `error`). Also available in the Command Palette, Menu Bar Tray menu, and Mobile Tools strip.
+
+## Prompt Queue (`weft send --submit` / `--submit-now`)
+
+Every terminal pane maintains a server-side FIFO **Prompt Queue** (`weft.terminal.queue_prompt`, plus `weft.terminal.queue_list` and `weft.terminal.queue_clear`) so you or an orchestrator can queue follow-up prompts safely while an agent is mid-turn:
+
+- **`weft send --submit`**: Dispatches immediately if the pane is `idle`. If the pane is `working` or `blocked`, the prompt is appended to the pane's FIFO queue (showing a `Queued: N` badge in the pane header) and automatically flushed as soon as the turn finishes (`done` or `idle`).
+- **`weft send --submit-now`**: Forces immediate submission even while `working`, **but refuses with a conflict error while the pane is `blocked`** so a queued prompt can never accidentally answer an approval dialog.
+
+```bash
+# Queue a follow-up prompt that auto-flushes when the current agent turn completes
+weft send -b blk_01j9 --submit "Add regression tests for the new parser"
+
+# Force immediate send while working (still blocked-safe when awaiting approval)
+weft send -b blk_01j9 --submit-now "Pause and print current diff summary"
+```
+
+## Multi-Agent Inbox (`weft agent message` & `weft agent inbox`)
+
+Agents running in separate panes can exchange structured messages through the Weft server's per-block inbox (retaining up to 128 messages per block and emitting `agent.message` events):
+
+```bash
+# Send a message to another agent pane's inbox
+weft agent message blk_01ja --from reviewer "Found a race in pkg/server/rpc.go"
+
+# Deliver to inbox and also enqueue directly into the target pane's Prompt Queue
+weft agent message blk_01ja --from reviewer --submit "Fix the race in rpc.go and re-run tests"
+
+# Read unread messages for a pane and mark them read
+weft agent inbox --block blk_01ja --unread --mark-read
+weft agent inbox --json
+```
+
+## Automatic Shell Integration (OSC 133 + OSC 7)
+
+On macOS and Linux, Weft automatically injects lightweight shell integration (`pkg/shellint`) for interactive **zsh**, **bash**, and **fish** shells without modifying your dotfiles (`~/.zshrc`, `~/.bashrc`, or `ZDOTDIR`):
+
+- Emits **OSC 133** semantic prompt and command marks (`A`, `B`, `C` with command line, and `D` with exact exit code) to power accurate `working`/`idle` detection and command boundaries.
+- Emits **OSC 7** live working-directory updates on every prompt so pane headers, sidebar Git branch badges, and new splits inherit your real CWD.
+- Verified via `weft config doctor`. To opt out for a session or globally, set `WEFT_SHELL_INTEGRATION=0` (also accepts `false`, `off`, or `no`).
+
 ## Reporting Status Manually (`weft status`)
 
 Custom scripts, CI tasks, and agent hooks can report status with `weft status`. When `WEFT_SOCKET` and `WEFT_BLOCK` are present in the environment, it updates the block directly via server RPC; otherwise (or with `--osc`) it writes an OSC 7501 sequence to the terminal.
@@ -89,7 +135,7 @@ weft status clear
 weft status working "Building..." --osc
 ```
 
-## OSC 7501 & OSC 7577 Wire Protocols
+## OSC 7501, OSC 26, OSC 99 & OSC 7577 Wire Protocols
 
 ### Standard Status Values
 
@@ -97,7 +143,7 @@ weft status working "Building..." --osc
 | --- | --- | --- |
 | `idle` | Waiting at a prompt with no active work | Neutral dot |
 | `working` | Agent or build tool is actively executing a task | Amber dot |
-| `blocked` | Agent needs user confirmation, input, or approval | Alert badge + one-tap Approve/Deny |
+| `blocked` | Agent needs user confirmation, input, or approval | Alert badge + Notification Ring + one-tap Approve/Deny |
 | `error` | Task failed or encountered an error | Red indicator |
 | `done` | Task finished cleanly and is ready for review | Green dot |
 
@@ -117,8 +163,30 @@ printf '\033]7501;done;All 42 tests passed\007'
 printf '\033]7501;clear\007'
 ```
 
+### OSC 26: Terminal Agent Protocol
+
+Weft parses **OSC 26** key-value status reports (`agent`/`name`, `state`, `session`/`session_id`, `message`, `progress`) and maps states into Weft's `ProgramStatus` (`processing`/`working` → `working`, `awaiting`/`blocked`/`approval` → `blocked`, `done`/`completed` → `done`, `error`/`failed` → `error`, `idle`/`ready` → `idle`):
+
+```bash
+printf '\033]26;agent=claude;state=processing;message=Running tests;progress=50\007'
+printf '\033]26;agent=claude;state=awaiting;message=Approve file write\007'
+```
+
+### OSC 99: Kitty Desktop Notifications
+
+Weft parses **OSC 99** Kitty Desktop Notifications (`i=<id>`, `d=<0|1>` multi-chunk done flag, `p=<title|body>`, `e=<0|1>` base64 decoding) alongside OSC 9 and OSC 777:
+
+```bash
+# Single-chunk title notification
+printf '\033]99;i=build-1;Build finished\007'
+
+# Multi-chunk title + body notification
+printf '\033]99;i=agent-1:d=0:p=title;Claude Code\007'
+printf '\033]99;i=agent-1:d=1:p=body;Waiting for tool approval\007'
+```
+
 :::note[Additional OSC Extensions]
-Alongside OSC 7501, `pkg/osc` parses **OSC 0/2** (titles), **OSC 7** (live CWD tracking), **OSC 9 / OSC 9;4 / OSC 777** (notifications and native progress), **OSC 52** (clipboard), and **OSC 7577** (resume records).
+Alongside OSC 7501, OSC 26, and OSC 99, `pkg/osc` parses **OSC 0/2** (titles), **OSC 7** (live CWD tracking), **OSC 9 / OSC 9;4 / OSC 777** (notifications and native progress), **OSC 52** (clipboard), **OSC 133** (semantic prompt/command marks), and **OSC 7577** (resume records).
 :::
 
 ### OSC 7577: Agent Resume Records

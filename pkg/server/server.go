@@ -80,6 +80,8 @@ type Server struct {
 	tickets         map[string]*streamTicket
 	tunnels         map[string]*tunnelListener
 	pendingReplies  map[string]*pendingClientReply
+	agentInbox      map[string][]protocol.AgentMessage
+	agentMsgSeq     uint64
 }
 
 // New constructs a Weft Server with the provided options. Call Start or Serve to listen.
@@ -117,6 +119,7 @@ func New(opts Options) (*Server, error) {
 		tickets:         make(map[string]*streamTicket),
 		tunnels:         make(map[string]*tunnelListener),
 		pendingReplies:  make(map[string]*pendingClientReply),
+		agentInbox:      make(map[string][]protocol.AgentMessage),
 	}
 	s.loadHosts()
 	if opts.RestoreSessions {

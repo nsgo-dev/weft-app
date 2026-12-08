@@ -11,12 +11,13 @@ Traditional terminal emulators couple the UI process to every PTY—closing the 
 
 Weft unifies both worlds in a single pure-Go architecture:
 
-- **Persistent Server Daemon (`weft server`)**: Owns every PTY, binary split tree, floating layer, scrollback buffer, and OSC/agent state stream. Multiple clients stay in sync simultaneously via live terminal mirroring.
-- **Native `libghostty-vt` Emulation via NSGo**: Modern VT emulation (24-bit color, Kitty graphics & keyboard protocols, synchronized updates, hyperlinks, wide graphemes) with zero cgo across all targets.
-- **8-Agent Live Status & One-Tap Approval**: Built-in zero-config detection (`pkg/agent`) for Claude Code, Codex, Gemini CLI, OpenCode, Aider, Goose, Amp, and Cursor Agent—plus native hooks, OSC 7501/7577 support, and one-tap **Approve (`y`)** / **Deny (`n`)** controls on both desktop and mobile.
-- **Built-In Terminal Productivity**: Terminal Inspector, Command Snippets (with tags and auto-run), Quick-Select, Broadcast Input, Read-Only Lock, Layout Presets, and Vim Copy Mode.
-- **Programmable Lua 5.1 Config**: Live settings (`weft.setting`), chord keymaps (`ctrl+a>|`), exclusive modal bindings (`repeat`), Ghostty themes, and custom JSON-RPC actions in `~/.config/weft/init.lua`.
-- **Multi-Transport Connectivity**: Local Unix domain sockets, TCP, WebSocket (`ws://` / `wss://` with QR pairing and per-device bearer tokens), and desktop OpenSSH stdio bridging (`ssh -T ... weft server stdio`)—with built-in port forwarding (`weft forward`) and file transfer (`weft cp`).
+- **Persistent Server Daemon (`weft server`) & Snapshot Recovery**: Owns every PTY, binary split tree, floating layer, scrollback buffer, and OSC/agent state stream. Multiple clients stay in sync simultaneously via live terminal mirroring, and workspace snapshots restore layouts alongside dimmed scrollback transcripts across restarts.
+- **Native `libghostty-vt` Emulation & Automatic Shell Integration**: Modern VT emulation (24-bit color, Kitty graphics & keyboard protocols, synchronized updates, hyperlinks, wide graphemes) with zero cgo across all targets, plus zero-dotfile OSC 133 + OSC 7 shell integration for `zsh`, `bash`, and `fish` (opt-out via `WEFT_SHELL_INTEGRATION=0`).
+- **8-Agent Live Status, Prompt Queue & Attention Management**: Zero-config detection (`pkg/agent`) for Claude Code, Codex, Gemini CLI, OpenCode, Aider, Goose, Amp, and Cursor Agent—plus native hooks, OSC 7501/26/99/7577 support, one-tap **Approve (`y`)** / **Deny (`n`)**, a per-pane FIFO Prompt Queue (`weft send --submit`), multi-agent inbox (`weft agent message`), Notification Ring borders, and `Cmd+Shift+U` Next Unread Agent jump.
+- **Built-In Workspace Panes & Live Context**: Open native WebView **Browser** (`weft browser`), live **Git Diff** (`weft diff`), **Markdown** (`weft markdown`), and **File Viewer** (`weft view`) panes inside any split tree. Sidebar tabs show live Git branch/dirty badges, clickable **Listening Ports** chips open Browser splits, and sessions/tabs support drag-and-drop reordering.
+- **Workspace Recipes, Quick Terminal & Productivity Tools**: Reusable layout templates (`weft recipe` with built-in `agent-dev`, `agent-review`, and `web-preview`), desktop Global Quick Terminal (`Alt+\``), optional Menu Bar Tray icon, Remote Control Guard (`allow_remote_control`), Terminal Inspector, Command Snippets, Quick-Select, Broadcast Input, Read-Only Lock, Layout Presets, and Vim Copy Mode.
+- **Programmable Lua 5.1 Config & Config Import**: Live settings (`weft.setting`), chord keymaps (`ctrl+a>|`), exclusive modal bindings (`repeat`), Ghostty themes, custom JSON-RPC actions in `~/.config/weft/init.lua`, and one-command import from Ghostty, Kitty, or Alacritty (`weft import`).
+- **Multi-Transport Connectivity**: Local Unix domain sockets, TCP, WebSocket (`ws://` / `wss://` with QR pairing and per-device bearer tokens), and desktop OpenSSH stdio bridging (`ssh -T ... weft server stdio`)—with remote server bootstrap (`weft server install`), port forwarding (`weft forward`), and file transfer (`weft cp`).
 
 ## Cross-Platform Support
 
@@ -41,7 +42,7 @@ Weft organizes your workspace into four primitives:
 
 1. **Session**: A named workspace container (for example, `api-refactor` or `prod-ops`) with its own working directory, environment, and window list.
 2. **Window (Tab)**: A tab inside a session holding a binary split tree of tiled blocks plus an optional layer of floating overlay blocks.
-3. **Block (Pane)**: An individual terminal surface backed by a PTY (or custom block creator) with a unique ID such as `blk_01j9`, its own `libghostty-vt` mirror state, CWD, title, and live program/agent status.
+3. **Block (Pane)**: An individual terminal surface backed by a PTY (or a built-in Browser, Live Git Diff, Markdown, or File Viewer pane) with a unique ID such as `blk_01j9`, its own `libghostty-vt` mirror state, CWD, Git branch status, title, Prompt Queue, and live program/agent status.
 4. **Client**: Any connected GUI instance, CLI invocation, or automation agent attached over the JSON-RPC control protocol and framed binary data stream.
 
 ## Next Steps

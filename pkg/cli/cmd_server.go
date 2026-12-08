@@ -77,6 +77,8 @@ func (s *runState) cmdServer(ctx context.Context, args []string) error {
 		return s.cmdServerStdio(ctx, rest)
 	case "pair":
 		return s.cmdPair(ctx, rest)
+	case "install":
+		return s.cmdServerInstall(ctx, rest)
 	default:
 		return errUsage("unknown server subcommand %q (expected run, start, status, logs, stop, stdio, pair)", sub)
 	}
@@ -364,6 +366,8 @@ func (s *runState) cmdConfig(ctx context.Context, args []string) error {
 		return s.cmdConfigGet(rest)
 	case "check", "validate":
 		return s.cmdConfigCheck(rest)
+	case "doctor":
+		return s.cmdConfigDoctor(ctx, rest)
 	case "reload":
 		return s.cmdConfigReload(ctx, rest)
 	case "path":
