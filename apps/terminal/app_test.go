@@ -619,7 +619,14 @@ func TestVisualAcceptanceMobile(t *testing.T) {
 	time.Sleep(180 * time.Millisecond)
 	a.Screenshot("mobile_03_terminal")
 
-	// 4. Dismiss iOS keyboard via one-tap topbar button so bottom tabbar restores, then open Settings
+	// 4. Open native full-screen Mobile Snippets directly from terminal topbar
+	a.Press("id:mobile-terminal-snippets")
+	a.Find("id:snippets-modal")
+	time.Sleep(200 * time.Millisecond)
+	a.Screenshot("mobile_04_snippets")
+	a.Press("id:snippets-close")
+
+	// 5. Dismiss keyboard if open so bottom tabbar restores, then open full-screen Settings
 	if a.Exists("id:mobile-dismiss-keyboard") {
 		a.Press("id:mobile-dismiss-keyboard")
 		a.WaitUntil(2*time.Second, func() bool {
@@ -630,15 +637,15 @@ func TestVisualAcceptanceMobile(t *testing.T) {
 	a.Press("id:mobile-open-settings")
 	a.Find("id:settings-modal")
 	time.Sleep(240 * time.Millisecond)
-	a.Screenshot("mobile_04_settings")
+	a.Screenshot("mobile_05_settings")
 
-	// 5. Light Mode parity on iPhone
+	// 6. Light Mode parity on iPhone
 	scopeRun(a, store, func() {
 		store.Dispatch("client.appearance.switch_mode", map[string]any{"mode": "light"})
 		store.SettingsOpen.Set(false)
 	})
 	time.Sleep(200 * time.Millisecond)
-	a.Screenshot("mobile_05_light_mode")
+	a.Screenshot("mobile_06_light_mode")
 }
 
 func TestCommandPaletteAcronymAndArrowNavigation(t *testing.T) {
@@ -688,6 +695,87 @@ func TestSplitDividerDoubleClickBalance(t *testing.T) {
 	if got < 0.49 || got > 0.51 {
 		t.Fatalf("expected double-click on split divider to reset ratio to 0.50, got %.3f", got)
 	}
+}
+
+func TestSidebarSessionCollapseRenameAndResizeReset(t *testing.T) {
+	a, store := startDesktopTestApp(t)
+
+	// Collapse session 0: tab-0 hides.
+	a.Find("id:tab-0")
+	a.Press("id:sidebar-session-0-collapse")
+	a.WaitUntil(time.Second, func() bool {
+		return !a.Exists("id:tab-0")
+	})
+
+	// Expand session 0: tab-0 returns.
+	a.Press("id:sidebar-session-0-collapse")
+	a.Find("id:tab-0")
+
+	// Inline session rename via RenamingSessionID.
+	sessID := store.Sessions[0].SessionID
+	scopeRun(a, store, func() {
+		store.RenamingSessionID.Set(sessID)
+	})
+	a.Find("id:session-rename-input")
+	scopeRun(a, store, func() {
+		store.Dispatch("session.rename", map[string]any{"session_id": sessID, "label": "Work"})
+		store.RenamingSessionID.Set("")
+	})
+	a.WaitUntil(time.Second, func() bool {
+		return store.Sessions[0].Label == "Work"
+	})
+
+	// Double-click sidebar resize handle resets width back to DefaultSidebarWidth.
+	scopeRun(a, store, func() {
+		store.SetSidebarWidth(310, false)
+	})
+	if store.SidebarWidth.Get() != 310 {
+		t.Fatalf("expected sidebar width 310, got %.1f", store.SidebarWidth.Get())
+	}
+	a.Press("id:sidebar-resize-handle")
+	a.Press("id:sidebar-resize-handle")
+	a.WaitUntil(time.Second, func() bool {
+		return store.SidebarWidth.Get() == state.DefaultSidebarWidth
+	})
+}
+
+func TestMobileNativeSnippetsAndQuickSelect(t *testing.T) {
+	var store *state.Store
+	a := nsgotest.Start(
+		t,
+		app.NewRoot(state.Options{DemoMode: true}, func(s *state.Store) {
+			store = s
+		}),
+		nsgotest.Idiom(core.IdiomPhone),
+		nsgotest.Size(390, 844),
+		nsgotest.Locale("en-US"),
+	)
+
+	a.Press("id:mobile-tab-terminal")
+	a.Find("id:mobile-terminal-topbar")
+	scopeRun(a, store, func() {
+		if blk := store.ActiveBlock(); blk != nil && blk.Terminal != nil {
+			blk.Terminal.Feed([]byte("Check https://weft.nsgo.dev/docs for details\r\n"))
+		}
+	})
+
+	// Open and close full-screen Mobile Snippets.
+	a.Press("id:mobile-terminal-snippets")
+	a.Find("id:snippets-modal")
+	a.Find("id:snippet-row-0")
+	a.Press("id:snippets-close")
+	a.WaitUntil(time.Second, func() bool {
+		return !store.SnippetsOpen.Get()
+	})
+
+	// Open and close full-screen Mobile Quick-Select.
+	a.Press("id:mobile-terminal-quickselect")
+	a.Find("id:quickselect-modal")
+	a.Find("id:quickselect-item-0")
+	a.Press("id:quickselect-close")
+	a.WaitUntil(time.Second, func() bool {
+		return !store.QuickSelectOpen.Get()
+	})
 }
 
 // ScopeRun helper posts fn onto the store's engine loop and waits briefly so tests

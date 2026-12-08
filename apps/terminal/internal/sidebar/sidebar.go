@@ -28,10 +28,15 @@ func (v View) Render(cx *core.Scope) core.Node {
 	store := v.Store
 	var lastTabTapID string
 	var lastTabTapAt time.Time
+	var lastSessTapID string
+	var lastSessTapAt time.Time
 
 	cx.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways}, func() {
 		if store.RenamingWindowID.Get() != "" {
 			store.RenamingWindowID.Set("")
+		}
+		if store.RenamingSessionID.Get() != "" {
+			store.RenamingSessionID.Set("")
 		}
 	})
 
@@ -102,7 +107,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 						if store.SidebarTab.Get() == state.SidebarActivity {
 							return v.renderActivityList(cx)
 						}
-						return v.renderSessionTree(cx, &lastTabTapID, &lastTabTapAt)
+						return v.renderSessionTree(cx, &lastTabTapID, &lastTabTapAt, &lastSessTapID, &lastSessTapAt)
 					}),
 				},
 			},
@@ -187,7 +192,7 @@ func (v View) renderTopBar(cx *core.Scope) core.Node {
 	}
 }
 
-func (v View) renderSessionTree(cx *core.Scope, lastTapID *string, lastTapAt *time.Time) core.Node {
+func (v View) renderSessionTree(cx *core.Scope, lastTapID *string, lastTapAt *time.Time, lastSessTapID *string, lastSessTapAt *time.Time) core.Node {
 	store := v.Store
 	activeSessID := store.ActiveSessionID.Get()
 	p := store.Palette()
@@ -198,37 +203,148 @@ func (v View) renderSessionTree(cx *core.Scope, lastTapID *string, lastTapAt *ti
 		isActiveSess := sess.SessionID == activeSessID
 		collapsed := store.CollapsedSessions[sess.SessionID]
 
-		// Quiet session section header (like Rex's subtle group label above tab pills)
+		openSessionMenu := func(pos core.Point) {
+			if !desktop.IsAvailable(cx) {
+				return
+			}
+			tr := store.Strings()
+			items := []desktop.MenuItem{
+				{Label: tr.NewTab, Shortcut: "mod+t", OnSelect: func() {
+					store.SelectSession(sess.SessionID)
+					store.Dispatch("client.tab.new", nil)
+				}},
+				{Label: tr.Rename, OnSelect: func() {
+					store.SelectSession(sess.SessionID)
+					store.RenamingSessionID.Set(sess.SessionID)
+				}},
+				{Label: func() string {
+					if collapsed {
+						return "Expand"
+					}
+					return "Collapse"
+				}(), OnSelect: func() {
+					store.ToggleSessionCollapsed(sess.SessionID)
+				}},
+			}
+			if len(store.Sessions) > 1 {
+				items = append(items,
+					desktop.MenuItem{Separator: true},
+					desktop.MenuItem{Label: tr.Close, OnSelect: func() {
+						store.Dispatch("session.close", map[string]any{"session_id": sess.SessionID})
+					}},
+				)
+			}
+			desktop.PopupMenu(cx, items, pos, nil)
+		}
+
+		// Quiet session section header with collapse chevron, double-click inline rename, and context menu
 		topMargin := core.Points(2)
 		if sIdx > 0 {
 			topMargin = 12
 		}
+		chevIcon := lucide.ChevronDown
+		if collapsed {
+			chevIcon = lucide.ChevronRight
+		}
+		var sessLabelNode core.Node
+		if store.RenamingSessionID.Get() == sess.SessionID {
+			sessRenameBuf := core.NewSignal(cx, sess.Label)
+			sessLabelNode = core.Input{
+				TestID:    "session-rename-input",
+				AutoFocus: true,
+				Value:     sessRenameBuf.Get,
+				OnChange:  sessRenameBuf.Set,
+				OnSubmit: func(text string) {
+					store.Dispatch("session.rename", map[string]any{"session_id": sess.SessionID, "label": text})
+					store.RenamingSessionID.Set("")
+				},
+				OnBlur: func() {
+					if store.RenamingSessionID.Get() == sess.SessionID {
+						store.Dispatch("session.rename", map[string]any{"session_id": sess.SessionID, "label": sessRenameBuf.Get()})
+						store.RenamingSessionID.Set("")
+					}
+				},
+				Style: core.Style{FlexGrow: 1, Height: core.Pt(20), FontSize: 11, Color: p.Text},
+			}
+		} else {
+			labelColor := p.TextFaint
+			if isActiveSess {
+				labelColor = p.TextMuted
+			}
+			sessLabelNode = core.Text{
+				Content:  sess.Label,
+				MaxLines: 1,
+				Style: core.Style{
+					FontSize:      11,
+					FontWeight:    ui.Medium,
+					LetterSpacing: 0.1,
+					Color:         labelColor,
+					FlexShrink:    core.Shrink(1),
+				},
+			}
+		}
+
+		sessLeft := []core.Node{
+			core.View{
+				TestID: fmt.Sprintf("sidebar-session-%d-collapse", sIdx),
+				OnPress: func(core.PressEvent) {
+					store.ToggleSessionCollapsed(sess.SessionID)
+				},
+				Style: core.Style{
+					Width:          core.Pt(16),
+					Height:         core.Pt(16),
+					CornerRadius:   4,
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifyCenter,
+					Opacity:        core.Alpha(0.55),
+					Cursor:         core.CursorPointer,
+					Transition:     motion.FastTransition,
+					Hover:          &core.Style{Background: p.HoverBG, Opacity: core.Alpha(1)},
+				},
+				Children: []core.Node{
+					ui.Icon(chevIcon, 10.5, ui.Fixed(p.TextFaint)),
+				},
+			},
+			sessLabelNode,
+		}
+		if collapsed {
+			sessLeft = append(sessLeft, core.Text{
+				Content: fmt.Sprintf("%d", len(sess.Windows)),
+				Style:   core.Style{FontSize: 10, Color: p.TextFaint, FontVariant: core.FontTabularNums},
+			})
+		}
+
 		nodes = append(nodes, core.View{
 			TestID: fmt.Sprintf("sidebar-session-%d", sIdx),
 			OnPress: func(core.PressEvent) {
+				now := time.Now()
+				if !v.Overlay && *lastSessTapID == sess.SessionID && now.Sub(*lastSessTapAt) < 350*time.Millisecond {
+					*lastSessTapID = ""
+					*lastSessTapAt = time.Time{}
+					store.RenamingSessionID.Set(sess.SessionID)
+					return
+				}
+				*lastSessTapID = sess.SessionID
+				*lastSessTapAt = now
 				store.SelectSession(sess.SessionID)
+			},
+			OnContextMenu: func(ev core.ContextMenuEvent) {
+				openSessionMenu(ev.PagePosition)
 			},
 			Style: core.Style{
 				Direction:      core.Row,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifySpaceBetween,
-				Height:         core.Pt(22),
-				Padding:        core.Edges{Left: 10, Right: 6},
+				Height:         core.Pt(24),
+				Padding:        core.Edges{Left: 4, Right: 6},
 				Margin:         core.Edges{Top: topMargin, Bottom: 4},
 				CornerRadius:   6,
 				Cursor:         core.CursorPointer,
 			},
 			Children: []core.Node{
-				core.Text{
-					Content:  sess.Label,
-					MaxLines: 1,
-					Style: core.Style{
-						FontSize:      11,
-						FontWeight:    ui.Medium,
-						LetterSpacing: 0.1,
-						Color:         p.TextFaint,
-						FlexShrink:    core.Shrink(1),
-					},
+				core.View{
+					Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
+					Children: sessLeft,
 				},
 				core.View{
 					TestID: fmt.Sprintf("sidebar-session-%d-new-tab", sIdx),

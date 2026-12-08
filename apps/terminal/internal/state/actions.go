@@ -62,12 +62,24 @@ func (s *Store) Dispatch(action string, args map[string]any) {
 		s.cycleSession(-1)
 
 	case "session.rename":
-		if sess := s.ActiveSession(); sess != nil {
+		var target *SessionState
+		if id := strArg(args, "session_id", ""); id != "" {
+			for _, sess := range s.Sessions {
+				if sess.SessionID == id {
+					target = sess
+					break
+				}
+			}
+		} else {
+			target = s.ActiveSession()
+		}
+		if target != nil {
 			if lbl := strings.TrimSpace(strArg(args, "label", "")); lbl != "" {
-				sess.Label = lbl
+				target.Label = lbl
 				s.bump()
 				if rs, ok := s.backend.(RemoteSyncer); ok {
-					go func() { _ = rs.SyncRenameSession(context.Background(), sess.SessionID, lbl) }()
+					sid := target.SessionID
+					go func() { _ = rs.SyncRenameSession(context.Background(), sid, lbl) }()
 				}
 			}
 		}

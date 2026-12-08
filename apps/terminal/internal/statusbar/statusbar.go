@@ -52,6 +52,11 @@ func (v View) Render(cx *core.Scope) core.Node {
 				}
 				broadcast := win != nil && win.Broadcast
 				zoomed := win != nil && win.Layout != nil && win.Layout.ZoomedBlockID != ""
+				paneCount := 0
+				if win != nil && win.Layout != nil && win.Layout.Tiled != nil && win.Layout.Tiled.Tree != nil {
+					paneCount = len(win.Layout.Tiled.Tree.BlockOrder())
+				}
+				fontSize := store.Settings.Get().FontSize
 
 				var leftItems []core.Node
 				leftItems = append(leftItems,
@@ -107,23 +112,77 @@ func (v View) Render(cx *core.Scope) core.Node {
 						},
 						core.View{
 							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, FlexShrink: core.NoShrink},
-							Children: []core.Node{
-								core.Text{
-									TestID:  "status-bar-size",
-									Content: fmt.Sprintf("%d×%d", cols, rows),
-									Style:   core.Style{FontSize: 10.5, FontFamily: ui.Mono, Color: p.TextFaint, FontVariant: core.FontTabularNums},
-								},
-								sep(p),
-								barAction(p, lucide.Crosshair, tr.QuickSelect, "statusbar-quickselect", store.QuickSelectOpen.Get(), func() {
-									store.Dispatch("client.quick_select.toggle", nil)
-								}),
-								barAction(p, lucide.Bookmark, tr.Snippets, "statusbar-snippets", store.SnippetsOpen.Get(), func() {
-									store.Dispatch("client.snippets.toggle", nil)
-								}),
-								barAction(p, lucide.PanelRight, tr.Inspector, "statusbar-inspector", store.InspectorOpen.Get(), func() {
-									store.Dispatch("client.inspector.toggle", nil)
-								}),
-							},
+							Children: func() []core.Node {
+								var right []core.Node
+								if paneCount > 1 {
+									right = append(right, core.Text{
+										Content: fmt.Sprintf("%d panes", paneCount),
+										Style:   core.Style{FontSize: 10, Color: p.TextFaint, FontVariant: core.FontTabularNums},
+									}, sep(p))
+								}
+								if fontSize != 13 {
+									right = append(right, core.View{
+										TestID: "statusbar-font-reset",
+										OnPress: func(core.PressEvent) {
+											store.Dispatch("client.font.reset", nil)
+										},
+										Style: core.Style{
+											Padding:      core.Symmetric(1, 5),
+											CornerRadius: 4,
+											Background:   p.InputBG,
+											Cursor:       core.CursorPointer,
+											Hover:        &core.Style{Background: p.HoverBG},
+										},
+										Children: []core.Node{
+											core.Text{
+												Content: fmt.Sprintf("%.0fpt", fontSize),
+												Style:   core.Style{FontSize: 10, FontFamily: ui.Mono, Color: p.Accent, FontVariant: core.FontTabularNums},
+											},
+										},
+									}, sep(p))
+								}
+								themeIcon := lucide.Moon
+								if p.Dark {
+									themeIcon = lucide.Sun
+								}
+								right = append(right,
+									core.Text{
+										TestID:  "status-bar-size",
+										Content: fmt.Sprintf("%d×%d", cols, rows),
+										Style:   core.Style{FontSize: 10.5, FontFamily: ui.Mono, Color: p.TextFaint, FontVariant: core.FontTabularNums},
+									},
+									sep(p),
+									barAction(p, lucide.Crosshair, tr.QuickSelect, "statusbar-quickselect", store.QuickSelectOpen.Get(), func() {
+										store.Dispatch("client.quick_select.toggle", nil)
+									}),
+									barAction(p, lucide.Bookmark, tr.Snippets, "statusbar-snippets", store.SnippetsOpen.Get(), func() {
+										store.Dispatch("client.snippets.toggle", nil)
+									}),
+									barAction(p, lucide.PanelRight, tr.Inspector, "statusbar-inspector", store.InspectorOpen.Get(), func() {
+										store.Dispatch("client.inspector.toggle", nil)
+									}),
+									core.View{
+										TestID: "statusbar-theme-toggle",
+										Label:  tr.MenuToggleTheme,
+										OnPress: func(core.PressEvent) {
+											store.Dispatch("client.appearance.switch_mode", nil)
+										},
+										Style: core.Style{
+											Width:          core.Pt(20),
+											Height:         core.Pt(18),
+											CornerRadius:   4,
+											AlignItems:     core.AlignCenter,
+											JustifyContent: core.JustifyCenter,
+											Cursor:         core.CursorPointer,
+											Hover:          &core.Style{Background: p.HoverBG},
+										},
+										Children: []core.Node{
+											ui.Icon(themeIcon, 11, ui.Fixed(p.TextFaint)),
+										},
+									},
+								)
+								return right
+							}(),
 						},
 					},
 				}
