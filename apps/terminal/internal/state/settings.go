@@ -62,8 +62,8 @@ func DefaultSettings() Settings {
 		TintWithTheme: true,
 		Language:      i18n.LangAuto,
 
-		PanePaddingX:                14,
-		PanePaddingY:                10,
+		PanePaddingX:                16,
+		PanePaddingY:                14,
 		FillPaddingWithProgramColor: true,
 		ActivePaneBorder:            true,
 		InactivePaneDimming:         true,

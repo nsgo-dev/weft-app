@@ -209,7 +209,7 @@ func NewStore(cx *core.Scope, opts Options) *Store {
 		KeymapRev:         core.NewSignal(cx, uint64(0)),
 		ActiveSessionID:   core.NewSignal(cx, ""),
 		SidebarOpen:       core.NewSignal(cx, true),
-		SidebarWidth:      core.NewSignal(cx, 240.0),
+		SidebarWidth:      core.NewSignal(cx, 224.0),
 		SidebarTab:        core.NewSignal(cx, SidebarSessions),
 		ActivitySort:      core.NewSignal(cx, ActivityBySession),
 		SidebarFilter:     core.NewSignal(cx, ""),

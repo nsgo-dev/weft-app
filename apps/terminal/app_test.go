@@ -43,7 +43,6 @@ func TestBootAndInitialRender(t *testing.T) {
 	a, store := startDesktopTestApp(t)
 	a.Find("id:weft-root")
 	a.Find("id:sidebar")
-	a.Find("id:tabbar")
 	a.Find("id:workspace")
 	a.Find("id:terminal-active")
 
@@ -92,7 +91,9 @@ func TestTabsCreateSwitchAndClose(t *testing.T) {
 	}
 
 	// Close tab 1.
-	a.Press("id:tab-1-close")
+	scopeRun(a, store, func() {
+		store.Dispatch("client.tab.close", map[string]any{"window_id": secondTabID})
+	})
 	if len(sess.Windows) != 1 {
 		t.Fatalf("expected 1 tab after close, got %d", len(sess.Windows))
 	}
@@ -104,8 +105,8 @@ func TestSplitsFocusZoomAndBalance(t *testing.T) {
 	origBlock := win.Layout.FocusedBlockID
 
 	// Split right, then split down.
-	a.Press("id:toolbar-split-right")
 	scopeRun(a, store, func() {
+		store.Dispatch("pane.split", map[string]any{"direction": "right"})
 		store.Dispatch("pane.split", map[string]any{"direction": "down"})
 	})
 
@@ -235,7 +236,9 @@ func TestCopyModeEnterMoveAndExit(t *testing.T) {
 
 func TestOSC7501StatusUpdates(t *testing.T) {
 	a, store := startDesktopTestApp(t)
-	a.Press("id:toolbar-split-right")
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.split", map[string]any{"direction": "right"})
+	})
 	win := store.ActiveWindow()
 	blocks := win.Layout.Tiled.Tree.BlockOrder()
 	b0, b1 := blocks[0], blocks[1]
@@ -344,7 +347,6 @@ func TestNarrowDesktopDrawerLayout(t *testing.T) {
 		nsgotest.Locale("en-US"),
 	)
 	a.Find("id:weft-root")
-	a.Find("id:tabbar")
 	a.Find("id:workspace")
 	if store.SidebarOpen.Get() {
 		t.Fatal("expected sidebar initially collapsed on narrow desktop viewport")
@@ -383,8 +385,8 @@ func TestVisualAcceptanceDesktop(t *testing.T) {
 	// 1. Multi-pane workspace with live OSC 7501 agent statuses & macOS vibrancy sidebar
 	a.Press("id:toolbar-new-tab")
 	a.Press("id:tab-0")
-	a.Press("id:toolbar-split-right")
 	scopeRun(a, store, func() {
+		store.Dispatch("pane.split", map[string]any{"direction": "right"})
 		store.Dispatch("pane.split", map[string]any{"direction": "down"})
 	})
 	win := store.ActiveWindow()
