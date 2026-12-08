@@ -7,97 +7,186 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.2.0)"
+        description: "Release tag (e.g. v0.1.0)"
         required: false
         type: string
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  MACOS_SIGNING_IDENTITY: "Developer ID Application: YLDM Co., Ltd. (LXCL4Z68GU)"
 
 jobs:
-  cli:
-    name: Build CLI (${{ matrix.goos }}/${{ matrix.goarch }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - goos: darwin
-            goarch: arm64
-            ext: ""
-            archive: tar.gz
-          - goos: darwin
-            goarch: amd64
-            ext: ""
-            archive: tar.gz
-          - goos: linux
-            goarch: amd64
-            ext: ""
-            archive: tar.gz
-          - goos: linux
-            goarch: arm64
-            ext: ""
-            archive: tar.gz
-          - goos: windows
-            goarch: amd64
-            ext: ".exe"
-            archive: zip
+  macos:
+    name: Build & Sign macOS (DMG + CLI)
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      GOFLAGS: -trimpath
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: "1.27.4"
-      - name: Build weft CLI
+
+      - name: Import Developer ID certificate and notary key
+        id: signing
         env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: "0"
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPSTORE_API_KEY_P8: ${{ secrets.APPSTORE_API_KEY_P8 }}
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+        run: |
+          for name in MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD APPSTORE_API_KEY_P8 APPSTORE_API_KEY_ID APPSTORE_API_ISSUER_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing required signing secret: $name"
+              exit 1
+            fi
+          done
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(openssl rand -base64 24)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | xargs)
+          hash="$(security find-identity -v -p codesigning "$keychain" | grep -F "\"$MACOS_SIGNING_IDENTITY\"" | awk 'NR == 1 {print $2}')"
+          if [ -z "$hash" ]; then
+            echo "::error::MACOS_CERTIFICATE does not contain $MACOS_SIGNING_IDENTITY"
+            exit 1
+          fi
+          key="$RUNNER_TEMP/notary-key.p8"
+          printf '%s' "$APPSTORE_API_KEY_P8" | base64 --decode > "$key"
+          chmod 600 "$key"
+          {
+            echo "keychain=$keychain"
+            echo "identity=$hash"
+            echo "notary-key=$key"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build, sign, and notarize macOS DMGs (arm64 + x64)
+        env:
+          IDENTITY: ${{ steps.signing.outputs.identity }}
+          NSGO_NOTARY_KEY: ${{ steps.signing.outputs.notary-key }}
+          NSGO_NOTARY_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          NSGO_NOTARY_ISSUER: ${{ secrets.APPSTORE_API_ISSUER_ID }}
           INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          RAW_TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          APP_VER="${RAW_TAG#v}"
+          if [[ ! "${APP_VER}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            APP_VER="0.1.0"
+          fi
+          (cd apps/terminal && go tool nsgo build \
+            -target macos_arm64,macos_x64 \
+            -version "${APP_VER}" \
+            -sign "${IDENTITY}" \
+            -output "$RUNNER_TEMP/packages")
+
+      - name: Verify macOS app & DMG signatures and notarization
+        run: |
+          shopt -s nullglob
+          for target in macos_arm64 macos_x64; do
+            apps=("$RUNNER_TEMP"/packages/Weft-*-"$target"/Weft.app)
+            if [ "${#apps[@]}" -ne 1 ]; then
+              echo "::error::Expected 1 Weft.app for $target, found ${#apps[@]}"
+              exit 1
+            fi
+            codesign --verify --deep --strict --verbose=2 "${apps[0]}"
+            codesign -dvv "${apps[0]}" 2>&1 | grep -F "Authority=$MACOS_SIGNING_IDENTITY"
+            dmgs=("$RUNNER_TEMP"/packages/releases/*-"${target/_/-}".dmg)
+            if [ "${#dmgs[@]}" -ne 1 ]; then
+              echo "::error::Expected 1 DMG for $target, found ${#dmgs[@]}"
+              exit 1
+            fi
+            xcrun stapler validate "${dmgs[0]}"
+            spctl --assess --type open --context context:primary-signature --verbose=2 "${dmgs[0]}"
+          done
+
+      - name: Build, sign, and notarize macOS weft CLI (arm64 + amd64)
+        env:
+          IDENTITY: ${{ steps.signing.outputs.identity }}
+          NOTARY_KEY: ${{ steps.signing.outputs.notary-key }}
+          NOTARY_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+          INPUT_TAG: ${{ inputs.tag }}
+          CGO_ENABLED: "0"
         run: |
           VERSION="${INPUT_TAG:-${GITHUB_REF_NAME}}"
           COMMIT="${GITHUB_SHA::12}"
           BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          mkdir -p dist/stage
-          go build -trimpath \
-            -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.builtAt=${BUILT_AT}" \
-            -o "dist/stage/weft${{ matrix.ext }}" \
-            ./cmd/weft
-          cp LICENSE README.md dist/stage/
-          ASSET="weft_${{ matrix.goos }}_${{ matrix.goarch }}.${{ matrix.archive }}"
-          if [ "${{ matrix.archive }}" = "zip" ]; then
-            (cd dist/stage && zip -q "../${ASSET}" "weft${{ matrix.ext }}" LICENSE README.md)
-          else
-            tar -C dist/stage -czf "dist/${ASSET}" "weft${{ matrix.ext }}" LICENSE README.md
-          fi
-          rm -rf dist/stage
+          mkdir -p "$RUNNER_TEMP/out"
+          cp "$RUNNER_TEMP"/packages/releases/* "$RUNNER_TEMP/out/"
+          for arch in arm64 amd64; do
+            stage="$RUNNER_TEMP/cli-$arch"
+            mkdir -p "$stage"
+            GOOS=darwin GOARCH="$arch" go build -trimpath \
+              -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.builtAt=${BUILT_AT}" \
+              -o "$stage/weft" \
+              ./cmd/weft
+            codesign --force --options runtime --timestamp \
+              --identifier "dev.nsgo.weft.cli" \
+              --sign "${IDENTITY}" \
+              "$stage/weft"
+            codesign --verify --strict --verbose=2 "$stage/weft"
+            codesign -dvv "$stage/weft" 2>&1 | grep -F "Authority=$MACOS_SIGNING_IDENTITY"
+            notary_zip="$RUNNER_TEMP/weft-darwin-${arch}-notarize.zip"
+            ditto -c -k --keepParent "$stage/weft" "$notary_zip"
+            xcrun notarytool submit "$notary_zip" \
+              --key "$NOTARY_KEY" \
+              --key-id "$NOTARY_KEY_ID" \
+              --issuer "$NOTARY_ISSUER" \
+              --wait
+            rm -f "$notary_zip"
+            cp LICENSE README.md "$stage/"
+            tar -C "$stage" -czf "$RUNNER_TEMP/out/weft_darwin_${arch}.tar.gz" weft LICENSE README.md
+            rm -rf "$stage"
+          done
+
       - uses: actions/upload-artifact@v4
         with:
-          name: cli-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: dist/weft_*
+          name: release-macos
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
 
-  desktop:
-    name: Build Desktop (${{ matrix.target }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: macos_arm64
-            runner: macos-15
-            asset: Weft-macos-arm64.zip
-          - target: linux_x64
-            runner: ubuntu-latest
-            asset: Weft-linux-x64.tar.gz
-          - target: windows_x64
-            runner: windows-latest
-            asset: Weft-windows-x64.zip
+      - name: Clean up signing keychain and notary key
+        if: always() && steps.signing.outputs.keychain != ''
+        env:
+          KEYCHAIN: ${{ steps.signing.outputs.keychain }}
+          NOTARY_KEY: ${{ steps.signing.outputs.notary-key }}
+        run: |
+          rm -f "$NOTARY_KEY"
+          security delete-keychain "$KEYCHAIN" || true
+
+  linux-and-windows:
+    name: Build Linux & Windows (Installers + CLI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      GOFLAGS: -trimpath
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: "1.27.4"
-      - name: Build NSGo desktop bundle
-        shell: bash
+      - name: Install NSIS for Windows installers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nsis
+
+      - name: Build Windows & Linux desktop installers via nsgo build
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
@@ -106,31 +195,62 @@ jobs:
           if [[ ! "${APP_VER}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             APP_VER="0.1.0"
           fi
-          mkdir -p dist-desktop
-          (cd apps/terminal && go tool nsgo build -target "${{ matrix.target }}" -installers=false -version "${APP_VER}" -output "../../dist-desktop/out")
-          PKG_DIR="dist-desktop/out/Weft-${APP_VER}-${{ matrix.target }}"
-          if [ "${{ matrix.target }}" = "macos_arm64" ]; then
-            APP_BUNDLE="$(find dist-desktop/out -maxdepth 3 -name '*.app' -type d | head -n 1)"
-            if [ -z "${APP_BUNDLE}" ]; then
-              ls -la dist-desktop/out
-              exit 1
+          (cd apps/terminal && go tool nsgo build \
+            -target windows_x64,windows_arm64,linux_x64,linux_arm64 \
+            -version "${APP_VER}" \
+            -output "$RUNNER_TEMP/packages")
+          mkdir -p "$RUNNER_TEMP/out"
+          shopt -s nullglob
+          for f in "$RUNNER_TEMP"/packages/releases/*; do
+            base="$(basename "$f")"
+            case "$base" in
+              install.sh|install.ps1) continue ;;
+            esac
+            cp "$f" "$RUNNER_TEMP/out/$base"
+          done
+
+      - name: Build Linux & Windows weft CLI archives
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          CGO_ENABLED: "0"
+        run: |
+          VERSION="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          COMMIT="${GITHUB_SHA::12}"
+          BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          for spec in "linux amd64 '' tar.gz" "linux arm64 '' tar.gz" "windows amd64 .exe zip"; do
+            read -r goos goarch ext archive <<< "$spec"
+            ext="${ext//\'/}"
+            stage="$RUNNER_TEMP/cli-${goos}-${goarch}"
+            mkdir -p "$stage"
+            GOOS="$goos" GOARCH="$goarch" go build -trimpath \
+              -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.builtAt=${BUILT_AT}" \
+              -o "$stage/weft${ext}" \
+              ./cmd/weft
+            cp LICENSE README.md "$stage/"
+            asset="weft_${goos}_${goarch}.${archive}"
+            if [ "$archive" = "zip" ]; then
+              (cd "$stage" && zip -q "$RUNNER_TEMP/out/${asset}" "weft${ext}" LICENSE README.md)
+            else
+              tar -C "$stage" -czf "$RUNNER_TEMP/out/${asset}" "weft${ext}" LICENSE README.md
             fi
-            ditto -c -k --sequesterRsrc --keepParent "${APP_BUNDLE}" "dist-desktop/${{ matrix.asset }}"
-          elif [ "${{ matrix.target }}" = "linux_x64" ]; then
-            tar -C "${PKG_DIR}" -czf "dist-desktop/${{ matrix.asset }}" .
-          else
-            powershell -NoProfile -Command "Compress-Archive -Path '${PKG_DIR}/*' -DestinationPath 'dist-desktop/${{ matrix.asset }}' -Force"
-          fi
+            rm -rf "$stage"
+          done
+
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-${{ matrix.target }}
-          path: dist-desktop/${{ matrix.asset }}
+          name: release-linux-windows
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
 
   publish:
     name: Publish GitHub Release
-    needs: [cli, desktop]
+    needs: [macos, linux-and-windows]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -139,8 +259,13 @@ jobs:
       - name: Generate SHA256SUMS.txt
         working-directory: release-assets
         run: |
+          rm -f SHA256SUMS.txt
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-checksums: release-assets/SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}

@@ -1,6 +1,6 @@
 name: Weft
 id: dev.nsgo.weft
-version: 1.0.0
+version: 0.1.0
 
 url_schemes: [weft]
 
