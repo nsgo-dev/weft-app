@@ -618,6 +618,21 @@ func TestVisualAcceptanceMobile(t *testing.T) {
 	})
 	time.Sleep(180 * time.Millisecond)
 	a.Screenshot("mobile_03_terminal")
+
+	// 4. Responsive Settings modal on 393px iPhone
+	a.Press("id:mobile-tab-devices")
+	a.Press("id:mobile-open-settings")
+	a.Find("id:settings-modal")
+	time.Sleep(240 * time.Millisecond)
+	a.Screenshot("mobile_04_settings")
+
+	// 5. Light Mode parity on iPhone
+	scopeRun(a, store, func() {
+		store.Dispatch("client.appearance.switch_mode", map[string]any{"mode": "light"})
+		store.SettingsOpen.Set(false)
+	})
+	time.Sleep(200 * time.Millisecond)
+	a.Screenshot("mobile_05_light_mode")
 }
 
 // ScopeRun helper posts fn onto the store's engine loop and waits briefly so tests
