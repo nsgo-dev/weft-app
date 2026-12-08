@@ -573,7 +573,7 @@ func (s *Store) consumeRemoteEvents(ch <-chan protocol.Event) {
 
 func (s *Store) handleRemoteEvent(ev protocol.Event) {
 	switch ev.Type {
-	case "terminal.status", "block.status", "program.status":
+	case "block.status_changed", "terminal.status", "block.status", "program.status":
 		if ev.BlockID == "" || len(ev.Data) == 0 {
 			return
 		}
@@ -581,7 +581,7 @@ func (s *Store) handleRemoteEvent(ev protocol.Event) {
 		if err := json.Unmarshal(ev.Data, &st); err == nil {
 			s.UpdateBlockStatus(ev.BlockID, st)
 		}
-	case "terminal.title":
+	case "block.title_changed", "terminal.title":
 		if blk := s.Blocks[ev.BlockID]; blk != nil {
 			var payload struct{ Title string `json:"title"` }
 			if err := json.Unmarshal(ev.Data, &payload); err == nil && payload.Title != "" {
@@ -589,7 +589,7 @@ func (s *Store) handleRemoteEvent(ev protocol.Event) {
 				s.bumpStatus()
 			}
 		}
-	case "terminal.pwd":
+	case "block.pwd_changed", "terminal.pwd":
 		if blk := s.Blocks[ev.BlockID]; blk != nil {
 			var payload struct{ Pwd string `json:"pwd"` }
 			if err := json.Unmarshal(ev.Data, &payload); err == nil && payload.Pwd != "" {
@@ -597,6 +597,37 @@ func (s *Store) handleRemoteEvent(ev protocol.Event) {
 				s.bumpStatus()
 			}
 		}
+	case "block.notification":
+		if ev.BlockID == "" || len(ev.Data) == 0 {
+			return
+		}
+		var n protocol.TerminalNotification
+		if err := json.Unmarshal(ev.Data, &n); err == nil {
+			msg := n.Body
+			if n.Title != "" && msg != "" {
+				msg = n.Title + ": " + msg
+			} else if n.Title != "" {
+				msg = n.Title
+			}
+			if msg != "" {
+				s.Notify(msg)
+			}
+			if w := s.findWindowByBlock(ev.BlockID); w != nil && s.ActiveWindow() != w {
+				w.Unread = true
+				s.bump()
+			}
+		}
+	case "block.exited":
+		if ev.BlockID == "" {
+			return
+		}
+		var payload struct {
+			ExitCode int `json:"exit_code"`
+		}
+		if len(ev.Data) > 0 {
+			_ = json.Unmarshal(ev.Data, &payload)
+		}
+		s.handleBlockExit(ev.BlockID, payload.ExitCode)
 	case protocol.EventPairingRequested:
 		tr := s.Strings()
 		msg := tr.ConfirmPairing
@@ -834,6 +865,16 @@ func (s *Store) createBlockWithID(blockID, label string) *BlockState {
 		},
 	})
 
+	blk.Terminal = s.openTerminalForBlock(blk)
+	s.Blocks[blockID] = blk
+	return blk
+}
+
+func (s *Store) openTerminalForBlock(blk *BlockState) *terminal.Terminal {
+	if blk == nil || s.backend == nil {
+		return nil
+	}
+	blockID := blk.BlockID
 	cb := BlockCallbacks{
 		OnTitle: func(id, title string) {
 			s.post(func() {
@@ -853,11 +894,7 @@ func (s *Store) createBlockWithID(blockID, label string) *BlockState {
 		},
 		OnExit: func(id string, code int) {
 			s.post(func() {
-				if b := s.Blocks[id]; b != nil {
-					b.Exited = true
-					b.ExitCode = code
-					s.bumpStatus()
-				}
+				s.handleBlockExit(id, code)
 			})
 		},
 		OnOutput: func(id string, data []byte) {
@@ -874,13 +911,23 @@ func (s *Store) createBlockWithID(blockID, label string) *BlockState {
 			})
 		},
 	}
-
 	settings := core.Untracked(s.cx, s.Settings.Get)
-	if term, err := s.backend.OpenBlockTerminal(context.Background(), blockID, settings, cb); err == nil {
-		blk.Terminal = term
+	term, err := s.backend.OpenBlockTerminal(context.Background(), blockID, settings, cb)
+	if err != nil {
+		return nil
 	}
-	s.Blocks[blockID] = blk
-	return blk
+	return term
+}
+
+func (s *Store) findWindowByBlock(blockID string) *WindowState {
+	for _, sess := range s.Sessions {
+		for _, w := range sess.Windows {
+			if w.Layout != nil && w.Layout.FindLayer(blockID) != nil {
+				return w
+			}
+		}
+	}
+	return nil
 }
 
 // UpdateBlockStatus updates a block's OSC 7501 program status and marks background tabs unread if appropriate.
@@ -1073,6 +1120,9 @@ func (s *Store) SelectSession(sessionID string) {
 			s.ActiveSessionID.Set(sessionID)
 			if w := s.ActiveWindow(); w != nil {
 				w.Unread = false
+				if w.Layout != nil {
+					s.focusBlockRef(w.Layout.FocusedBlockID)
+				}
 			}
 			s.bump()
 			return
@@ -1127,8 +1177,145 @@ func (s *Store) FocusBlock(blockID string) {
 }
 
 func (s *Store) focusBlockRef(blockID string) {
+	if blockID == "" {
+		return
+	}
 	if blk := s.Blocks[blockID]; blk != nil && blk.Ref != nil {
 		blk.Ref.Focus()
+	}
+	// Newly mounted panes (after split / new tab / new session) bind their Ref on commit;
+	// post a follow-up focus so keyboard input lands directly in the new terminal.
+	s.post(func() {
+		if s.HasModalOpen() {
+			return
+		}
+		if w := s.ActiveWindow(); w != nil && w.Layout != nil && w.Layout.FocusedBlockID == blockID {
+			if blk := s.Blocks[blockID]; blk != nil && blk.Ref != nil && !blk.FindOpen && !blk.CopyMode.Active && !blk.ReadOnly {
+				blk.Ref.Focus()
+			}
+		}
+	})
+}
+
+// FocusActiveTerminal returns keyboard focus to the currently active terminal pane.
+func (s *Store) FocusActiveTerminal() {
+	if w := s.ActiveWindow(); w != nil && w.Layout != nil {
+		s.focusBlockRef(w.Layout.FocusedBlockID)
+	}
+}
+
+// handleBlockExit marks a block exited and smoothly auto-closes clean-exit shells
+// when other panes or tabs remain (matching Ghostty / Rex behavior).
+func (s *Store) handleBlockExit(id string, code int) {
+	b := s.Blocks[id]
+	if b == nil {
+		return
+	}
+	if b.Exited {
+		if code != 0 && b.ExitCode == 0 {
+			b.ExitCode = code
+			s.bumpStatus()
+		}
+		return
+	}
+	b.Exited = true
+	b.ExitCode = code
+	s.bumpStatus()
+	s.bump()
+
+	if s.opts.DemoMode || code != 0 {
+		return
+	}
+	// Clean exit (code 0): auto-close if it's a floating pane, one of multiple panes,
+	// or a tab in a multi-tab session. Keep the final pane open with Restart/Close bar.
+	for _, sess := range s.Sessions {
+		for _, w := range sess.Windows {
+			if w.Layout == nil {
+				continue
+			}
+			layer := w.Layout.FindLayer(id)
+			if layer == nil {
+				continue
+			}
+			if layer.Kind == protocol.LayerKindFloating {
+				s.closePaneInWindow(sess, w, id)
+				return
+			}
+			if layer.Tree != nil && len(layer.Tree.BlockOrder()) > 1 {
+				s.closePaneInWindow(sess, w, id)
+				return
+			}
+			if len(sess.Windows) > 1 {
+				s.closeTabInSession(sess, w.WindowID)
+				return
+			}
+			return
+		}
+	}
+}
+
+// RestartBlock replaces an exited pane with a fresh live shell in place.
+func (s *Store) RestartBlock(blockID string) {
+	if blockID == "" {
+		return
+	}
+	win := s.ActiveWindow()
+	if win == nil || win.Layout == nil {
+		return
+	}
+	layer := win.Layout.FindLayer(blockID)
+	if layer == nil || layer.Tree == nil {
+		return
+	}
+	if _, isRemote := s.backend.(RemoteSyncer); !isRemote {
+		// Standalone/local mode: reopen terminal in place on the same block.
+		blk := s.Blocks[blockID]
+		if blk == nil {
+			return
+		}
+		if blk.Terminal != nil {
+			_ = blk.Terminal.Close()
+		}
+		blk.Exited = false
+		blk.ExitCode = 0
+		blk.Terminal = s.openTerminalForBlock(blk)
+		s.focusBlockRef(blockID)
+		s.bump()
+		return
+	}
+	// Remote server mode: if multiple panes exist, split & close the exited pane in place;
+	// if sole pane in tab, open a fresh tab with the same label and close the old tab.
+	if len(layer.Tree.BlockOrder()) > 1 {
+		win.Layout.FocusedBlockID = blockID
+		s.splitPane(layout.DirRight)
+		s.closePane(blockID)
+		return
+	}
+	oldLabel := win.Label
+	oldWinID := win.WindowID
+	s.newTab(oldLabel)
+	if s.ActiveWindow() != nil && s.ActiveWindow().WindowID != oldWinID {
+		s.closeTab(oldWinID)
+	}
+}
+
+// CommitSplitRatio persists a finished split-divider drag ratio to the remote server.
+func (s *Store) CommitSplitRatio(windowID, path string, ratio float64) {
+	rs, ok := s.backend.(RemoteSyncer)
+	if !ok {
+		return
+	}
+	for _, sess := range s.Sessions {
+		for _, w := range sess.Windows {
+			if w.WindowID == windowID && w.Layout != nil {
+				sid := sess.SessionID
+				bid := w.Layout.FocusedBlockID
+				go func() {
+					_ = rs.SyncSetSplitRatio(context.Background(), sid, windowID, bid, path, ratio)
+				}()
+				return
+			}
+		}
 	}
 }
 

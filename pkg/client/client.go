@@ -680,6 +680,7 @@ type ResizePaneParams struct {
 	Direction string   `json:"direction,omitempty"`
 	Delta     float64  `json:"delta,omitempty"`
 	Ratio     *float64 `json:"ratio,omitempty"`
+	Path      *string  `json:"path,omitempty"`
 }
 
 // MoveBlockParams configures block.move.
