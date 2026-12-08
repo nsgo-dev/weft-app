@@ -105,7 +105,9 @@ func TestSplitsFocusZoomAndBalance(t *testing.T) {
 
 	// Split right, then split down.
 	a.Press("id:toolbar-split-right")
-	a.Press("id:toolbar-split-down")
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.split", map[string]any{"direction": "down"})
+	})
 
 	order := win.Layout.Tiled.Tree.BlockOrder()
 	if len(order) != 3 {
@@ -124,7 +126,9 @@ func TestSplitsFocusZoomAndBalance(t *testing.T) {
 	}
 
 	// Zoom and unzoom.
-	a.Press("id:toolbar-zoom")
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.zoom", nil)
+	})
 	a.Find("id:zoomed-badge")
 	if win.Layout.ZoomedBlockID != origBlock {
 		t.Fatalf("expected zoomed block %s, got %s", origBlock, win.Layout.ZoomedBlockID)
@@ -186,7 +190,7 @@ func TestCommandPaletteSearchAndAction(t *testing.T) {
 func TestSettingsAndThemeSwitching(t *testing.T) {
 	a, store := startDesktopTestApp(t)
 
-	a.Press("id:toolbar-settings")
+	a.Press("id:sidebar-settings")
 	a.Find("id:settings-modal")
 	a.Press("id:settings-cat-themes")
 	a.Press("id:theme-option-dracula")
@@ -372,11 +376,17 @@ func TestVisualAcceptanceDesktop(t *testing.T) {
 		a.Screenshot(name)
 	}
 
+	// 0. Clean default single-pane launch (zero header, zero statusbar, pure Rex-grade minimalism)
+	time.Sleep(180 * time.Millisecond)
+	save("00_single_pane_clean")
+
 	// 1. Multi-pane workspace with live OSC 7501 agent statuses & macOS vibrancy sidebar
 	a.Press("id:toolbar-new-tab")
 	a.Press("id:tab-0")
 	a.Press("id:toolbar-split-right")
-	a.Press("id:toolbar-split-down")
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.split", map[string]any{"direction": "down"})
+	})
 	win := store.ActiveWindow()
 	blocks := win.Layout.Tiled.Tree.BlockOrder()
 	prog := 0.72
@@ -412,7 +422,7 @@ func TestVisualAcceptanceDesktop(t *testing.T) {
 	time.Sleep(180 * time.Millisecond)
 
 	// 3. Settings dialog on Themes page (2-column visual mini-terminal gallery)
-	a.Press("id:toolbar-settings")
+	a.Press("id:sidebar-settings")
 	a.Press("id:settings-cat-themes")
 	time.Sleep(240 * time.Millisecond)
 	save("03_settings_themes")
@@ -455,7 +465,9 @@ func TestVisualAcceptanceDesktop(t *testing.T) {
 	time.Sleep(180 * time.Millisecond)
 
 	// 5. Command Snippets library modal
-	a.Press("id:toolbar-snippets")
+	scopeRun(a, store, func() {
+		store.Dispatch("client.snippets.toggle", nil)
+	})
 	a.Find("id:snippets-modal")
 	time.Sleep(240 * time.Millisecond)
 	save("05_snippets_modal")
@@ -480,7 +492,9 @@ func TestVisualAcceptanceDesktop(t *testing.T) {
 	time.Sleep(180 * time.Millisecond)
 
 	// 7. Quick-Select URL / Path / SHA overlay
-	a.Press("id:statusbar-quickselect")
+	scopeRun(a, store, func() {
+		store.Dispatch("client.quick_select.toggle", nil)
+	})
 	a.Find("id:quickselect-modal")
 	time.Sleep(240 * time.Millisecond)
 	save("07_quick_select")

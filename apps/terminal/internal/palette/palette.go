@@ -133,8 +133,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 				ID:       "act-" + a.action + "-" + a.title,
 				Group:    tr.GroupActions,
 				Title:    a.title,
-				Subtitle: a.action,
-				Shortcut: a.shortcut,
+				Shortcut: formatShortcut(a.shortcut),
 				Icon:     lucide.Command,
 				Run:      func() { store.Dispatch(a.action, a.args) },
 			})
@@ -152,12 +151,11 @@ func (v View) Render(cx *core.Scope) core.Node {
 		for _, pr := range presets {
 			pr := pr
 			add(entry{
-				ID:       "layout-" + pr.id,
-				Group:    tr.GroupLayouts,
-				Title:    pr.title,
-				Subtitle: "layout.preset",
-				Icon:     lucide.LayoutGrid,
-				Run:      func() { store.Dispatch("layout.preset", map[string]any{"preset": pr.id}) },
+				ID:    "layout-" + pr.id,
+				Group: tr.GroupLayouts,
+				Title: pr.title,
+				Icon:  lucide.LayoutGrid,
+				Run:   func() { store.Dispatch("layout.preset", map[string]any{"preset": pr.id}) },
 			})
 		}
 
@@ -188,7 +186,6 @@ func (v View) Render(cx *core.Scope) core.Node {
 					ID:       "theme-" + name,
 					Group:    tr.GroupThemes,
 					Title:    name,
-					Subtitle: "Ghostty Theme",
 					Icon:     lucide.Palette,
 					Swatches: []core.Color{th.Background, th.Palette[1], th.Palette[2], th.Palette[4], th.Palette[5]},
 					Run:      func() { store.Dispatch("client.theme.change", map[string]any{"theme": name}) },
@@ -272,21 +269,24 @@ func (v View) Render(cx *core.Scope) core.Node {
 				TestID: "palette-modal",
 				StyleFunc: func() core.Style {
 					p := store.Palette()
-					return core.Style{
+					s := core.Style{
 						Width:           core.Pct(100),
-						MaxWidth:        core.Pt(580),
-						MaxHeight:       core.Pt(470),
-						CornerRadius:    16,
+						MaxWidth:        core.Pt(560),
+						MaxHeight:       core.Pt(456),
+						CornerRadius:    14,
 						BorderCurve:     core.BorderCurveContinuous,
 						Overflow:        core.Hidden,
 						Background:      p.GlassBG,
-						BackdropFilters: []core.Filter{core.Blur(28)},
-						GlassEffect:     core.GlassRegular,
+						BackdropFilters: []core.Filter{core.Blur(32)},
 						BorderWidth:     1,
 						BorderColor:     p.Border,
 						Shadows:         motion.ModalShadows(p.Dark),
 						Animated:        cardMotion.Style(),
 					}
+					if !p.Dark {
+						s.GlassEffect = core.GlassRegular
+					}
+					return s
 				},
 				Children: []core.Node{
 					// Search input row
@@ -326,7 +326,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 					},
 					// Grouped results
 					core.Scroll{
-						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Padding: core.Symmetric(6, 6)},
+						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Padding: core.Edges{Top: 6, Bottom: 12, Left: 8, Right: 8}},
 						Children: []core.Node{
 							core.Dynamic(func(cx *core.Scope) core.Node {
 								items := allEntries()
@@ -412,12 +412,14 @@ func (v View) Render(cx *core.Scope) core.Node {
 											MaxLines: 1,
 											Style:    core.Style{FontSize: 12.5, FontWeight: ui.Medium, Color: p.Text},
 										},
-										core.Text{
+									)
+									if item.Subtitle != "" {
+										leftChildren = append(leftChildren, core.Text{
 											Content:  item.Subtitle,
 											MaxLines: 1,
 											Style:    core.Style{FontSize: 11, Color: p.TextFaint},
-										},
-									)
+										})
+									}
 									rows = append(rows, core.View{
 										TestID: fmt.Sprintf("palette-item-%d", i),
 										OnPress: func(core.PressEvent) {
@@ -509,6 +511,33 @@ func keyHintChip(store *state.Store, k, label string) core.Node {
 			ui.Text(label, 10.5, ui.Regular, func() core.Color { return store.Palette().TextFaint }),
 		},
 	}
+}
+
+func formatShortcut(s string) string {
+	if s == "" {
+		return ""
+	}
+	parts := strings.Fields(s)
+	for i, part := range parts {
+		tokens := strings.Split(part, "+")
+		var b strings.Builder
+		for _, tok := range tokens {
+			switch tok {
+			case "mod":
+				b.WriteString("⌘")
+			case "shift":
+				b.WriteString("⇧")
+			case "alt":
+				b.WriteString("⌥")
+			case "ctrl":
+				b.WriteString("⌃")
+			default:
+				b.WriteString(strings.ToUpper(tok))
+			}
+		}
+		parts[i] = b.String()
+	}
+	return strings.Join(parts, " ")
 }
 
 func fuzzyMatch(query, target string) bool {

@@ -45,8 +45,13 @@ func (v View) Render(cx *core.Scope) core.Node {
 			}
 			bg := p.SidebarBG
 			if v.Vibrancy && !v.Overlay {
-				// Let native macOS WindowMaterialSidebar vibrancy breathe cleanly underneath.
-				bg = core.RGBA(0, 0)
+				// Tint native macOS sidebar vibrancy with the active obsidian/light surface
+				// so the sidebar stays harmonised with the terminal instead of washing out to muddy grey.
+				if p.Dark {
+					bg = theme.WithAlpha(p.SidebarBG, 0.80)
+				} else {
+					bg = theme.WithAlpha(p.SidebarBG, 0.48)
+				}
 			}
 			s := core.Style{
 				Width:      core.Pt(core.Points(w)),
@@ -65,8 +70,10 @@ func (v View) Render(cx *core.Scope) core.Node {
 				s.Bottom = core.Pt(0)
 				s.ZIndex = 60
 				s.Background = p.GlassBG
-				s.BackdropFilters = []core.Filter{core.Blur(28)}
-				s.GlassEffect = core.GlassRegular
+				s.BackdropFilters = []core.Filter{core.Blur(30)}
+				if !p.Dark {
+					s.GlassEffect = core.GlassRegular
+				}
 				s.Shadows = motion.ModalShadows(p.Dark)
 				if drawerMotion != nil {
 					s.Animated = drawerMotion.Style()
@@ -190,9 +197,6 @@ func (v View) renderHostHeader(cx *core.Scope) core.Node {
 				Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
 				Style:   core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 2, FlexShrink: core.NoShrink},
 				Children: []core.Node{
-					headerIconBtn(store, lucide.QrCode, store.Strings().PairDevice, "sidebar-pair", func() {
-						store.Dispatch("client.pair_device", nil)
-					}),
 					headerIconBtn(store, lucide.Plus, store.Strings().AddHost, "sidebar-add-host", func() {
 						store.Dispatch("client.settings", map[string]any{"category": string(state.SettingsHosts)})
 					}),
@@ -292,27 +296,21 @@ func (v View) renderModeToggleAndFilter(cx *core.Scope) core.Node {
 					}),
 				},
 			},
-			// Borderless frosted search pill (no harsh box outline)
+			// Borderless subtle search pill (zero outline ring at rest)
 			core.View{
 				StyleFunc: func() core.Style {
 					p := store.Palette()
-					bg := core.RGBA(0xffffff, 0.045)
-					if !p.Dark {
-						bg = core.RGBA(0x000000, 0.045)
-					}
 					return core.Style{
 						Direction:    core.Row,
 						AlignItems:   core.AlignCenter,
 						Gap:          7,
 						Padding:      core.Symmetric(0, 9),
 						Height:       core.Pt(28),
-						CornerRadius: 8,
+						CornerRadius: 7,
 						BorderCurve:  core.BorderCurveContinuous,
-						Background:   bg,
-						BorderWidth:  1,
-						BorderColor:  core.RGBA(0, 0),
+						Background:   p.InputBG,
 						Transition:   motion.FastTransition,
-						FocusWithin:  &core.Style{BorderColor: theme.WithAlpha(p.Accent, 0.55), Background: core.RGBA(0xffffff, 0.07)},
+						FocusWithin:  &core.Style{Background: p.ActiveBG},
 					}
 				},
 				Children: []core.Node{
@@ -520,19 +518,10 @@ func (v View) renderSessionTree(cx *core.Scope) core.Node {
 			var indicators []core.Node
 			if hasStatus {
 				sc := p.StatusColor(ws.State)
-				indicators = append(indicators, core.View{
-					TestID: fmt.Sprintf("sidebar-status-%s", ws.State),
-					Style: core.Style{
-						Padding:      core.Symmetric(1.5, 6),
-						CornerRadius: 9,
-						Background:   theme.WithAlpha(sc, 0.15),
-					},
-					Children: []core.Node{
-						core.Text{
-							Content: shortStatusName(store, ws.State),
-							Style:   core.Style{FontSize: 9.5, FontWeight: ui.Semibold, Color: sc},
-						},
-					},
+				indicators = append(indicators, core.Text{
+					TestID:  fmt.Sprintf("sidebar-status-%s", ws.State),
+					Content: shortStatusName(store, ws.State),
+					Style:   core.Style{FontSize: 10, FontWeight: ui.Medium, Color: sc},
 				})
 			}
 			if w.Unread {

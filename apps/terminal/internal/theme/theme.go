@@ -159,18 +159,20 @@ func Compute(cx *core.Scope, dark bool, themeName string, tintWithTheme bool) Ch
 	if dark {
 		black := core.RGB(0x000000)
 		white := core.RGB(0xffffff)
-		// Deep layered obsidian/theme surfaces with crisp translucent specular borders.
-		canvasBG := ui.Mix(bg, black, 0.36)
-		sidebarBG := ui.Mix(bg, black, 0.22)
-		toolbarBG := ui.Mix(bg, black, 0.26)
-		surfaceBG := ui.Mix(bg, white, 0.045)
-		elevatedBG := ui.Mix(bg, white, 0.075)
-		glassBG := withAlpha(ui.Mix(bg, white, 0.065), 0.90)
-		inputBG := ui.Mix(bg, black, 0.32)
-		hoverBG := core.RGBA(0xffffff, 0.065)
-		border := core.RGBA(0xffffff, 0.10)
-		hairline := core.RGBA(0xffffff, 0.065)
-		specular := core.RGBA(0xffffff, 0.11)
+		// Unified obsidian tonal ladder (Linear/Rex craft):
+		// every chrome surface steps gently from TermBG with zero muddy-gray clash.
+		canvasBG := ui.Mix(bg, black, 0.24)
+		sidebarBG := ui.Mix(bg, white, 0.024)
+		toolbarBG := bg
+		surfaceBG := ui.Mix(bg, white, 0.042)
+		elevatedBG := ui.Mix(bg, white, 0.078)
+		glassBG := withAlpha(ui.Mix(bg, white, 0.048), 0.94)
+		inputBG := core.RGBA(0xffffff, 0.055)
+		hoverBG := core.RGBA(0xffffff, 0.055)
+		activeBG := core.RGBA(0xffffff, 0.09)
+		border := core.RGBA(0xffffff, 0.095)
+		hairline := core.RGBA(0xffffff, 0.055)
+		specular := core.RGBA(0xffffff, 0.12)
 		return ChromePalette{
 			Dark:          true,
 			TermTheme:     th,
@@ -185,18 +187,18 @@ func Compute(cx *core.Scope, dark bool, themeName string, tintWithTheme bool) Ch
 			GlassBG:       glassBG,
 			InputBG:       inputBG,
 			HoverBG:       hoverBG,
-			ActiveBG:      withAlpha(accent, 0.16),
+			ActiveBG:      activeBG,
 			Border:        border,
 			Hairline:      hairline,
 			Specular:      specular,
-			Text:          ui.Mix(fg, white, 0.18),
-			TextMuted:     ui.Mix(fg, bg, 0.38),
-			TextFaint:     ui.Mix(fg, bg, 0.56),
+			Text:          ui.Mix(fg, white, 0.14),
+			TextMuted:     ui.Mix(fg, bg, 0.40),
+			TextFaint:     ui.Mix(fg, bg, 0.58),
 			Accent:        accent,
-			AccentSoft:    withAlpha(accent, 0.18),
+			AccentSoft:    withAlpha(accent, 0.14),
 			OnAccent:      onAccent,
-			PaneBorder:    withAlpha(accent, 0.58),
-			ModalScrim:    core.RGBA(0x030509, 0.58),
+			PaneBorder:    withAlpha(accent, 0.52),
+			ModalScrim:    core.RGBA(0x020408, 0.62),
 			StatusWorking: statusWorking,
 			StatusBlocked: statusBlocked,
 			StatusError:   statusError,
@@ -207,16 +209,17 @@ func Compute(cx *core.Scope, dark bool, themeName string, tintWithTheme bool) Ch
 
 	black := core.RGB(0x000000)
 	white := core.RGB(0xffffff)
-	canvasBG := ui.Mix(bg, black, 0.045)
-	sidebarBG := ui.Mix(bg, black, 0.03)
-	toolbarBG := ui.Mix(bg, black, 0.025)
-	surfaceBG := ui.Mix(bg, white, 0.72)
+	canvasBG := ui.Mix(bg, black, 0.035)
+	sidebarBG := ui.Mix(bg, black, 0.025)
+	toolbarBG := bg
+	surfaceBG := ui.Mix(bg, black, 0.028)
 	elevatedBG := white
-	glassBG := withAlpha(white, 0.90)
-	inputBG := ui.Mix(bg, black, 0.04)
-	hoverBG := core.RGBA(0x000000, 0.05)
-	border := core.RGBA(0x000000, 0.11)
-	hairline := core.RGBA(0x000000, 0.065)
+	glassBG := withAlpha(white, 0.94)
+	inputBG := core.RGBA(0x000000, 0.045)
+	hoverBG := core.RGBA(0x000000, 0.045)
+	activeBG := core.RGBA(0x000000, 0.065)
+	border := core.RGBA(0x000000, 0.095)
+	hairline := core.RGBA(0x000000, 0.055)
 	specular := core.RGBA(0xffffff, 0.85)
 	return ChromePalette{
 		Dark:          false,
@@ -232,18 +235,18 @@ func Compute(cx *core.Scope, dark bool, themeName string, tintWithTheme bool) Ch
 		GlassBG:       glassBG,
 		InputBG:       inputBG,
 		HoverBG:       hoverBG,
-		ActiveBG:      withAlpha(accent, 0.12),
+		ActiveBG:      activeBG,
 		Border:        border,
 		Hairline:      hairline,
 		Specular:      specular,
 		Text:          fg,
-		TextMuted:     ui.Mix(fg, bg, 0.42),
-		TextFaint:     ui.Mix(fg, bg, 0.60),
+		TextMuted:     ui.Mix(fg, bg, 0.44),
+		TextFaint:     ui.Mix(fg, bg, 0.62),
 		Accent:        accent,
-		AccentSoft:    withAlpha(accent, 0.13),
+		AccentSoft:    withAlpha(accent, 0.11),
 		OnAccent:      onAccent,
-		PaneBorder:    withAlpha(accent, 0.55),
-		ModalScrim:    core.RGBA(0x0f172a, 0.34),
+		PaneBorder:    withAlpha(accent, 0.48),
+		ModalScrim:    core.RGBA(0x0f172a, 0.30),
 		StatusWorking: statusWorking,
 		StatusBlocked: statusBlocked,
 		StatusError:   statusError,

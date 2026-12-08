@@ -85,21 +85,24 @@ func (v View) Render(cx *core.Scope) core.Node {
 				TestID: "snippets-modal",
 				StyleFunc: func() core.Style {
 					p := store.Palette()
-					return core.Style{
+					s := core.Style{
 						Width:           core.Pct(100),
-						MaxWidth:        core.Pt(620),
-						MaxHeight:       core.Pt(540),
-						CornerRadius:    16,
+						MaxWidth:        core.Pt(580),
+						MaxHeight:       core.Pt(520),
+						CornerRadius:    14,
 						BorderCurve:     core.BorderCurveContinuous,
 						Overflow:        core.Hidden,
 						Background:      p.GlassBG,
-						BackdropFilters: []core.Filter{core.Blur(28)},
-						GlassEffect:     core.GlassRegular,
+						BackdropFilters: []core.Filter{core.Blur(32)},
 						BorderWidth:     1,
 						BorderColor:     p.Border,
 						Shadows:         motion.ModalShadows(p.Dark),
 						Animated:        cardMotion.Style(),
 					}
+					if !p.Dark {
+						s.GlassEffect = core.GlassRegular
+					}
+					return s
 				},
 				Children: []core.Node{
 					// Header
@@ -325,9 +328,9 @@ func (v View) Render(cx *core.Scope) core.Node {
 						},
 					},
 
-					// Scrollable snippet cards
+					// Clean flat Raycast-style snippet rows (zero card-in-card nesting)
 					core.Scroll{
-						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Padding: core.All(10)},
+						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Padding: core.Edges{Top: 6, Bottom: 14, Left: 8, Right: 8}},
 						Children: []core.Node{
 							core.Dynamic(func(cx *core.Scope) core.Node {
 								q := strings.ToLower(strings.TrimSpace(query.Get()))
@@ -351,17 +354,13 @@ func (v View) Render(cx *core.Scope) core.Node {
 											store.RunSnippet(sn, false)
 										},
 										Style: core.Style{
-											Padding:      core.Symmetric(10, 12),
-											Margin:       core.Edges{Bottom: 6},
-											CornerRadius: 10,
+											Padding:      core.Symmetric(9, 10),
+											CornerRadius: 9,
 											BorderCurve:  core.BorderCurveContinuous,
-											Background:   p.SurfaceBG,
-											BorderWidth:  1,
-											BorderColor:  p.Hairline,
-											Gap:          6,
+											Gap:          4,
 											Cursor:       core.CursorPointer,
 											Transition:   motion.HoverTransition,
-											Hover:        &core.Style{Background: p.HoverBG, BorderColor: p.Border},
+											Hover:        &core.Style{Background: p.HoverBG},
 											Active:       motion.PressScale(),
 										},
 										Children: []core.Node{
@@ -374,27 +373,21 @@ func (v View) Render(cx *core.Scope) core.Node {
 															core.Text{
 																Content:  sn.Title,
 																MaxLines: 1,
-																Style:    core.Style{FontSize: 12.5, FontWeight: ui.Semibold, Color: p.Text},
+																Style:    core.Style{FontSize: 12.5, FontWeight: ui.Medium, Color: p.Text},
 															},
 															core.Show{
 																When: func() bool { return sn.Tag != "" },
 																Then: func(*core.Scope) core.Node {
-																	return core.View{
-																		Style: core.Style{
-																			Padding:      core.Symmetric(1, 6),
-																			CornerRadius: 6,
-																			Background:   p.AccentSoft,
-																		},
-																		Children: []core.Node{
-																			core.Text{Content: sn.Tag, Style: core.Style{FontSize: 9.5, FontWeight: ui.Semibold, Color: p.Accent}},
-																		},
+																	return core.Text{
+																		Content: "#" + sn.Tag,
+																		Style:   core.Style{FontSize: 10.5, Color: p.TextFaint},
 																	}
 																},
 															},
 														},
 													},
 													core.View{
-														Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5, FlexShrink: core.NoShrink},
+														Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4, FlexShrink: core.NoShrink},
 														Children: []core.Node{
 															miniActionBtn(p, tr.InsertCmd, func() {
 																store.SnippetsOpen.Set(false)
@@ -415,7 +408,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 																	CornerRadius:   6,
 																	AlignItems:     core.AlignCenter,
 																	JustifyContent: core.JustifyCenter,
-																	Hover:          &core.Style{Background: theme.WithAlpha(p.StatusError, 0.16)},
+																	Hover:          &core.Style{Background: theme.WithAlpha(p.StatusError, 0.14)},
 																},
 																Children: []core.Node{
 																	ui.Icon(lucide.Trash, 12, ui.Fixed(p.TextFaint)),
@@ -425,19 +418,10 @@ func (v View) Render(cx *core.Scope) core.Node {
 													},
 												},
 											},
-											core.View{
-												Style: core.Style{
-													Padding:      core.Symmetric(5, 8),
-													CornerRadius: 6,
-													Background:   p.InputBG,
-												},
-												Children: []core.Node{
-													core.Text{
-														Content:  sn.Command,
-														MaxLines: 1,
-														Style:    core.Style{FontSize: 11.5, FontFamily: ui.Mono, Color: p.TextMuted},
-													},
-												},
+											core.Text{
+												Content:  sn.Command,
+												MaxLines: 1,
+												Style:    core.Style{FontSize: 11.5, FontFamily: ui.Mono, Color: p.TextMuted},
 											},
 										},
 									})
