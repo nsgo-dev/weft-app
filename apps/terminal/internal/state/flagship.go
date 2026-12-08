@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nsgo-dev/nsgo/base/terminal"
 	"github.com/nsgo-dev/weft-app/pkg/config"
 	"github.com/nsgo-dev/weft-app/pkg/layout"
 	"github.com/nsgo-dev/weft-app/pkg/protocol"
@@ -406,4 +407,86 @@ func (s *Store) ImportGhosttyConfig(path string) error {
 	})
 	s.Notify(fmt.Sprintf("Imported %d Ghostty settings", len(imp.Settings)))
 	return nil
+}
+
+// ClearQueuedPrompts clears all queued follow-up prompts for blockID.
+func (s *Store) ClearQueuedPrompts(blockID string) {
+	if blockID == "" {
+		if blk := s.ActiveBlock(); blk != nil {
+			blockID = blk.BlockID
+		}
+	}
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		sessID := s.ActiveSessionID.Get()
+		go func() {
+			_, _ = rs.SyncRawCall(context.Background(), "weft.terminal.queue_clear", sessID, map[string]any{"block_id": blockID})
+		}()
+	}
+	if blk := s.Blocks[blockID]; blk != nil && len(blk.QueuedPrompts) > 0 {
+		blk.QueuedPrompts = nil
+		s.bumpStatus()
+	}
+}
+
+// AddAgentMessage appends a live inter-agent message to the GUI inbox.
+func (s *Store) AddAgentMessage(msg protocol.AgentMessage) {
+	cur := append([]protocol.AgentMessage(nil), s.AgentInbox.Get()...)
+	cur = append(cur, msg)
+	if len(cur) > 64 {
+		cur = cur[len(cur)-64:]
+	}
+	s.AgentInbox.Set(cur)
+	s.bumpStatus()
+}
+
+// ClearAgentInbox clears displayed messages in the GUI Agent Inbox.
+func (s *Store) ClearAgentInbox() {
+	s.AgentInbox.Set(nil)
+	s.bumpStatus()
+}
+
+// HandleTerminalLink intercepts activated terminal links: localhost URLs open directly
+// in Weft's built-in Browser split pane; local files open in built-in Markdown/File panes;
+// external URLs fall through to the OS browser.
+func (s *Store) HandleTerminalLink(link terminal.Link) bool {
+	if link.Path != "" {
+		fi, err := os.Stat(link.Path)
+		if err == nil && !fi.IsDir() {
+			lower := strings.ToLower(link.Path)
+			flavor := "file"
+			if strings.HasSuffix(lower, ".md") || strings.HasSuffix(lower, ".markdown") {
+				flavor = "markdown"
+			}
+			s.OpenSpecialPane(flavor, filepath.Base(link.Path), link.Path, "")
+			return true
+		}
+	}
+	u := strings.TrimSpace(link.URL)
+	lowerU := strings.ToLower(u)
+	if strings.HasPrefix(lowerU, "http://127.0.0.1") || strings.HasPrefix(lowerU, "http://localhost") || strings.HasPrefix(lowerU, "http://[::1]") {
+		s.OpenSpecialPane("browser", u, u, "")
+		return true
+	}
+	return false
+}
+
+// OpenLocalFiles handles OS-level file opens (Finder/Dock) by opening files in built-in
+// Markdown/File viewer split panes.
+func (s *Store) OpenLocalFiles(paths []string) {
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		fi, err := os.Stat(p)
+		if err != nil || fi.IsDir() {
+			continue
+		}
+		lower := strings.ToLower(p)
+		flavor := "file"
+		if strings.HasSuffix(lower, ".md") || strings.HasSuffix(lower, ".markdown") {
+			flavor = "markdown"
+		}
+		s.OpenSpecialPane(flavor, filepath.Base(p), p, "")
+	}
 }

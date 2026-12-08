@@ -184,6 +184,7 @@ type Store struct {
 	RenamingWindowID  *core.Signal[string]
 	RenamingSessionID *core.Signal[string]
 	ListeningPorts    *core.Signal[[]protocol.PortInfo]
+	AgentInbox        *core.Signal[[]protocol.AgentMessage]
 	QuickTerminalOpen *core.Signal[bool]
 	OnQuickTerminal   func()
 
@@ -282,6 +283,7 @@ func NewStore(cx *core.Scope, opts Options) *Store {
 		RenamingWindowID:  core.NewSignal(cx, ""),
 		RenamingSessionID: core.NewSignal(cx, ""),
 		ListeningPorts:    core.NewSignalFunc[[]protocol.PortInfo](cx, nil, nil),
+		AgentInbox:        core.NewSignalFunc[[]protocol.AgentMessage](cx, nil, nil),
 		QuickTerminalOpen: core.NewSignal(cx, false),
 
 		Blocks:            make(map[string]*BlockState),
@@ -1035,6 +1037,14 @@ func (s *Store) handleRemoteEvent(ev protocol.Event) {
 		var st protocol.ProgramStatus
 		if err := json.Unmarshal(ev.Data, &st); err == nil {
 			s.UpdateBlockStatus(ev.BlockID, st)
+		}
+	case "agent.message":
+		if len(ev.Data) == 0 {
+			return
+		}
+		var msg protocol.AgentMessage
+		if err := json.Unmarshal(ev.Data, &msg); err == nil && msg.Text != "" {
+			s.AddAgentMessage(msg)
 		}
 	case "block.title_changed", "terminal.title":
 		if blk := s.Blocks[ev.BlockID]; blk != nil {

@@ -80,7 +80,7 @@ func (s *runState) cmdServer(ctx context.Context, args []string) error {
 	case "install":
 		return s.cmdServerInstall(ctx, rest)
 	default:
-		return errUsage("unknown server subcommand %q (expected run, start, status, logs, stop, stdio, pair)", sub)
+		return errUsage("unknown server subcommand %q (expected run, start, status, logs, stop, stdio, pair, install)", sub)
 	}
 }
 
@@ -373,7 +373,7 @@ func (s *runState) cmdConfig(ctx context.Context, args []string) error {
 	case "path":
 		return s.cmdConfigPath(rest)
 	default:
-		return errUsage("unknown config subcommand %q (expected init, get, check, reload, path)", sub)
+		return errUsage("unknown config subcommand %q (expected init, get, check, doctor, reload, path)", sub)
 	}
 }
 
@@ -1063,7 +1063,9 @@ func (s *runState) cmdTerminfo(ctx context.Context, args []string) error {
 // --- weft completion ---
 
 var topLevelCommands = []string{
-	"new", "ls", "list", "run", "split", "do", "send", "send-key", "capture",
+	"new", "ls", "list", "run", "exec", "pane", "split", "recipe", "import",
+	"browser", "diff", "view", "markdown",
+	"do", "send", "send-key", "capture",
 	"kill", "open", "cp", "forward", "fwd",
 	"focus", "zoom", "move", "swap", "resize",
 	"session", "window", "block", "client",
@@ -1121,6 +1123,15 @@ _weft_completions() {
 
     local cmd="${COMP_WORDS[1]}"
     case "${cmd}" in
+        pane)
+            COMPREPLY=( $(compgen -W "run exec ls list capture split close ${global_flags}" -- "${cur}") )
+            ;;
+        recipe)
+            COMPREPLY=( $(compgen -W "list ls save open apply delete rm ${global_flags}" -- "${cur}") )
+            ;;
+        import)
+            COMPREPLY=( $(compgen -W "ghostty kitty alacritty ${global_flags}" -- "${cur}") )
+            ;;
         session)
             COMPREPLY=( $(compgen -W "new ls list inspect rename move kill undo-close ${global_flags}" -- "${cur}") )
             ;;
@@ -1133,17 +1144,20 @@ _weft_completions() {
         client)
             COMPREPLY=( $(compgen -W "ls list inspect rename ${global_flags}" -- "${cur}") )
             ;;
+        agent)
+            COMPREPLY=( $(compgen -W "list ls status hooks message msg inbox ${global_flags}" -- "${cur}") )
+            ;;
         api)
             COMPREPLY=( $(compgen -W "list ls describe call ${global_flags}" -- "${cur}") )
             ;;
         server)
-            COMPREPLY=( $(compgen -W "run start status logs stop stdio pair ${global_flags}" -- "${cur}") )
+            COMPREPLY=( $(compgen -W "run start status logs stop stdio pair install ${global_flags}" -- "${cur}") )
             ;;
         pair)
             COMPREPLY=( $(compgen -W "open status confirm reject close ls list remove rm ${global_flags}" -- "${cur}") )
             ;;
         config)
-            COMPREPLY=( $(compgen -W "check validate reload path ${global_flags}" -- "${cur}") )
+            COMPREPLY=( $(compgen -W "init get check validate doctor reload path ${global_flags}" -- "${cur}") )
             ;;
         hosts)
             COMPREPLY=( $(compgen -W "ls list add remove ${global_flags}" -- "${cur}") )
@@ -1176,7 +1190,15 @@ _weft() {
         'ls:List sessions'
         'list:List sessions'
         'run:Run a command in a new window/block'
+        'exec:Run a command inside an existing shell pane and capture output'
+        'pane:Inspect, split, run commands in, or close panes'
         'split:Split the target or focused block'
+        'recipe:List, save, open, or delete workspace layout recipes'
+        'import:Import settings from Ghostty, Kitty, or Alacritty'
+        'browser:Open a built-in Browser split pane'
+        'diff:Open a built-in live Git Diff split pane'
+        'view:Open a built-in File Viewer split pane'
+        'markdown:Open a built-in Markdown preview split pane'
         'do:Perform an action or run Lua snippet'
         'send:Send text or paste to a terminal block'
         'send-key:Send named keys to a terminal block'
@@ -1237,15 +1259,18 @@ _weft() {
             ;;
         args)
             case $words[1] in
+                pane) _values 'subcommand' run exec ls list capture split close ;;
+                recipe) _values 'subcommand' list ls save open apply delete rm ;;
+                import) _values 'source' ghostty kitty alacritty ;;
                 session) _values 'subcommand' new ls list inspect rename move kill undo-close ;;
                 window) _values 'subcommand' new ls list inspect focus move rename close ;;
                 block) _values 'subcommand' new ls list inspect focus types send send-key capture zoom move swap stream call rename close ;;
                 client) _values 'subcommand' ls list inspect rename ;;
                 api) _values 'subcommand' list ls describe call ;;
-                server) _values 'subcommand' run start status logs stop stdio pair ;;
+                server) _values 'subcommand' run start status logs stop stdio pair install ;;
                 pair) _values 'subcommand' open status confirm reject close ls list remove rm ;;
-                agent) _values 'subcommand' list ls status hooks ;;
-                config) _values 'subcommand' init get check validate reload path ;;
+                agent) _values 'subcommand' list ls status hooks message msg inbox ;;
+                config) _values 'subcommand' init get check validate doctor reload path ;;
                 hosts) _values 'subcommand' ls list add remove ;;
                 terminfo) _values 'subcommand' show install ;;
                 completion) _values 'shell' bash zsh fish ;;
@@ -1280,15 +1305,18 @@ func generateFishCompletion() string {
 		fmt.Fprintf(&b, "complete -c weft -n '__fish_use_subcommand' -a '%s'\n", cmd)
 	}
 	subMap := map[string][]string{
+		"pane":       {"run", "exec", "ls", "list", "capture", "split", "close"},
+		"recipe":     {"list", "ls", "save", "open", "apply", "delete", "rm"},
+		"import":     {"ghostty", "kitty", "alacritty"},
 		"session":    {"new", "ls", "list", "inspect", "rename", "move", "kill", "undo-close"},
 		"window":     {"new", "ls", "list", "inspect", "focus", "move", "rename", "close"},
 		"block":      {"new", "ls", "list", "inspect", "focus", "types", "send", "send-key", "capture", "zoom", "move", "swap", "stream", "call", "rename", "close"},
 		"client":     {"ls", "list", "inspect", "rename"},
 		"api":        {"list", "ls", "describe", "call"},
-		"server":     {"run", "start", "status", "logs", "stop", "stdio", "pair"},
+		"server":     {"run", "start", "status", "logs", "stop", "stdio", "pair", "install"},
 		"pair":       {"open", "status", "confirm", "reject", "close", "ls", "list", "remove", "rm"},
-		"agent":      {"list", "ls", "status", "hooks"},
-		"config":     {"init", "get", "check", "validate", "reload", "path"},
+		"agent":      {"list", "ls", "status", "hooks", "message", "msg", "inbox"},
+		"config":     {"init", "get", "check", "validate", "doctor", "reload", "path"},
 		"hosts":      {"ls", "list", "add", "remove"},
 		"terminfo":   {"show", "install"},
 		"completion": {"bash", "zsh", "fish"},
@@ -1332,12 +1360,18 @@ Use the ` + "`weft`" + ` CLI to manage persistent Weft sessions, tabs (windows),
 - ` + "`weft block ls --json`" + ` / ` + "`weft block inspect [BLOCK] --json`" + ` — list or inspect panes
 
 ### Running & Controlling Terminals
-- ` + "`weft run --wait [--dir DIR] [--label NAME] -- <cmd>`" + ` — run and wait for exit code
-- ` + "`weft send [-b BLOCK] --newline \"command\"`" + ` — type input into a pane
+- ` + "`weft run --wait [--keep-open] [--dir DIR] [--label NAME] -- <cmd>`" + ` — run in a new block and wait for exit code (` + "`--keep-open`" + ` retains scrollback after exit)
+- ` + "`weft exec [-b BLOCK] [--timeout 30s] -- <cmd>`" + ` / ` + "`weft pane exec ...`" + ` — run a command inside an existing interactive shell pane and return structured output + exit code
+- ` + "`weft send [-b BLOCK] [--newline | --submit | --submit-now] \"text\"`" + ` — type input or queue a FIFO follow-up prompt safely (` + "`--submit`" + ` waits if the agent is working or awaiting approval)
 - ` + "`weft send-key [-b BLOCK] ctrl+c`" + ` — send control or navigation keys
 - ` + "`weft capture [-b BLOCK] [--lines N] [--scrollback] [--trim] [--format text|ansi|html]`" + ` — read terminal screen
 - ` + "`weft wait [-b BLOCK] [--status done,blocked,error] [--timeout 5m]`" + ` — wait for exit or OSC 7501 status
 - ` + "`weft events [-s SESSION] [--type TYPE] --json`" + ` — stream NDJSON server events
+
+### Built-in Panes, Recipes & Config Import
+- ` + "`weft browser <URL>`" + ` / ` + "`weft diff [DIR]`" + ` / ` + "`weft markdown <FILE>`" + ` / ` + "`weft view <FILE>`" + ` — open native Browser, live Git Diff, Markdown, or File Viewer split panes
+- ` + "`weft recipe list|save|open|delete`" + ` — save and instantiate multi-pane workspace layout recipes
+- ` + "`weft import <ghostty|kitty|alacritty> [PATH] [--write]`" + ` — convert existing terminal config to Weft Lua
 
 ### Layout, Actions & Remote Operations
 - ` + "`weft focus [TARGET | --direction left|right|up|down|next|prev]`" + `
@@ -1348,16 +1382,18 @@ Use the ` + "`weft`" + ` CLI to manage persistent Weft sessions, tabs (windows),
 - ` + "`weft do ACTION [key=val...]`" + ` / ` + "`weft do --lua \"weft.call('session.list')\"`" + `
 - ` + "`weft cp [-r] HOST:/remote/path ./local`" + ` — copy files over Weft binary streams
 - ` + "`weft forward -L 8080:127.0.0.1:8080`" + ` — tunnel TCP/Unix ports
+- ` + "`weft server install ssh://user@host`" + ` — bootstrap and verify remote Weft daemon over SSH
 - ` + "`weft api list --json`" + ` / ` + "`weft api describe METHOD`" + ` / ` + "`weft api call METHOD k=v`" + `
 
-### AI Coding Agents & Pairing
+### AI Coding Agents, Multi-Agent Inbox & Pairing
 - ` + "`weft status <working|blocked|done|error|idle> [MSG] [--agent NAME] [--progress N]`" + ` — report live agent/program status
 - ` + "`weft agent list --json`" + ` / ` + "`weft agent status --json`" + ` — inspect supported and active coding agents
 - ` + "`weft agent hooks <print|install|uninstall|status|doctor> <claude|codex|gemini|all>`" + ` — manage native agent hooks
+- ` + "`weft agent message [-b TARGET] [--from NAME] \"msg\"`" + ` / ` + "`weft agent inbox [-b BLOCK] --json`" + ` — pass structured peer messages between agent panes
 - ` + "`weft pair open|status|confirm|reject|close|ls|remove`" + ` — pair mobile and remote Weft clients via QR code
 
 ### Configuration & Daemon
-- ` + "`weft config init`" + ` / ` + "`weft config get [KEY]`" + ` / ` + "`weft config check --json`" + ` / ` + "`weft config reload`" + `
+- ` + "`weft config init`" + ` / ` + "`weft config get [KEY]`" + ` / ` + "`weft config check --json`" + ` / ` + "`weft config doctor --json`" + ` / ` + "`weft config reload`" + `
 - ` + "`weft keymap --json`" + `
 - ` + "`weft server status --json`" + ` / ` + "`weft server logs -n 100`" + `
 `

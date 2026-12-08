@@ -2,6 +2,7 @@ package inspector
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
@@ -23,6 +24,7 @@ type View struct {
 // Render implements core.Node.
 func (v View) Render(cx *core.Scope) core.Node {
 	store := v.Store
+	queueDraft := core.NewSignal(cx, "")
 	drawerMotion := core.NewMotion(cx, &motion.DrawerRightEnter)
 	drawerMotion.Exit(motion.DrawerRightExit)
 
@@ -198,6 +200,15 @@ func (v View) Render(cx *core.Scope) core.Node {
 									if agentLabel != "" {
 										rowsNodes = append(rowsNodes, metaRow(p, "Agent", agentLabel, p.Accent))
 									}
+									if blk.GitBranch != "" {
+										branchText := blk.GitBranch
+										branchColor := p.Text
+										if blk.GitDirty {
+											branchText += " *"
+											branchColor = p.StatusBlocked
+										}
+										rowsNodes = append(rowsNodes, metaRow(p, "Git", branchText, branchColor))
+									}
 									rowsNodes = append(rowsNodes,
 										metaRow(p, "Status", statusName, statusColor),
 										metaRow(p, "Pane ID", blk.BlockID, p.TextMuted),
@@ -220,6 +231,103 @@ func (v View) Render(cx *core.Scope) core.Node {
 									}
 									return rowsNodes
 								}()),
+
+								// Prompt Queue list (composer is pinned below so live StatusRev updates never drop focus)
+								func() core.Node {
+									if len(blk.QueuedPrompts) == 0 {
+										return nil
+									}
+									bid := blk.BlockID
+									cardChildren := []core.Node{
+										core.View{
+											Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween},
+											Children: []core.Node{
+												core.Text{Content: fmt.Sprintf("Prompt Queue (%d)", len(blk.QueuedPrompts)), Style: core.Style{FontSize: 10.5, FontWeight: ui.Semibold, Color: p.TextFaint}},
+												core.View{
+													TestID: "inspector-queue-clear",
+													OnPress: func(core.PressEvent) {
+														store.ClearQueuedPrompts(bid)
+													},
+													Style: core.Style{Cursor: core.CursorPointer, Padding: core.Symmetric(2, 6), CornerRadius: 5, Hover: &core.Style{Background: p.HoverBG}},
+													Children: []core.Node{
+														core.Text{Content: "Clear", Style: core.Style{FontSize: 10.5, FontWeight: ui.Medium, Color: p.TextMuted}},
+													},
+												},
+											},
+										},
+									}
+									for i, qp := range blk.QueuedPrompts {
+										cardChildren = append(cardChildren, core.View{
+											TestID: fmt.Sprintf("inspector-queued-item-%d", i),
+											Style: core.Style{
+												Direction:    core.Row,
+												AlignItems:   core.AlignCenter,
+												Gap:          6,
+												Padding:      core.Symmetric(4, 8),
+												CornerRadius: 6,
+												Background:   p.InputBG,
+											},
+											Children: []core.Node{
+												core.Text{Content: fmt.Sprintf("%d.", i+1), Style: core.Style{FontSize: 10.5, FontFamily: ui.Mono, Color: p.Accent, FlexShrink: core.NoShrink}},
+												core.Text{Content: qp.Text, MaxLines: 1, Style: core.Style{FontSize: 11, FontFamily: ui.Mono, Color: p.Text, FlexGrow: 1, MinWidth: core.Pt(0)}},
+											},
+										})
+									}
+									return sectionCard(p, cardChildren)
+								}(),
+
+								// Agent Inbox (multi-agent peer messages)
+								func() core.Node {
+									msgs := store.AgentInbox.Get()
+									if len(msgs) == 0 {
+										return nil
+									}
+									inboxChildren := []core.Node{
+										core.View{
+											Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween},
+											Children: []core.Node{
+												core.Text{Content: fmt.Sprintf("Agent Inbox (%d)", len(msgs)), Style: core.Style{FontSize: 10.5, FontWeight: ui.Semibold, Color: p.TextFaint}},
+												core.View{
+													TestID: "inspector-inbox-clear",
+													OnPress: func(core.PressEvent) {
+														store.ClearAgentInbox()
+													},
+													Style: core.Style{Cursor: core.CursorPointer, Padding: core.Symmetric(2, 6), CornerRadius: 5, Hover: &core.Style{Background: p.HoverBG}},
+													Children: []core.Node{
+														core.Text{Content: "Clear", Style: core.Style{FontSize: 10.5, FontWeight: ui.Medium, Color: p.TextMuted}},
+													},
+												},
+											},
+										},
+									}
+									start := len(msgs) - 6
+									if start < 0 {
+										start = 0
+									}
+									for i := len(msgs) - 1; i >= start; i-- {
+										m := msgs[i]
+										sender := m.From
+										if sender == "" {
+											sender = "agent"
+										}
+										inboxChildren = append(inboxChildren, core.View{
+											Style: core.Style{
+												Padding:      core.Symmetric(5, 8),
+												Gap:          2,
+												CornerRadius: 6,
+												Background:   p.InputBG,
+											},
+											Children: []core.Node{
+												core.Text{Content: sender, MaxLines: 1, Style: core.Style{FontSize: 10, FontWeight: ui.Semibold, Color: p.Accent}},
+												core.Text{Content: m.Text, MaxLines: 2, Style: core.Style{FontSize: 11, Color: p.Text}},
+											},
+										})
+									}
+									return core.View{
+										TestID:   "inspector-agent-inbox",
+										Children: []core.Node{sectionCard(p, inboxChildren)},
+									}
+								}(),
 
 								// Working Directory Card with Copy & Reveal
 								sectionCard(p, []core.Node{
@@ -275,6 +383,86 @@ func (v View) Render(cx *core.Scope) core.Node {
 					}),
 				},
 			},
+
+			// Stable bottom Prompt Queue composer (never remounted by live StatusRev updates)
+			func() core.Node {
+				submitQueue := func(raw string) {
+					txt := strings.TrimSpace(raw)
+					if txt == "" {
+						txt = strings.TrimSpace(queueDraft.Get())
+					}
+					if txt == "" {
+						return
+					}
+					if err := store.QueuePrompt("", txt, false); err == nil {
+						queueDraft.Set("")
+					}
+				}
+				return core.View{
+					StyleFunc: func() core.Style {
+						p := store.Palette()
+						return core.Style{
+							Direction:    core.Row,
+							AlignItems:   core.AlignCenter,
+							Gap:          6,
+							Padding:      core.Symmetric(10, 14),
+							Borders:      core.Edges{Top: 1},
+							BorderColors: core.EdgeColors{Top: p.Hairline},
+							FlexShrink:   core.NoShrink,
+						}
+					},
+					Children: []core.Node{
+						core.Input{
+							TestID:      "inspector-queue-input",
+							Value:       queueDraft.Get,
+							Placeholder: "Queue follow-up prompt...",
+							OnChange:    func(s string) { queueDraft.Set(s) },
+							OnSubmit:    submitQueue,
+							StyleFunc: func() core.Style {
+								p := store.Palette()
+								return core.Style{
+									FlexGrow:         1,
+									FlexShrink:       core.Shrink(1),
+									MinWidth:         core.Pt(0),
+									Height:           core.Pt(28),
+									Padding:          core.Symmetric(0, 8),
+									CornerRadius:     7,
+									Background:       p.InputBG,
+									BorderWidth:      1,
+									BorderColor:      p.Hairline,
+									FontSize:         11.5,
+									Color:            p.Text,
+									PlaceholderColor: p.TextFaint,
+								}
+							},
+						},
+						core.View{
+							TestID: "inspector-queue-submit",
+							OnPress: func(core.PressEvent) {
+								submitQueue("")
+							},
+							StyleFunc: func() core.Style {
+								p := store.Palette()
+								return core.Style{
+									Height:         core.Pt(28),
+									Padding:        core.Symmetric(0, 9),
+									CornerRadius:   7,
+									AlignItems:     core.AlignCenter,
+									JustifyContent: core.JustifyCenter,
+									Background:     p.Accent,
+									FlexShrink:     core.NoShrink,
+									Cursor:         core.CursorPointer,
+									Transition:     motion.FastTransition,
+									Active:         motion.PressScale(),
+								}
+							},
+							Children: []core.Node{
+								ui.Icon(lucide.Send, 11.5, func() core.Color { return store.Palette().OnAccent }),
+							},
+						},
+					},
+				}
+			}(),
 		},
 	}
 }

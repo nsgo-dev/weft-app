@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/nsgo/base/terminal"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/app"
@@ -1026,6 +1027,118 @@ func TestFlagshipBuiltInPanesUnreadJumpPromptQueueAndRecipes(t *testing.T) {
 	a.Find("id:setting-remote-control")
 	a.Find("id:setting-import-ghostty")
 	a.Press("id:settings-close")
+}
+
+func TestLinkRoutingInspectorQueueAndAgentInbox(t *testing.T) {
+	a, store := startDesktopTestApp(t)
+
+	// 1. Link activation routing: external URL falls through, localhost opens Browser pane, local .md opens Markdown pane.
+	var extHandled, localHandled, mdHandled bool
+	mdPath := filepath.Join(t.TempDir(), "notes.md")
+	if err := os.WriteFile(mdPath, []byte("# Weft Notes\n\nHello markdown.\n"), 0o644); err != nil {
+		t.Fatalf("write temp md: %v", err)
+	}
+	scopeRun(a, store, func() {
+		extHandled = store.HandleTerminalLink(terminal.Link{URL: "https://example.com"})
+		localHandled = store.HandleTerminalLink(terminal.Link{URL: "http://127.0.0.1:4321"})
+	})
+	if extHandled {
+		t.Fatalf("expected external https URL to fall through to OS browser")
+	}
+	if !localHandled {
+		t.Fatalf("expected localhost URL to open built-in browser pane")
+	}
+	browserID := store.ActiveBlock().BlockID
+	a.Advance(300 * time.Millisecond)
+	a.WaitUntil(2*time.Second, func() bool {
+		return a.Exists("id:pane-browser-" + browserID)
+	})
+
+	scopeRun(a, store, func() {
+		mdHandled = store.HandleTerminalLink(terminal.Link{URL: "file://" + mdPath, Path: mdPath})
+	})
+	if !mdHandled {
+		t.Fatalf("expected local markdown file to open built-in markdown pane")
+	}
+	mdID := store.ActiveBlock().BlockID
+	a.Advance(300 * time.Millisecond)
+	a.WaitUntil(2*time.Second, func() bool {
+		return a.Exists("id:pane-markdown-" + mdID)
+	})
+
+	// 2. Desktop Inspector Prompt Queue composer + Agent Inbox.
+	termID := store.ActiveWindow().Layout.Tiled.Tree.BlockOrder()[0]
+	scopeRun(a, store, func() {
+		store.FocusBlock(termID)
+		store.UpdateBlockStatus(termID, protocol.ProgramStatus{
+			State: protocol.ProgramStateWorking,
+			Label: "Claude Code",
+		})
+		store.Dispatch("client.inspector.toggle", nil)
+	})
+	a.Advance(300 * time.Millisecond)
+	a.Find("id:inspector-queue-input")
+	a.Type("id:inspector-queue-input", "run go test next")
+	a.Press("id:inspector-queue-submit")
+	a.WaitUntil(2*time.Second, func() bool {
+		return a.Exists("id:inspector-queued-item-0") && len(store.Blocks[termID].QueuedPrompts) == 1
+	})
+	a.Press("id:inspector-queue-clear")
+	a.WaitUntil(2*time.Second, func() bool {
+		return len(store.Blocks[termID].QueuedPrompts) == 0
+	})
+
+	scopeRun(a, store, func() {
+		store.AddAgentMessage(protocol.AgentMessage{
+			ID:        "msg_1",
+			From:      "codex-reviewer",
+			TargetID:  termID,
+			Text:      "All unit tests passed",
+			CreatedAt: time.Now(),
+		})
+	})
+	a.WaitUntil(2*time.Second, func() bool {
+		return a.Exists("id:inspector-agent-inbox")
+	})
+	a.Press("id:inspector-inbox-clear")
+	a.WaitUntil(2*time.Second, func() bool {
+		return !a.Exists("id:inspector-agent-inbox")
+	})
+}
+
+func TestMobilePromptQueueComposer(t *testing.T) {
+	var store *state.Store
+	a := nsgotest.Start(
+		t,
+		app.NewRoot(state.Options{DemoMode: true}, func(s *state.Store) {
+			store = s
+		}),
+		nsgotest.Idiom(core.IdiomPhone),
+		nsgotest.Size(390, 844),
+		nsgotest.Locale("en-US"),
+	)
+	a.Find("id:mobile-shell")
+	a.Press("id:mobile-tab-terminal")
+
+	blkID := store.ActiveBlock().BlockID
+	scopeRun(a, store, func() {
+		store.UpdateBlockStatus(blkID, protocol.ProgramStatus{
+			State:   protocol.ProgramStateWorking,
+			Label:   "Codex",
+			Message: "Running build",
+		})
+	})
+	a.WaitUntil(2*time.Second, func() bool {
+		return a.Exists("id:mobile-queue-toggle")
+	})
+	a.Press("id:mobile-queue-toggle")
+	a.Find("id:mobile-queue-composer")
+	a.Type("id:mobile-queue-input", "summarize diff when done")
+	a.Press("id:mobile-queue-send")
+	a.WaitUntil(2*time.Second, func() bool {
+		blk := store.Blocks[blkID]
+		return blk != nil && len(blk.QueuedPrompts) == 1 && !a.Exists("id:mobile-queue-composer")
+	})
 }
 
 // ScopeRun helper posts fn onto the store's engine loop and waits briefly so tests

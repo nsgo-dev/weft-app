@@ -51,6 +51,11 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 			}
 		})
 
+		// Handle files opened via Finder/Dock into built-in Markdown/File viewer split panes.
+		desktop.OnOpenFiles(cx, func(paths []string) {
+			store.OpenLocalFiles(paths)
+		})
+
 		// Sync AppKit/UIKit native window appearance (so WindowMaterialSidebar & GlassEffect match Weft's theme).
 		cx.Effect(func() {
 			scheme := store.Settings.Get().ColorScheme

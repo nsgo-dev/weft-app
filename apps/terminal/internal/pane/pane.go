@@ -264,6 +264,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 							NoLinkHighlight:     st.NoLinkHighlight,
 							PassKeys:            store.PassKeys(),
 							RightClickAction:    rcAction,
+							OnOpenLink:          store.HandleTerminalLink,
 							KeyBarKeys:          []string{"escape", "tab", "ctrl", "alt", "ctrl+c", "left", "up", "down", "right", "|", "~", "/", "-"},
 							OnSizeChange: func(int, int) {
 								store.NotifyGridResize()
