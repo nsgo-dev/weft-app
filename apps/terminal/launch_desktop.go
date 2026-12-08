@@ -66,6 +66,24 @@ func launchOptions() state.Options {
 	}
 }
 
+func bundledGhosttyVT() string {
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		return ""
+	}
+	dir := filepath.Dir(exe)
+	for _, cand := range []string{
+		filepath.Join(dir, "..", "Frameworks", "libghostty-vt.dylib"),
+		filepath.Join(dir, "libghostty-vt.dylib"),
+		filepath.Join(dir, "libghostty-vt.so"),
+	} {
+		if fi, err := os.Stat(cand); err == nil && fi.Mode().IsRegular() {
+			return cand
+		}
+	}
+	return ""
+}
+
 func findStandaloneWeftCLI() string {
 	if p, err := exec.LookPath("weft"); err == nil && p != "" {
 		return p
@@ -104,7 +122,11 @@ func ensureLocalServer(sockPath, wsAddr, token string) bool {
 			args = append(args, "--token", token)
 		}
 		startCtx, startCancel := context.WithTimeout(context.Background(), 4*time.Second)
-		err := exec.CommandContext(startCtx, cliBin, args...).Run()
+		cmd := exec.CommandContext(startCtx, cliBin, args...)
+		if libPath := bundledGhosttyVT(); libPath != "" {
+			cmd.Env = append(os.Environ(), "NSGO_GHOSTTY_VT="+libPath)
+		}
+		err := cmd.Run()
 		startCancel()
 		if err == nil {
 			dialCtx, dialCancel := context.WithTimeout(context.Background(), 800*time.Millisecond)

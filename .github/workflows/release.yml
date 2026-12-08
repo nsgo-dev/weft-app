@@ -127,6 +127,16 @@ jobs:
           BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           mkdir -p "$RUNNER_TEMP/out"
           cp "$RUNNER_TEMP"/packages/releases/* "$RUNNER_TEMP/out/"
+          cat > "$RUNNER_TEMP/cli-entitlements.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>com.apple.security.cs.disable-library-validation</key>
+            <true/>
+          </dict>
+          </plist>
+          PLIST
           for arch in arm64 amd64; do
             stage="$RUNNER_TEMP/cli-$arch"
             mkdir -p "$stage"
@@ -136,10 +146,19 @@ jobs:
               ./cmd/weft
             codesign --force --options runtime --timestamp \
               --identifier "dev.nsgo.weft.cli" \
+              --entitlements "$RUNNER_TEMP/cli-entitlements.plist" \
               --sign "${IDENTITY}" \
               "$stage/weft"
             codesign --verify --strict --verbose=2 "$stage/weft"
             codesign -dvv "$stage/weft" 2>&1 | grep -F "Authority=$MACOS_SIGNING_IDENTITY"
+            if [ "$arch" = "arm64" ]; then
+              smoke_sock="$RUNNER_TEMP/ci-smoke.sock"
+              "$stage/weft" --socket "$smoke_sock" server start
+              "$stage/weft" --socket "$smoke_sock" new smoke
+              "$stage/weft" --socket "$smoke_sock" run --wait -- echo WEFT_SIGNED_CLI_OK
+              "$stage/weft" --socket "$smoke_sock" server stop
+              rm -f "$smoke_sock"
+            fi
             notary_zip="$RUNNER_TEMP/weft-darwin-${arch}-notarize.zip"
             ditto -c -k --keepParent "$stage/weft" "$notary_zip"
             xcrun notarytool submit "$notary_zip" \
