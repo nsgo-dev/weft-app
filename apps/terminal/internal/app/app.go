@@ -88,6 +88,16 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 			desktop.SetTitle(cx, title)
 		})
 
+		// Return keyboard focus to the active terminal whenever a modal overlay closes.
+		wasModalOpen := false
+		cx.Effect(func() {
+			nowOpen := store.HasModalOpen()
+			if wasModalOpen && !nowOpen {
+				store.FocusActiveTerminal()
+			}
+			wasModalOpen = nowOpen
+		})
+
 		// Auto-collapse sidebar on narrow/mobile viewports initially.
 		isNarrow := func() bool {
 			env := cx.Env()

@@ -58,6 +58,7 @@ type Strings struct {
 	CopyModeLine    string
 	Yank            string
 	Exited          string
+	Restart         string
 
 	// Find bar
 	FindPlaceholder string
@@ -289,6 +290,7 @@ var en = Strings{
 	CopyModeLine:    "V-LINE",
 	Yank:            "Yank",
 	Exited:          "EXITED",
+	Restart:         "Restart",
 
 	FindPlaceholder: "Find...",
 	FindNoMatches:   "0/0",
@@ -511,6 +513,7 @@ var zh = Strings{
 	CopyModeLine:    "行选择",
 	Yank:            "复制",
 	Exited:          "已退出",
+	Restart:         "重新启动",
 
 	FindPlaceholder: "查找...",
 	FindNoMatches:   "0/0",

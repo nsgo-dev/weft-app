@@ -180,4 +180,65 @@ func TestGUIConnectedToLivePersistentServerE2E(t *testing.T) {
 	// 5. New Session -> must create real server session + live PTY
 	a.Press("id:sidebar-new-session")
 	assertLiveBlockEcho("new-session", "WEFT_SESSION2_LIVE_OK")
+
+	// 6. Live server OSC 7501 block.status_changed event propagates into GUI store
+	sess2ID := store.ActiveSessionID.Get()
+	blk2 := store.ActiveBlock()
+	_, err = cli.RawCall(ctx, "block.event", sess2ID, map[string]any{
+		"block_id": blk2.BlockID,
+		"event":    "osc",
+		"data":     map[string]any{"data": "\x1b]7501;working;Live E2E Build\x07"},
+	})
+	if err != nil {
+		t.Fatalf("block.event osc: %v", err)
+	}
+	a.WaitUntil(3*time.Second, func() bool {
+		return blk2.Status.State == "working" && blk2.Status.Message == "Live E2E Build"
+	})
+
+	// 7. Split + CommitSplitRatio persists ratio to server; clean `exit 0` auto-closes split pane
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.split", map[string]any{"direction": "right"})
+	})
+	a.Advance(300 * time.Millisecond)
+	splitWin := store.ActiveWindow()
+	splitOrder := splitWin.Layout.Tiled.Tree.BlockOrder()
+	if len(splitOrder) != 2 {
+		t.Fatalf("expected 2 split panes, got %d", len(splitOrder))
+	}
+	scopeRun(a, store, func() {
+		store.SetSplitRatio(splitWin.WindowID, "", 0.35)
+		store.CommitSplitRatio(splitWin.WindowID, "", 0.35)
+	})
+	a.WaitUntil(3*time.Second, func() bool {
+		sv, err := cli.ViewSession(ctx, sess2ID)
+		if err != nil || len(sv.Windows) == 0 || len(sv.Windows[0].Layers) == 0 || sv.Windows[0].Layers[0].Layout == nil {
+			return false
+		}
+		r := sv.Windows[0].Layers[0].Layout.Ratio
+		return r > 0.33 && r < 0.37
+	})
+
+	// Clean exit (exit 0) in the split pane must auto-close the split pane smoothly
+	splitBlkID := splitOrder[1]
+	if err := cli.TerminalWrite(ctx, sess2ID, splitBlkID, []byte("exit 0\r")); err != nil {
+		t.Fatalf("TerminalWrite exit 0: %v", err)
+	}
+	a.WaitUntil(4*time.Second, func() bool {
+		return len(splitWin.Layout.Tiled.Tree.BlockOrder()) == 1
+	})
+	a.Advance(300 * time.Millisecond)
+
+	// 8. Non-zero exit on the sole remaining pane stays open with Exited recovery bar + Restart works
+	soleID := splitWin.Layout.Tiled.Tree.BlockOrder()[0]
+	if err := cli.TerminalWrite(ctx, sess2ID, soleID, []byte("exit 42\r")); err != nil {
+		t.Fatalf("TerminalWrite exit 42: %v", err)
+	}
+	a.WaitUntil(4*time.Second, func() bool {
+		b := store.Blocks[soleID]
+		return b != nil && b.Exited && b.ExitCode == 42
+	})
+	a.Find("id:pane-exited-bar-" + soleID)
+	a.Press("id:pane-restart-" + soleID)
+	assertLiveBlockEcho("restarted-pane", "WEFT_RESTARTED_OK")
 }
