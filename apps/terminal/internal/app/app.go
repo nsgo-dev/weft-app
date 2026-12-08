@@ -5,6 +5,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/inspector"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/keyengine"
@@ -18,7 +19,6 @@ import (
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/snippets"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/statusbar"
-	"github.com/nsgo-dev/weft-app/apps/terminal/internal/tabbar"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/workspace"
 )
 
@@ -197,7 +197,7 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 												rev := sidebarReveal.Get()
 												w := store.SidebarWidth.Get()
 												if w < 180 {
-													w = 244
+													w = 224
 												}
 												return core.Style{
 													Width:      core.Pt(core.Points(w * rev)),
@@ -213,12 +213,12 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 														rev := sidebarReveal.Get()
 														w := store.SidebarWidth.Get()
 														if w < 180 {
-															w = 244
+															w = 224
 														}
 														return core.Style{
 															Width:     core.Pt(core.Points(w)),
 															Height:    core.Pct(100),
-															Transform: core.Transform{TranslateX: core.Points(-(1 - rev) * 24)},
+															Transform: core.Transform{TranslateX: core.Points(-(1 - rev) * 20)},
 														}
 													},
 													Children: []core.Node{
@@ -229,15 +229,17 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 										}
 									},
 								},
-								// Elevated inset terminal card (macOS 26 SidebarShellInset craft):
-								// smoothly expands edge-to-edge as the sidebar slides away.
+								// Full-bleed edge-to-edge terminal canvas (Rex craft):
+								// Zero top tabbar, zero outer inset gap — 100% height belongs to the terminal.
 								core.View{
 									StyleFunc: func() core.Style {
 										p := store.Palette()
 										rev := sidebarReveal.Get()
-										inset := core.Points(6 * rev)
-										radius := core.Points(12 * rev)
-										s := core.Style{
+										var leftBorder core.Points
+										if rev > 0.05 {
+											leftBorder = 1
+										}
+										return core.Style{
 											FlexGrow:     1,
 											FlexShrink:   core.Shrink(1),
 											MinWidth:     core.Pt(0),
@@ -245,26 +247,12 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 											Position:     core.Relative,
 											Overflow:     core.Hidden,
 											Background:   p.TermBG,
-											Margin:       core.Edges{Top: inset, Right: inset, Bottom: inset, Left: 0},
-											CornerRadius: radius,
-											BorderCurve:  core.BorderCurveContinuous,
+											Padding:      core.Edges{Top: core.Points(36 * (1 - rev))},
+											Borders:      core.Edges{Left: leftBorder},
+											BorderColors: core.EdgeColors{Left: p.Hairline},
 										}
-										if rev > 0.02 {
-											a := float32(rev)
-											s.BorderWidth = 1
-											s.BorderColor = core.RGBA(0xffffff, 0.09*a)
-											if !p.Dark {
-												s.BorderColor = core.RGBA(0x000000, 0.09*a)
-											}
-											s.Shadows = []core.BoxShadow{
-												{Color: core.RGBA(0x000000, 0.34*a), Offset: core.Point{Y: 4}, Blur: 18, Spread: -2},
-												{Color: core.RGBA(0x000000, 0.18*a), Offset: core.Point{Y: 1}, Blur: 3},
-											}
-										}
-										return s
 									},
 									Children: []core.Node{
-										tabbar.View{Store: store, SidebarReveal: sidebarReveal.Get},
 										core.View{
 											Style: core.Style{
 												Direction:  core.Row,
@@ -287,6 +275,63 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 											},
 										},
 										statusbar.View{Store: store},
+										// Subtle top window-drag strip over full-bleed canvas
+										core.View{
+											Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOn},
+											Style: core.Style{
+												Position: core.Absolute,
+												Top:      core.Pt(0),
+												Left:     core.Pt(0),
+												Right:    core.Pt(0),
+												Height:   core.Pt(10),
+												ZIndex:   15,
+											},
+										},
+										// Floating sidebar reopen button ONLY when sidebar is collapsed
+										core.Show{
+											When: func() bool {
+												return !store.SidebarOpen.Get() || isNarrow()
+											},
+											Then: func(cx *core.Scope) core.Node {
+												return core.View{
+													TestID:  "toolbar-sidebar-toggle",
+													Label:   store.Strings().ToggleSidebar,
+													Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
+													OnPress: func(core.PressEvent) {
+														store.Dispatch("client.sidebar.toggle", nil)
+													},
+													StyleFunc: func() core.Style {
+														p := store.Palette()
+														left := core.Points(12)
+														if desktop.IsAvailable(cx) {
+															if tb := desktop.TitleBar(cx); tb.Left > 0 {
+																left = tb.Left + 10
+															}
+														}
+														return core.Style{
+															Position:       core.Absolute,
+															Top:            core.Pt(5),
+															Left:           core.Pt(left),
+															ZIndex:         30,
+															Width:          core.Pt(26),
+															Height:         core.Pt(26),
+															CornerRadius:   7,
+															BorderCurve:    core.BorderCurveContinuous,
+															AlignItems:     core.AlignCenter,
+															JustifyContent: core.JustifyCenter,
+															Opacity:        core.Alpha(0.65),
+															Cursor:         core.CursorPointer,
+															Transition:     motion.HoverTransition,
+															Hover:          &core.Style{Background: p.HoverBG, Opacity: core.Alpha(1)},
+															Active:         motion.PressScale(),
+														}
+													},
+													Children: []core.Node{
+														ui.Icon(lucide.PanelLeft, 13.5, func() core.Color { return store.Palette().TextMuted }),
+													},
+												}
+											},
+										},
 									},
 								},
 								// Animated overlay drawer sidebar on narrow desktop viewports

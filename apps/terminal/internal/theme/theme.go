@@ -159,20 +159,21 @@ func Compute(cx *core.Scope, dark bool, themeName string, tintWithTheme bool) Ch
 	if dark {
 		black := core.RGB(0x000000)
 		white := core.RGB(0xffffff)
-		// Unified obsidian tonal ladder (Linear/Rex craft):
-		// every chrome surface steps gently from TermBG with zero muddy-gray clash.
-		canvasBG := ui.Mix(bg, black, 0.24)
-		sidebarBG := ui.Mix(bg, white, 0.024)
-		toolbarBG := bg
-		surfaceBG := ui.Mix(bg, white, 0.042)
-		elevatedBG := ui.Mix(bg, white, 0.078)
-		glassBG := withAlpha(ui.Mix(bg, white, 0.048), 0.94)
+		// Rex/Linear-grade charcoal contrast ladder:
+		// Sidebar sits cleanly ~6% lighter than the full-bleed terminal canvas,
+		// with elevated pill capsules and whisper-thin 6% hairlines.
+		canvasBG := ui.Mix(bg, black, 0.18)
+		sidebarBG := ui.Mix(bg, white, 0.058)
+		toolbarBG := sidebarBG
+		surfaceBG := ui.Mix(bg, white, 0.048)
+		elevatedBG := ui.Mix(bg, white, 0.095)
+		glassBG := withAlpha(ui.Mix(bg, white, 0.055), 0.95)
 		inputBG := core.RGBA(0xffffff, 0.055)
-		hoverBG := core.RGBA(0xffffff, 0.055)
-		activeBG := core.RGBA(0xffffff, 0.09)
-		border := core.RGBA(0xffffff, 0.095)
-		hairline := core.RGBA(0xffffff, 0.055)
-		specular := core.RGBA(0xffffff, 0.12)
+		hoverBG := core.RGBA(0xffffff, 0.06)
+		activeBG := core.RGBA(0xffffff, 0.105)
+		border := core.RGBA(0xffffff, 0.105)
+		hairline := core.RGBA(0xffffff, 0.065)
+		specular := core.RGBA(0xffffff, 0.13)
 		return ChromePalette{
 			Dark:          true,
 			TermTheme:     th,

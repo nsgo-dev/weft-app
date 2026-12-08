@@ -95,7 +95,9 @@ func TestSnippetsLibraryAddRunAndDelete(t *testing.T) {
 
 func TestBroadcastAndReadOnlyLock(t *testing.T) {
 	a, store := startDesktopTestApp(t)
-	a.Press("id:toolbar-split-right")
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.split", map[string]any{"direction": "right"})
+	})
 
 	win := store.ActiveWindow()
 	order := win.Layout.Tiled.Tree.BlockOrder()
