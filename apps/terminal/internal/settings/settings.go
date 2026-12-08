@@ -34,18 +34,34 @@ func (v View) Render(cx *core.Scope) core.Node {
 	cardMotion := core.NewMotion(cx, &motion.ModalEnter)
 	cardMotion.Exit(motion.ModalExit)
 
+	isCompact := func() bool {
+		env := cx.Env()
+		if !env.Desktop() {
+			return true
+		}
+		w := env.Window().Width
+		return w > 0 && w < 640
+	}
+
 	return core.View{
 		TestID: "settings-overlay",
-		Style: core.Style{
-			Position:       core.Absolute,
-			Left:           core.Pt(0),
-			Top:            core.Pt(0),
-			Right:          core.Pt(0),
-			Bottom:         core.Pt(0),
-			ZIndex:         100,
-			AlignItems:     core.AlignCenter,
-			JustifyContent: core.JustifyCenter,
-			Padding:        core.All(20),
+		StyleFunc: func() core.Style {
+			pad := core.All(20)
+			if isCompact() {
+				sa := cx.Env().SafeArea()
+				pad = core.Edges{Top: sa.Top + 10, Bottom: sa.Bottom + 10, Left: 10, Right: 10}
+			}
+			return core.Style{
+				Position:       core.Absolute,
+				Left:           core.Pt(0),
+				Top:            core.Pt(0),
+				Right:          core.Pt(0),
+				Bottom:         core.Pt(0),
+				ZIndex:         100,
+				AlignItems:     core.AlignCenter,
+				JustifyContent: core.JustifyCenter,
+				Padding:        pad,
+			}
 		},
 		Children: []core.Node{
 			// Frosted animated scrim
@@ -135,13 +151,25 @@ func (v View) Render(cx *core.Scope) core.Node {
 							},
 						},
 					},
-					// Body: Left nav + right scrollable content
+					// Body: Left nav on desktop, top horizontal category strip on compact/mobile viewports
 					core.View{
-						Style: core.Style{Direction: core.Row, FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0)},
+						StyleFunc: func() core.Style {
+							dir := core.Row
+							if isCompact() {
+								dir = core.Column
+							}
+							return core.Style{Direction: dir, FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0)}
+						},
 						Children: []core.Node{
-							v.renderNav(cx),
+							v.renderNav(cx, isCompact),
 							core.Scroll{
-								Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Padding: core.All(18)},
+								StyleFunc: func() core.Style {
+									pad := core.All(18)
+									if isCompact() {
+										pad = core.All(14)
+									}
+									return core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Padding: pad}
+								},
 								Children: []core.Node{
 									core.Dynamic(func(cx *core.Scope) core.Node {
 										cat := store.SettingsCategory.Get()
@@ -172,7 +200,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 	}
 }
 
-func (v View) renderNav(cx *core.Scope) core.Node {
+func (v View) renderNav(cx *core.Scope, isCompact func() bool) core.Node {
 	store := v.Store
 	type navSpec struct {
 		cat   state.SettingsCategory
@@ -210,10 +238,11 @@ func (v View) renderNav(cx *core.Scope) core.Node {
 				return core.Style{
 					Direction:    core.Row,
 					AlignItems:   core.AlignCenter,
-					Gap:          8,
+					Gap:          7,
 					Height:       core.Pt(32),
 					Padding:      core.Symmetric(0, 10),
 					CornerRadius: 6,
+					FlexShrink:   core.NoShrink,
 					Background:   bg,
 					Cursor:       core.CursorPointer,
 					Hover:        &core.Style{Background: p.HoverBG},
@@ -238,24 +267,60 @@ func (v View) renderNav(cx *core.Scope) core.Node {
 		})
 	}
 
-	return core.View{
-		StyleFunc: func() core.Style {
-			p := store.Palette()
-			navBG := core.RGBA(0x000000, 0.16)
-			if !p.Dark {
-				navBG = core.RGBA(0x000000, 0.025)
-			}
-			return core.Style{
-				Width:        core.Pt(164),
-				FlexShrink:   core.NoShrink,
-				Padding:      core.All(10),
-				Gap:          2,
-				Background:   navBG,
-				Borders:      core.Edges{Right: 1},
-				BorderColors: core.EdgeColors{Right: p.Hairline},
+	return core.Show{
+		When: isCompact,
+		Then: func(cx *core.Scope) core.Node {
+			return core.Scroll{
+				Horizontal:    true,
+				HideIndicator: true,
+				StyleFunc: func() core.Style {
+					p := store.Palette()
+					navBG := core.RGBA(0x000000, 0.16)
+					if !p.Dark {
+						navBG = core.RGBA(0x000000, 0.025)
+					}
+					return core.Style{
+						Height:       core.Pt(46),
+						FlexShrink:   core.NoShrink,
+						Background:   navBG,
+						Borders:      core.Edges{Bottom: 1},
+						BorderColors: core.EdgeColors{Bottom: p.Hairline},
+					}
+				},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{
+							Direction:  core.Row,
+							AlignItems: core.AlignCenter,
+							Gap:        4,
+							Padding:    core.Symmetric(7, 10),
+						},
+						Children: nodes,
+					},
+				},
 			}
 		},
-		Children: nodes,
+		Else: func(cx *core.Scope) core.Node {
+			return core.View{
+				StyleFunc: func() core.Style {
+					p := store.Palette()
+					navBG := core.RGBA(0x000000, 0.16)
+					if !p.Dark {
+						navBG = core.RGBA(0x000000, 0.025)
+					}
+					return core.Style{
+						Width:        core.Pt(164),
+						FlexShrink:   core.NoShrink,
+						Padding:      core.All(10),
+						Gap:          2,
+						Background:   navBG,
+						Borders:      core.Edges{Right: 1},
+						BorderColors: core.EdgeColors{Right: p.Hairline},
+					}
+				},
+				Children: nodes,
+			}
+		},
 	}
 }
 
