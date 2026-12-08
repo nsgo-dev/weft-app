@@ -98,6 +98,7 @@ func TestBroadcastAndReadOnlyLock(t *testing.T) {
 	scopeRun(a, store, func() {
 		store.Dispatch("pane.split", map[string]any{"direction": "right"})
 	})
+	a.Advance(300 * time.Millisecond)
 
 	win := store.ActiveWindow()
 	order := win.Layout.Tiled.Tree.BlockOrder()

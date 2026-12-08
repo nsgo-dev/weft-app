@@ -43,11 +43,35 @@ func (v View) Render(cx *core.Scope) core.Node {
 	}
 	fileDragOver := core.NewSignal(cx, false)
 
+	// Reactive pane state so persistent core.Each panes stay mounted across splits, focus, and zoom.
+	isFocused := func() bool {
+		store.Rev.Get()
+		if w := store.ActiveWindow(); w != nil && w.Layout != nil {
+			return w.Layout.FocusedBlockID == v.BlockID
+		}
+		return v.IsFocused
+	}
+	isMultiPane := func() bool {
+		store.Rev.Get()
+		if w := store.ActiveWindow(); w != nil && w.Layout != nil && w.Layout.Tiled != nil && w.Layout.Tiled.Tree != nil {
+			return len(w.Layout.Tiled.Tree.BlockOrder()) > 1
+		}
+		return v.MultiPane
+	}
+	isZoomed := func() bool {
+		store.Rev.Get()
+		if w := store.ActiveWindow(); w != nil && w.Layout != nil {
+			return w.Layout.ZoomedBlockID == v.BlockID
+		}
+		return v.IsZoomed
+	}
+	focusedMemo := core.NewMemo(cx, isFocused)
+
 	return core.View{
 		TestID:  paneTestID,
 		MatchID: "pane-" + v.BlockID,
 		OnPressDown: func(core.PressEvent) {
-			if !v.IsFocused {
+			if !core.Untracked(cx, isFocused) {
 				store.FocusBlock(v.BlockID)
 			}
 		},
@@ -113,14 +137,16 @@ func (v View) Render(cx *core.Scope) core.Node {
 		StyleFunc: func() core.Style {
 			p := store.Palette()
 			st := store.Settings.Get()
+			focused := isFocused()
+			multi := isMultiPane()
 			op := core.Alpha(1)
-			if !v.IsFocused && st.InactivePaneDimming && v.MultiPane && !v.IsFloating {
+			if !focused && st.InactivePaneDimming && multi && !v.IsFloating {
 				op = core.Alpha(0.72)
 			}
 			// Edge-to-edge minimalist panes: subtle focus hairline on active split, zero outer chrome.
 			var topBorder core.Points
 			var topColor core.Color
-			if v.IsFocused && st.ActivePaneBorder && v.MultiPane && !v.IsFloating {
+			if focused && st.ActivePaneBorder && multi && !v.IsFloating {
 				topBorder = 1.5
 				topColor = theme.WithAlpha(p.Accent, 0.72)
 			}
@@ -153,13 +179,13 @@ func (v View) Render(cx *core.Scope) core.Node {
 						return true
 					}
 					store.StatusRev.Get()
-					return v.ShowHeader || v.MultiPane || v.IsZoomed || blk.ReadOnly
+					return v.ShowHeader || isMultiPane() || isZoomed() || blk.ReadOnly
 				},
 				Then: func(cx *core.Scope) core.Node {
-					return v.renderHeader(cx, blk)
+					return v.renderHeader(cx, blk, isFocused)
 				},
 			},
-			// Terminal view wrapped in Dynamic that follows visual settings & passKeys only
+			// Terminal view wrapped in Dynamic that follows visual settings, passKeys, and focus transitions only
 			core.View{
 				Style: core.Style{
 					FlexGrow:   1,
@@ -173,6 +199,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 					core.Dynamic(func(cx *core.Scope) core.Node {
 						st := store.Settings.Get()
 						store.KeymapRev.Get()
+						focused := focusedMemo.Get()
 						lightTh := theme.ResolveTerminalTheme(st.LightTheme, false)
 						darkTh := theme.ResolveTerminalTheme(st.DarkTheme, true)
 						switch st.ColorScheme {
@@ -186,7 +213,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 							padColor = terminal.PaddingExtend
 						}
 						termTestID := "terminal-" + v.BlockID
-						if v.IsFocused {
+						if focused {
 							termTestID = "terminal-active"
 						}
 						if blk.Terminal == nil {
@@ -202,7 +229,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 							Ref:                 blk.Ref,
 							TestID:              termTestID,
 							Label:               blk.Title,
-							AutoFocus:           v.IsFocused && !store.HasModalOpen() && !blk.FindOpen && !blk.CopyMode.Active && !blk.ReadOnly,
+							AutoFocus:           focused && !store.HasModalOpen() && !blk.FindOpen && !blk.CopyMode.Active && !blk.ReadOnly,
 							Theme:               lightTh,
 							DarkTheme:           darkTh,
 							Font:                core.Font{Family: st.FontFamily, Size: core.Points(st.FontSize)},
@@ -215,7 +242,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 							NoLinkHighlight:     st.NoLinkHighlight,
 							PassKeys:            store.PassKeys(),
 							OnFocus: func() {
-								if !v.IsFocused {
+								if !core.Untracked(cx, isFocused) {
 									store.FocusBlock(v.BlockID)
 								}
 							},
@@ -283,7 +310,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 	}
 }
 
-func (v View) renderHeader(cx *core.Scope, blk *state.BlockState) core.Node {
+func (v View) renderHeader(cx *core.Scope, blk *state.BlockState, isFocused func() bool) core.Node {
 	store := v.Store
 	headerHovered := core.NewSignal(cx, false)
 	return core.View{
@@ -321,7 +348,7 @@ func (v View) renderHeader(cx *core.Scope, blk *state.BlockState) core.Node {
 						if blk.Status.State != "" && blk.Status.State != protocol.ProgramStateIdle {
 							col = p.StatusColor(blk.Status.State)
 							pulsing = blk.Status.State == protocol.ProgramStateWorking || blk.Status.State == protocol.ProgramStateBlocked
-						} else if v.IsFocused {
+						} else if isFocused() {
 							col = p.Accent
 						}
 						return motion.PulseDot{Color: col, Size: 5.5, Active: pulsing}
@@ -342,7 +369,7 @@ func (v View) renderHeader(cx *core.Scope, blk *state.BlockState) core.Node {
 						StyleFunc: func() core.Style {
 							p := store.Palette()
 							c := p.TextFaint
-							if v.IsFocused {
+							if isFocused() {
 								c = p.TextMuted
 							}
 							return core.Style{Color: c}

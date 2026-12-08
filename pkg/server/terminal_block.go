@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -590,15 +591,48 @@ func (b *TerminalBlock) ServeMirror(ctx context.Context, conn client.DataConn, c
 		}
 	}()
 
-	sendFrame := func() (bool, error) {
-		frame, due := mirror.Frame()
-		if len(frame) > 0 {
-			b.FeedOSC(frame)
-			if err := conn.WriteFrame(protocol.FrameData, frame); err != nil {
-				return false, err
-			}
+	sentCols, sentRows := 0, 0
+	sendResize := func(cols, rows int) error {
+		var buf bytes.Buffer
+		if err := protocol.WriteResizeFrame(&buf, protocol.ResizePayload{
+			Cols: cols,
+			Rows: rows,
+		}); err != nil {
+			return err
 		}
-		return due, nil
+		raw := buf.Bytes()
+		if len(raw) < protocol.FrameHeaderSize {
+			return errors.New("server: invalid encoded resize frame")
+		}
+		return conn.WriteFrame(raw[0], raw[protocol.FrameHeaderSize:])
+	}
+
+	sendFrame := func() (bool, error) {
+		for attempt := 0; attempt < 4; attempt++ {
+			cols, rows := b.term.Size()
+			if cols > 0 && rows > 0 && (cols != sentCols || rows != sentRows) {
+				if err := sendResize(cols, rows); err != nil {
+					return false, err
+				}
+				sentCols, sentRows = cols, rows
+			}
+			frame, due := mirror.Frame()
+			afterCols, afterRows := b.term.Size()
+			if afterCols > 0 && afterRows > 0 && (afterCols != sentCols || afterRows != sentRows) {
+				// A concurrent PTY resize raced with mirror.Frame(); sync the new
+				// dimensions first and re-emit a clean frame for the client.
+				mirror.Reset()
+				continue
+			}
+			if len(frame) > 0 {
+				b.FeedOSC(frame)
+				if err := conn.WriteFrame(protocol.FrameData, frame); err != nil {
+					return false, err
+				}
+			}
+			return due, nil
+		}
+		return true, nil
 	}
 
 	// Send initial full snapshot immediately.

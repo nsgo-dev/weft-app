@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/base/terminal"
@@ -67,7 +68,21 @@ func (b *ClientBackend) OpenBlockTerminal(ctx context.Context, blockID string, s
 	if sb <= 0 {
 		sb = 10
 	}
-	var term *terminal.Terminal
+	var (
+		termMu sync.Mutex
+		term   *terminal.Terminal
+		ready  = make(chan struct{})
+	)
+	mc.SetResizeHandler(func(cols, rows int) {
+		<-ready
+		termMu.Lock()
+		t := term
+		termMu.Unlock()
+		if t != nil {
+			t.Resize(cols, rows)
+		}
+	})
+
 	opts := terminal.Options{
 		Conn: &tapConn{
 			inner: mc,
@@ -85,9 +100,14 @@ func (b *ClientBackend) OpenBlockTerminal(ctx context.Context, blockID string, s
 			if cb.OnTitle != nil {
 				cb.OnTitle(blockID, title)
 			}
-			if cb.OnDir != nil && term != nil {
-				if d := term.Dir(); d != "" {
-					cb.OnDir(blockID, d)
+			if cb.OnDir != nil {
+				termMu.Lock()
+				t := term
+				termMu.Unlock()
+				if t != nil {
+					if d := t.Dir(); d != "" {
+						cb.OnDir(blockID, d)
+					}
 				}
 			}
 		},
@@ -102,12 +122,16 @@ func (b *ClientBackend) OpenBlockTerminal(ctx context.Context, blockID string, s
 			}
 		},
 	}
-	term, err = terminal.New(opts)
+	created, err := terminal.New(opts)
+	termMu.Lock()
+	term = created
+	termMu.Unlock()
+	close(ready)
 	if err != nil {
 		_ = mc.Close()
 		return nil, err
 	}
-	return term, nil
+	return created, nil
 }
 
 func (b *ClientBackend) Bootstrap(ctx context.Context) ([]protocol.SessionView, error) {
