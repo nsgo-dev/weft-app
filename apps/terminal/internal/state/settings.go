@@ -47,6 +47,12 @@ type Settings struct {
 	StatusError             bool
 	StatusDone              bool
 
+	// Desktop Quick Terminal, Tray & Security
+	QuickTerminalEnabled bool
+	QuickTerminalHotKey  string
+	ShowTrayIcon         bool
+	AllowRemoteControl   bool
+
 	// Config metadata (live from pkg/config.Manager)
 	ConfigPath       string
 	ConfigGeneration uint64
@@ -90,6 +96,11 @@ func DefaultSettings() Settings {
 		StatusBlocked:           true,
 		StatusError:             true,
 		StatusDone:              true,
+
+		QuickTerminalEnabled: false,
+		QuickTerminalHotKey:  "alt+grave",
+		ShowTrayIcon:         false,
+		AllowRemoteControl:   true,
 	}
 }
 
@@ -137,6 +148,11 @@ type PersistedSettings struct {
 	StatusBlocked           bool `json:"status_blocked"`
 	StatusError             bool `json:"status_error"`
 	StatusDone              bool `json:"status_done"`
+
+	QuickTerminalEnabled bool   `json:"quick_terminal_enabled"`
+	QuickTerminalHotKey  string `json:"quick_terminal_hotkey,omitempty"`
+	ShowTrayIcon         bool   `json:"show_tray_icon"`
+	AllowRemoteControl   *bool  `json:"allow_remote_control,omitempty"`
 }
 
 // DefaultPersistedSettings returns the default persisted preferences snapshot.
@@ -182,8 +198,14 @@ func (s Settings) ToPersisted(sidebarWidth float64) PersistedSettings {
 		StatusBlocked:               s.StatusBlocked,
 		StatusError:                 s.StatusError,
 		StatusDone:                  s.StatusDone,
+		QuickTerminalEnabled:        s.QuickTerminalEnabled,
+		QuickTerminalHotKey:         s.QuickTerminalHotKey,
+		ShowTrayIcon:                s.ShowTrayIcon,
+		AllowRemoteControl:          boolPtr(s.AllowRemoteControl),
 	}
 }
+
+func boolPtr(v bool) *bool { return &v }
 
 // ApplyPersisted merges a persisted preference snapshot over defaults with safe bounds.
 func ApplyPersisted(p PersistedSettings) (Settings, float64) {
@@ -241,6 +263,14 @@ func ApplyPersisted(p PersistedSettings) (Settings, float64) {
 	st.StatusBlocked = p.StatusBlocked
 	st.StatusError = p.StatusError
 	st.StatusDone = p.StatusDone
+	st.QuickTerminalEnabled = p.QuickTerminalEnabled
+	if p.QuickTerminalHotKey != "" {
+		st.QuickTerminalHotKey = p.QuickTerminalHotKey
+	}
+	st.ShowTrayIcon = p.ShowTrayIcon
+	if p.AllowRemoteControl != nil {
+		st.AllowRemoteControl = *p.AllowRemoteControl
+	}
 
 	w := p.SidebarWidth
 	if w < MinSidebarWidth || w > MaxSidebarWidth {
@@ -385,6 +415,18 @@ func (s *Settings) ApplyLuaSettings(m map[string]any) {
 	}
 	if v, ok := getBool("show_system_notifications"); ok {
 		s.ShowSystemNotifications = v
+	}
+	if v, ok := getBool("quick_terminal_enabled"); ok {
+		s.QuickTerminalEnabled = v
+	}
+	if v, ok := getStr("quick_terminal_hotkey"); ok && v != "" {
+		s.QuickTerminalHotKey = v
+	}
+	if v, ok := getBool("show_tray_icon"); ok {
+		s.ShowTrayIcon = v
+	}
+	if v, ok := getBool("allow_remote_control"); ok {
+		s.AllowRemoteControl = v
 	}
 }
 

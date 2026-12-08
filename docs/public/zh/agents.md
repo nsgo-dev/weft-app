@@ -1,6 +1,6 @@
 ---
 title: AI Agent 集成与 OSC 7501
-description: 内置 8 款 AI 编程 Agent 零配置实时检测、多信号融合、原生 Hook 安装、一键审批、OSC 7501/7577 与 CLI 编排。
+description: 内置 8 款 AI 编程 Agent 零配置实时检测、多信号融合、OSC 26/99/7501/7577、提示词队列、通知边框环、多 Agent 收件箱与自动 Shell 集成。
 ---
 
 现代开发工作流经常会在多个并行窗格中同时运行多个 AI 编程 Agent。Weft 将 Agent 状态检测、审批交互与确定性 CLI 编排直接内建在终端服务端中（`pkg/agent`、`pkg/osc`、`pkg/server`）。
@@ -24,11 +24,11 @@ description: 内置 8 款 AI 编程 Agent 零配置实时检测、多信号融�
 
 `pkg/agent.Detector` 按优先级将多路终端信号融合为去抖后的 `ProgramStatus` 流：
 
-1. **显式 OSC 7501 与原生 Hook**（`weft status`、Agent Hook 或原始 OSC 7501）— 最高权威级别，带 15 秒宽限窗口，防止普通 PTY 输出覆盖显式状态。
+1. **显式 OSC 7501、OSC 26（Terminal Agent Protocol）与原生 Hook**（`weft status`、Agent Hook、原始 OSC 7501 或 OSC 26）— 最高权威级别，带 15 秒宽限窗口，防止普通 PTY 输出覆盖显式状态。
 2. **OSC 9;4 原生进度上报** — 现代 CLI 与 Agent 发出的 ConEmu/Ghostty 进度序列（5 秒宽限窗口）。
-3. **OSC 9 / OSC 777 终端通知** — 将通知标题与正文分类为 `blocked`（权限/审批等待）、`error` 或 `done`。
+3. **OSC 9 / OSC 99 / OSC 777 终端通知** — 将通知标题与正文（含支持分块与 base64 的 Kitty OSC 99 桌面通知）分类为 `blocked`（权限/审批等待）、`error` 或 `done`。
 4. **OSC 0/2 窗口标题与 Spinner 符号** — 盲文/星标旋转字符识别为 `working`，稳态完成标记（如 `✳`）切为 `done`，切回 Shell 标题则归位为 `idle`。
-5. **OSC 133 命令语义标记** — 通过提示符与命令边界（`A`/`B`/`C`/`D`）追踪命令运行与退出状态。
+5. **OSC 133 命令语义标记** — 由 Weft 自动 Shell 集成注入的提示符与命令边界（`A`/`B`/`C`/`D`）追踪命令运行与退出状态。
 6. **PTY 输出分类** — 流式剥离 ANSI 转义后分析启动横幅、交互式审批提示、报错与完成信号。
 
 ## 原生 Agent Hook 与一键审批
@@ -66,6 +66,52 @@ weft agent hooks uninstall gemini
 - **桌面端**：窗格标题栏在状态徽章旁直接显示内联 **允许（`y`）** 与 **拒绝（`n`）** 按钮。
 - **移动端**：终端上方自动弹出 **审批快捷回复栏**，支持单手一键发送 **允许（`y↵`）**、**拒绝（`n↵`）**、`Enter ↵`、`Esc` 与 `Ctrl+C`。
 
+## 注意力管理：通知边框环与跳转下一个未读 Agent
+
+同时在多个会话与标签页中运行多个 Agent 时，Weft 会在不打断当前焦点的前提下标注需要处理的窗格：
+
+- **通知边框环（Notification Ring）**：处于 `blocked` 状态的窗格会显示整圈警示边框，未聚焦的 `unread` 窗格（来自任务完成、报错或桌面通知）会显示主题色高亮边框；即使启用了 `inactive_pane_dimming`，未读与阻塞窗格也不会被暗化。
+- **跳转下一个未读 Agent（`Cmd+Shift+U` / `Ctrl+Shift+U`）**：在 macOS 上按 `Cmd+Shift+U`、在 Linux/Windows 上按 `Ctrl+Shift+U`（`shift+mod+u`，动作 `client.unread.next`），按优先级跨会话、跨标签页直达最需要关注的窗格（`blocked` → 未读 `error` → `unread` → `error`）。命令面板、菜单栏托盘菜单与移动端快捷工具条也均提供入口。
+
+## 提示词队列（`weft send --submit` / `--submit-now`）
+
+每个终端窗格都内置服务端 FIFO **提示词队列（Prompt Queue）**（`weft.terminal.queue_prompt`，并配套 `weft.terminal.queue_list` 与 `weft.terminal.queue_clear`），便于在 Agent 正在执行当前轮次时安全地追加后续指令：
+
+- **`weft send --submit`**：窗格处于 `idle` 时立即派发；处于 `working` 或 `blocked` 时自动加入 FIFO 队列（窗格标题栏显示 `Queued: N` 徽章），并在当前轮次结束（`done` 或 `idle`）时自动按序投递。
+- **`weft send --submit-now`**：即使窗格处于 `working` 状态也会立即发送，**但在窗格处于 `blocked` 等待审批状态时会拒绝发送并返回冲突错误**，避免排队指令误应答权限确认弹窗。
+
+```bash
+# 排队发送后续指令，当前 Agent 轮次结束后自动投递
+weft send -b blk_01j9 --submit "Add regression tests for the new parser"
+
+# 运行中强制立即发送（处于 blocked 审批态时仍受安全保护拒绝发送）
+weft send -b blk_01j9 --submit-now "Pause and print current diff summary"
+```
+
+## 多 Agent 收件箱（`weft agent message` 与 `weft agent inbox`）
+
+位于不同窗格的多个 Agent 可通过服务端为每个窗格维护的收件箱交换结构化消息（单窗格最多保留 128 条，并同步广播 `agent.message` 事件）：
+
+```bash
+# 向另一个 Agent 窗格的收件箱投递消息
+weft agent message blk_01ja --from reviewer "Found a race in pkg/server/rpc.go"
+
+# 投递到收件箱的同时通过 --submit 排入目标窗格的 Prompt Queue
+weft agent message blk_01ja --from reviewer --submit "Fix the race in rpc.go and re-run tests"
+
+# 读取指定窗格的未读消息并标记已读
+weft agent inbox --block blk_01ja --unread --mark-read
+weft agent inbox --json
+```
+
+## 自动 Shell 集成（OSC 133 + OSC 7）
+
+在 macOS 与 Linux 上，Weft 会自动为交互式 **zsh**、**bash** 与 **fish** 注入轻量级 Shell 集成（`pkg/shellint`），全程不修改用户的 `~/.zshrc`、`~/.bashrc` 或 `ZDOTDIR` 配置文件：
+
+- 自动发送 **OSC 133** 语义提示符与命令边界标记（`A`、`B`、带命令行的 `C` 与带精确退出码的 `D`），驱动更准确的 `working`/`idle` 判定。
+- 每次提示符刷新时发送 **OSC 7** 实时工作目录，确保窗格标题、侧边栏 Git 分支徽章与新建分屏自动继承真实当前目录。
+- 可通过 `weft config doctor` 检查就绪状态；如需关闭，设置环境变量 `WEFT_SHELL_INTEGRATION=0`（也接受 `false`、`off`、`no`）即可退出。
+
 ## 手动上报状态（`weft status`）
 
 自定义脚本、构建流水线或 Agent Hook 可直接调用 `weft status`。当环境中存在 `WEFT_SOCKET` 与 `WEFT_BLOCK` 时优先通过服务端 RPC 上报；否则（或显式传入 `--osc`）直接输出 OSC 7501 序列。
@@ -89,7 +135,7 @@ weft status clear
 weft status working "Building..." --osc
 ```
 
-## OSC 7501 与 OSC 7577 线协议
+## OSC 7501、OSC 26、OSC 99 与 OSC 7577 线协议
 
 ### 标准状态值
 
@@ -97,7 +143,7 @@ weft status working "Building..." --osc
 | --- | --- | --- |
 | `idle` | 进程处于提示符空闲状态，无活动任务 | 中性灰点 |
 | `working` | Agent 或构建工具正在执行任务 | 琥珀色运行点 |
-| `blocked` | Agent 等待用户确认、输入或审批 | 提醒徽章 + 一键允许/拒绝 |
+| `blocked` | Agent 等待用户确认、输入或审批 | 提醒徽章 + 通知边框环 + 一键允许/拒绝 |
 | `error` | 任务执行失败或遇到错误 | 红色错误标识 |
 | `done` | 任务已顺利完成，等待审阅 | 绿色完成点 |
 
@@ -117,8 +163,30 @@ printf '\033]7501;done;All 42 tests passed\007'
 printf '\033]7501;clear\007'
 ```
 
+### OSC 26：Terminal Agent Protocol
+
+Weft 原生解析 **OSC 26** 键值对状态上报（支持 `agent`/`name`、`state`、`session`/`session_id`、`message`、`progress`），并映射到 Weft 的 `ProgramStatus`（`processing`/`working` → `working`、`awaiting`/`blocked`/`approval` → `blocked`、`done`/`completed` → `done`、`error`/`failed` → `error`、`idle`/`ready` → `idle`）：
+
+```bash
+printf '\033]26;agent=claude;state=processing;message=Running tests;progress=50\007'
+printf '\033]26;agent=claude;state=awaiting;message=Approve file write\007'
+```
+
+### OSC 99：Kitty 桌面通知协议
+
+除 OSC 9 与 OSC 777 外，Weft 同时解析 **OSC 99** Kitty 桌面通知协议（支持 `i=<id>` 通知标识、`d=<0|1>` 多分块结束标记、`p=<title|body>` 分段类型与 `e=<0|1>` Base64 解码）：
+
+```bash
+# 单分块标题通知
+printf '\033]99;i=build-1;Build finished\007'
+
+# 多分块标题 + 正文通知
+printf '\033]99;i=agent-1:d=0:p=title;Claude Code\007'
+printf '\033]99;i=agent-1:d=1:p=body;Waiting for tool approval\007'
+```
+
 :::note[其他内置 OSC 扩展]
-除 OSC 7501 外，`pkg/osc` 同时流式解析 **OSC 0/2**（标题）、**OSC 7**（实时工作目录追踪）、**OSC 9 / OSC 9;4 / OSC 777**（通知与原生进度）、**OSC 52**（剪贴板）以及 **OSC 7577**（续跑记录）。
+除 OSC 7501、OSC 26 与 OSC 99 外，`pkg/osc` 同时流式解析 **OSC 0/2**（标题）、**OSC 7**（实时工作目录追踪）、**OSC 9 / OSC 9;4 / OSC 777**（通知与原生进度）、**OSC 52**（剪贴板）、**OSC 133**（语义提示符/命令边界）以及 **OSC 7577**（续跑记录）。
 :::
 
 ### OSC 7577：Agent 续跑记录

@@ -40,10 +40,30 @@ weft ls --json
 ```
 
 ### `weft run`
-在新窗口/窗格中运行命令。加上 `--wait` 会等待进程结束并输出退出码。
+在新窗口/窗格中运行命令。加上 `--wait` 会等待进程结束并输出退出码；加上 `--keep-open` 会在进程退出后保持窗格打开，显示退出状态并等待按 Enter 关闭。
 
 ```bash
 weft run --wait --dir ~/project --label tests -- go test -race ./...
+weft run --keep-open --dir ~/project -- make build
+```
+
+### `weft exec`
+通过 `weft.terminal.exec` 在已有 Shell 窗格中同步执行命令，打印抓取到的输出并返回命令的精确退出码（`--timeout-sec`，默认 `60` 秒）。
+
+```bash
+weft exec -b blk_01j9 -- go test ./pkg/...
+weft exec -b blk_01j9 --timeout-sec 120 --json -- make check
+```
+
+### `weft pane`
+简洁的窗格操作子命令组，涵盖命令执行与窗格管理（`run`/`exec`、`list`/`ls`、`capture`、`split`、`close`）。其中 `weft pane run` 与 `weft pane exec` 等价于 `weft exec`。
+
+```bash
+weft pane run -b blk_01j9 -- git status -sb
+weft pane list --json
+weft pane capture blk_01j9 --lines 80
+weft pane split --split=right
+weft pane close blk_01j9
 ```
 
 ### `weft split`
@@ -53,6 +73,32 @@ weft run --wait --dir ~/project --label tests -- go test -race ./...
 weft split --split=right --ratio 0.45 --cwd ~/project
 ```
 
+### `weft recipe`
+管理可复用的工作区布局模板（`list`/`ls`、`save`、`open`/`apply`、`delete`/`rm`）。内置三套开箱即用模板（`agent-dev`、`agent-review`、`web-preview`），用户自定义模板保存在 `~/.config/weft/recipes/<name>.json`。
+
+```bash
+weft recipe list
+weft recipe open agent-dev --dir ~/project
+weft recipe open web-preview --new-session
+weft recipe save my-stack --description "API, worker, and diff pane"
+weft recipe delete my-stack
+```
+
+### `weft browser`、`weft diff`、`weft view`、`weft markdown`
+在终端旁打开内置非终端分屏窗格（`--split right|down`，默认 `right`）：
+
+- `weft browser open <url> [--split right|down]` — 打开原生 WebView 浏览器窗格（默认地址 `http://127.0.0.1:3000`）。
+- `weft diff [--staged|--branch] [--split right|down] [--dir PATH]` — 打开实时 Git Diff 视图窗格（默认查看未暂存变更）。
+- `weft view <file> [--split right|down]` — 打开带行号的只读文件查看器（`.md` / `.markdown` 文件自动切换为 Markdown 预览）。
+- `weft markdown <file> [--split right|down]` — 打开渲染后的 Markdown 预览窗格。
+
+```bash
+weft browser open http://localhost:5173 --split right
+weft diff --staged
+weft view ./pkg/server/server.go --split down
+weft markdown ./README.md
+```
+
 ### `weft do`
 在服务端或指定客户端（`-C`）执行内置或 Lua 定义的命名动作，也可通过 `--lua` 直接运行一段沙箱 Lua 脚本。
 
@@ -60,6 +106,7 @@ weft split --split=right --ratio 0.45 --cwd ~/project
 weft do pane.zoom          # 别名：toggle_zoom
 weft do pane.undo_close    # 别名：undo_close
 weft do client.tab.new
+weft do client.unread.next
 weft do pane.swap_next
 weft do weft.terminal.clear
 weft do --lua "weft.client.queue('pane.split', { direction = 'right' })"
@@ -68,8 +115,15 @@ weft do --lua "weft.client.queue('pane.split', { direction = 'right' })"
 ### `weft send`
 向终端窗格写入文本或括号粘贴内容（`--paste`）。若不提供文本参数则读取 stdin；添加 `--newline` 或 `--enter` 发送换行/回车。
 
+面向 Agent 窗格时，可使用 `--submit` 或 `--submit-now` 走单窗格 FIFO **提示词队列（Prompt Queue）**（`weft.terminal.queue_prompt`）：
+
+- `--submit`：窗格空闲时立即发送；窗格处于 `working` 或 `blocked` 时自动排队，并在当前轮次结束时按顺序自动派发。
+- `--submit-now`：即使处于 `working` 状态也立即发送，但如果窗格处于 `blocked` 等待审批状态则会拒绝发送并返回冲突错误，防止误触发确认提示。
+
 ```bash
 weft send -b blk_01j9 --enter "git status"
+weft send -b blk_01j9 --submit "Run the full test suite next"
+weft send -b blk_01j9 --submit-now "Stop and summarize changes"
 ```
 
 ### `weft send-key`
@@ -217,7 +271,7 @@ weft status clear
 ```
 
 ### `weft agent`
-查看支持的 AI 编程 Agent、列出所有会话中活跃的 Agent，或管理原生 Hook（`list`/`ls`、`status`、`hooks print|install|uninstall|status|doctor`）。
+查看支持的 AI 编程 Agent、列出所有会话中活跃的 Agent、管理原生 Hook，或在多 Agent 之间收发收件箱消息（`list`/`ls`、`status`、`hooks print|install|uninstall|status|doctor`、`message`/`msg`、`inbox`）。
 
 ```bash
 weft agent list
@@ -227,7 +281,13 @@ weft agent hooks install all
 weft agent hooks status
 weft agent hooks doctor all
 weft agent hooks uninstall gemini
+
+# 多 Agent 收件箱消息协作
+weft agent message blk_01ja --from reviewer --submit "Please re-run migrations"
+weft agent inbox --block blk_01ja --unread --mark-read
 ```
+
+`weft agent message <target> [--from NAME] [--reply-to ID] [--submit] <text>` 向目标窗格收件箱投递消息并发布 `agent.message` 事件，加上 `--submit` 时还会同步排入目标窗格的 Prompt Queue。`weft agent inbox [--block ID] [--unread] [--mark-read]` 用于查看单个窗格或全局收件箱消息。
 
 ### `weft events`
 以 NDJSON（`--json`）流式订阅服务端实时事件，覆盖状态变化（`block.status_changed`）、续跑记录（`block.resume_recorded`）、通知（`block.notification`）、工作目录/标题更新与布局变更。
@@ -264,13 +324,17 @@ weft actions --json
 ## 服务端、配对、配置与工具
 
 ### `weft server`
-管理持久化 Weft 守护进程（`run`、`start`、`status`、`logs`、`stop [--if-idle]`、`stdio`、`pair`）。
+管理持久化 Weft 守护进程（`run`、`start`、`status`、`logs`、`stop [--if-idle]`、`stdio`、`pair`、`install`）。
+
+`weft server install ssh://USER@HOST [--label NAME] [--binary PATH] [--dry-run]` 自动探测远端平台、将 `weft` 二进制上传到 `~/.local/bin/weft`、执行 `weft server start --daemon` 启动远端服务并在本地注册主机快捷方式。
 
 ```bash
 weft server start
 weft server status --json
 weft server logs -n 100
 weft server stop --if-idle
+weft server install ssh://ops@10.0.4.12 --label prod
+weft server install ssh://ops@10.0.4.12 --dry-run
 ```
 
 ### `weft pair`
@@ -285,7 +349,9 @@ weft pair remove <device-id>
 ```
 
 ### `weft config`
-初始化、查看、校验或热重载 `~/.config/weft/init.lua`（`init`、`get`、`check`/`validate`、`reload`、`path`）。
+初始化、查看、校验、体检或热重载 `~/.config/weft/init.lua`（`init`、`get`、`check`/`validate`、`doctor`、`reload`、`path`）。
+
+`weft config doctor` 会一站式检查 `init.lua` 语法与键位配置、服务端运行状态、自动 Shell 集成脚本目录以及各编程 Agent 的原生 Hook 安装情况。
 
 ```bash
 weft config init
@@ -293,7 +359,18 @@ weft config path
 weft config get
 weft config get dark_theme
 weft config check
+weft config doctor
 weft config reload
+```
+
+### `weft import`
+从 Ghostty、Kitty 或 Alacritty 配置文件导入终端设置（字体、配色主题、光标、透明度、Option 键、回滚缓冲、内边距与剪贴板策略）并生成 Weft Lua 配置（`ghostty`、`kitty`、`alacritty`）。默认打印生成的 Lua 片段，加上 `--apply` 直接追加到 `~/.config/weft/init.lua`。
+
+```bash
+weft import ghostty
+weft import ghostty --apply
+weft import kitty --path ~/.config/kitty/kitty.conf --apply
+weft import alacritty --apply
 ```
 
 ### `weft keymap`

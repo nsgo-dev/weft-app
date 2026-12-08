@@ -164,8 +164,12 @@ func (s *runState) cmdAgent(ctx context.Context, args []string) error {
 		return s.cmdAgentStatus(ctx, rest)
 	case "hooks":
 		return s.cmdAgentHooks(rest)
+	case "message", "msg":
+		return s.cmdAgentMessage(ctx, rest)
+	case "inbox":
+		return s.cmdAgentInbox(ctx, rest)
 	default:
-		return errUsage("unknown agent subcommand %q (want: list, status, hooks)", sub)
+		return errUsage("unknown agent subcommand %q (want: list, status, hooks, message, inbox)", sub)
 	}
 }
 

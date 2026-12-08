@@ -651,6 +651,8 @@ type NewSplitParams struct {
 	Env           map[string]string `json:"env,omitempty"`
 	HostID        string            `json:"host_id,omitempty"`
 	Creator       string            `json:"creator,omitempty"`
+	Flavor        string            `json:"flavor,omitempty"`
+	Args          map[string]any    `json:"args,omitempty"`
 	Focus         *bool             `json:"focus,omitempty"`
 }
 

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -54,6 +55,30 @@ func builtinBlockCreators() []protocol.BlockCreatorInfo {
 			Name:        CreatorOnboard2,
 			Flavor:      "onboarding",
 			Description: "Interactive onboarding workflow state block (canonical alias)",
+			BuiltIn:     true,
+		},
+		{
+			Name:        CreatorBrowser,
+			Flavor:      "browser",
+			Description: "Built-in native WebView browser pane for localhost previews and docs",
+			BuiltIn:     true,
+		},
+		{
+			Name:        CreatorMarkdown,
+			Flavor:      "markdown",
+			Description: "Built-in live Markdown document preview pane",
+			BuiltIn:     true,
+		},
+		{
+			Name:        CreatorDiff,
+			Flavor:      "diff",
+			Description: "Built-in Git diff / patch viewer pane",
+			BuiltIn:     true,
+		},
+		{
+			Name:        CreatorFile,
+			Flavor:      "file",
+			Description: "Built-in read-only file and source viewer pane",
 			BuiltIn:     true,
 		},
 	}
@@ -634,8 +659,226 @@ func (b *OnboardingBlock) HandleEvent(_ context.Context, _ *Server, _, _ string,
 
 func (b *OnboardingBlock) Close() error { return nil }
 
+// --- Browser Block ---
+
+type BrowserBlock struct {
+	mu  sync.RWMutex
+	url string
+}
+
+func NewBrowserBlock(url string) *BrowserBlock {
+	u := strings.TrimSpace(url)
+	if u == "" {
+		u = "http://127.0.0.1:3000"
+	}
+	return &BrowserBlock{url: u}
+}
+
+func (b *BrowserBlock) Flavor() string      { return "browser" }
+func (b *BrowserBlock) CreatorName() string { return CreatorBrowser }
+
+func (b *BrowserBlock) FillView(view *protocol.BlockView) {
+	b.mu.RLock()
+	u := b.url
+	b.mu.RUnlock()
+	view.CreatorName = CreatorBrowser
+	view.Flavor = "browser"
+	view.URL = u
+	view.Title = u
+}
+
+func (b *BrowserBlock) HandleMethod(_ context.Context, _ *Server, _, method string, params map[string]any) (any, error) {
+	m := strings.TrimPrefix(method, "weft.browser.")
+	m = strings.TrimPrefix(m, "browser.")
+	switch m {
+	case "navigate", "goto", "open":
+		u := strings.TrimSpace(stringArg(params, "url"))
+		if u == "" {
+			return nil, protocol.NewRPCError(protocol.ErrCodeInvalidArgument, "missing url", nil)
+		}
+		b.mu.Lock()
+		b.url = u
+		b.mu.Unlock()
+		return map[string]any{"url": u}, nil
+	case "url", "get_url":
+		b.mu.RLock()
+		u := b.url
+		b.mu.RUnlock()
+		return map[string]any{"url": u}, nil
+	default:
+		return nil, protocol.NewRPCError(protocol.ErrCodeUnsupported, fmt.Sprintf("unknown browser method %q", method), nil)
+	}
+}
+
+func (b *BrowserBlock) HandleEvent(_ context.Context, _ *Server, _, _ string, _ map[string]any) (any, error) {
+	return map[string]any{"ok": true}, nil
+}
+
+func (b *BrowserBlock) Close() error { return nil }
+
+// --- Markdown & File Viewer Block ---
+
+type DocumentBlock struct {
+	mu       sync.RWMutex
+	flavor   string
+	creator  string
+	filePath string
+}
+
+func NewMarkdownBlock(path string) *DocumentBlock {
+	return &DocumentBlock{flavor: "markdown", creator: CreatorMarkdown, filePath: strings.TrimSpace(path)}
+}
+
+func NewFileBlock(path string) *DocumentBlock {
+	return &DocumentBlock{flavor: "file", creator: CreatorFile, filePath: strings.TrimSpace(path)}
+}
+
+func (b *DocumentBlock) Flavor() string      { return b.flavor }
+func (b *DocumentBlock) CreatorName() string { return b.creator }
+
+func (b *DocumentBlock) FillView(view *protocol.BlockView) {
+	b.mu.RLock()
+	p := b.filePath
+	b.mu.RUnlock()
+	view.CreatorName = b.creator
+	view.Flavor = b.flavor
+	view.FilePath = p
+	if p != "" {
+		view.Title = filepath.Base(p)
+		view.Pwd = filepath.Dir(p)
+	}
+}
+
+func (b *DocumentBlock) HandleMethod(_ context.Context, _ *Server, _, method string, params map[string]any) (any, error) {
+	m := strings.TrimPrefix(method, "weft.markdown.")
+	m = strings.TrimPrefix(m, "weft.file.")
+	switch m {
+	case "read", "content":
+		b.mu.RLock()
+		p := b.filePath
+		b.mu.RUnlock()
+		if p == "" {
+			return map[string]any{"path": "", "content": ""}, nil
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return nil, protocol.NewRPCError(protocol.ErrCodeNotFound, err.Error(), nil)
+		}
+		if len(raw) > 512*1024 {
+			raw = raw[:512*1024]
+		}
+		return map[string]any{"path": p, "content": string(raw)}, nil
+	case "open":
+		p := strings.TrimSpace(stringArg(params, "path", "file_path"))
+		if p == "" {
+			return nil, protocol.NewRPCError(protocol.ErrCodeInvalidArgument, "missing path", nil)
+		}
+		b.mu.Lock()
+		b.filePath = p
+		b.mu.Unlock()
+		return map[string]any{"path": p}, nil
+	default:
+		return nil, protocol.NewRPCError(protocol.ErrCodeUnsupported, fmt.Sprintf("unknown document method %q", method), nil)
+	}
+}
+
+func (b *DocumentBlock) HandleEvent(_ context.Context, _ *Server, _, _ string, _ map[string]any) (any, error) {
+	return map[string]any{"ok": true}, nil
+}
+
+func (b *DocumentBlock) Close() error { return nil }
+
+// --- Diff Viewer Block ---
+
+type DiffBlock struct {
+	mu     sync.RWMutex
+	dir    string
+	source string // "unstaged" | "staged" | "branch"
+	patch  string
+}
+
+func NewDiffBlock(dir, source, patch string) *DiffBlock {
+	src := strings.TrimSpace(source)
+	if src == "" {
+		src = "unstaged"
+	}
+	return &DiffBlock{dir: strings.TrimSpace(dir), source: src, patch: patch}
+}
+
+func (b *DiffBlock) Flavor() string      { return "diff" }
+func (b *DiffBlock) CreatorName() string { return CreatorDiff }
+
+func (b *DiffBlock) FillView(view *protocol.BlockView) {
+	b.mu.RLock()
+	dir, src := b.dir, b.source
+	b.mu.RUnlock()
+	view.CreatorName = CreatorDiff
+	view.Flavor = "diff"
+	view.Pwd = dir
+	view.DiffSource = src
+	view.Title = "Diff (" + src + ")"
+}
+
+func (b *DiffBlock) computeDiff(ctx context.Context) string {
+	b.mu.RLock()
+	dir, src, patch := b.dir, b.source, b.patch
+	b.mu.RUnlock()
+	if patch != "" {
+		return patch
+	}
+	dctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	args := []string{"--no-pager", "diff"}
+	switch src {
+	case "staged":
+		args = append(args, "--cached")
+	case "branch":
+		args = append(args, "HEAD~1..HEAD")
+	}
+	cmd := exec.CommandContext(dctx, "git", args...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil && len(out) == 0 {
+		return fmt.Sprintf("git diff failed: %v\n", err)
+	}
+	if len(out) == 0 {
+		return "(working tree clean — no diff)"
+	}
+	if len(out) > 512*1024 {
+		out = out[:512*1024]
+	}
+	return string(out)
+}
+
+func (b *DiffBlock) HandleMethod(ctx context.Context, _ *Server, _, method string, params map[string]any) (any, error) {
+	m := strings.TrimPrefix(method, "weft.diff.")
+	m = strings.TrimPrefix(m, "diff.")
+	switch m {
+	case "read", "content", "refresh":
+		if src := strings.TrimSpace(stringArg(params, "source")); src != "" {
+			b.mu.Lock()
+			b.source = src
+			b.mu.Unlock()
+		}
+		return map[string]any{"source": b.source, "diff": b.computeDiff(ctx)}, nil
+	default:
+		return nil, protocol.NewRPCError(protocol.ErrCodeUnsupported, fmt.Sprintf("unknown diff method %q", method), nil)
+	}
+}
+
+func (b *DiffBlock) HandleEvent(_ context.Context, _ *Server, _, _ string, _ map[string]any) (any, error) {
+	return map[string]any{"ok": true}, nil
+}
+
+func (b *DiffBlock) Close() error { return nil }
+
 var (
 	_ BlockRuntime = (*FSBlock)(nil)
 	_ BlockRuntime = (*TunnelBlock)(nil)
 	_ BlockRuntime = (*OnboardingBlock)(nil)
+	_ BlockRuntime = (*BrowserBlock)(nil)
+	_ BlockRuntime = (*DocumentBlock)(nil)
+	_ BlockRuntime = (*DiffBlock)(nil)
 )

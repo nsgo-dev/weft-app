@@ -227,6 +227,38 @@ func (v View) Render(cx *core.Scope) core.Node {
 													hoveredWinID.Set("")
 												}
 											},
+											OnPan: func(ev core.PanEvent) {
+												if ev.Phase != core.GestureEnded {
+													return
+												}
+												sess, _ := findWindow(winID)
+												if sess == nil || len(sess.Windows) < 2 {
+													return
+												}
+												curIdx := -1
+												for i, w := range sess.Windows {
+													if w.WindowID == winID {
+														curIdx = i
+														break
+													}
+												}
+												if curIdx < 0 {
+													return
+												}
+												steps := int(ev.Translation.X / 90)
+												if steps != 0 {
+													target := curIdx + steps
+													if target < 0 {
+														target = 0
+													}
+													if target >= len(sess.Windows) {
+														target = len(sess.Windows) - 1
+													}
+													if target != curIdx {
+														store.Dispatch("tab.move", map[string]any{"window_id": winID, "index": target})
+													}
+												}
+											},
 											StyleFunc: func() core.Style {
 												p := store.Palette()
 												return core.Style{

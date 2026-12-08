@@ -18,6 +18,7 @@ Weft 内置沙箱化、纯 Go 实现的 **Lua 5.1** 配置与动作脚本引擎�
 - `weft config init [--force] [PATH]` — 生成一份开箱即用的 `init.lua` 模板。
 - `weft config get [KEY]` — 查看全部（或单个键）求值后的 Lua 设置项。
 - `weft config check [PATH]`（别名 `validate`）— 校验语法、按键格式与前缀冲突，不影响当前配置。
+- `weft config doctor` — 一站式检查 `init.lua`、服务端运行状态、自动 Shell 集成与原生 Agent Hook。
 - `weft config reload` — 向运行中的 Weft 服务端与 GUI 热重载 `init.lua`。
 
 ## 核心 Lua API
@@ -41,9 +42,21 @@ weft.setting("scrollback_mb", 10)             -- 1..256
 weft.set("active_pane_border", true)
 weft.set("inactive_pane_dimming", false)
 weft.set("show_status_bar", true)
+
+-- 桌面端 Quick Terminal、菜单栏托盘与远程控制守卫
+weft.setting("quick_terminal_enabled", true)
+weft.setting("quick_terminal_hotkey", "alt+grave") -- 默认：Alt+`
+weft.setting("show_tray_icon", true)
+weft.setting("allow_remote_control", true)         -- 设为 false 可阻止远程 UI 控制动作
 ```
 
 其他支持实时应用的 GUI 设置键包括：`theme`（同时设置深/浅主题）、`tint_with_theme`、`language`、`minimum_contrast`、`option_as_meta`、`allow_clipboard_read`、`allow_clipboard_write`、`no_link_highlight`、`pane_padding_x`、`pane_padding_y`、`transparent`、`autobalance_splits`、`show_tab_activity` 与 `show_system_notifications`。
+
+### Quick Terminal、菜单栏托盘与远程控制守卫
+
+- **`quick_terminal_enabled`**（默认 `false`）与 **`quick_terminal_hotkey`**（默认 `"alt+grave"`）：在桌面端启用顶部停靠下拉式 Quick Terminal 面板（失焦自动隐藏），在任意应用中按下全局快捷键（或触发 `client.quick_terminal.toggle`）即可呼出或收起。
+- **`show_tray_icon`**（默认 `false`）：在桌面菜单栏显示托盘图标并实时呈现 Agent 状态计数（存在阻塞审批时显示 `Weft (N!)`，运行中显示 `Weft (N)`），菜单内支持快速切换 Quick Terminal、跳转下一个未读 Agent、新建窗口与打开设置。
+- **`allow_remote_control`**（默认 `true`）：作为 **远程控制守卫（Remote Control Guard）** 控制是否允许外部向本客户端派发远程 UI 动作（`client.perform`）。通过 `init.lua` 或 **设置 → 界面 → Allow Remote UI Control** 关闭后，远程 UI 控制请求会被拦截并弹出提示。
 
 ### `weft.bind(keySpec, actionName, args?)` 与 `weft.unbind(keySpec)`
 
@@ -145,9 +158,56 @@ weft.setting("theme", "Catppuccin Mocha")
 
 也可以将自定义 Ghostty 主题文件放入 `~/.config/weft/themes/` 目录，直接按文件名引用。
 
+## 导入 Ghostty、Kitty 与 Alacritty 配置
+
+无需手动重写配置，一条命令即可将现有终端设置迁移为 Weft Lua 配置：
+
+```bash
+# 预览从 ~/.config/ghostty/config 转换出的 Lua 配置片段
+weft import ghostty
+
+# 直接追加写入 ~/.config/weft/init.lua
+weft import ghostty --apply
+weft import kitty --path ~/.config/kitty/kitty.conf --apply
+weft import alacritty --apply
+```
+
+在桌面端也可以前往 **设置 → 界面 → Import Ghostty Config**（点击 `Import ~/.config/ghostty/config`），将 Ghostty 的字体、主题、光标样式、透明度、Option 键、回滚大小、内边距与剪贴板设置实时导入到当前界面。
+
+## 工作区模板与回滚快照恢复
+
+### 工作区模板（Workspace Recipes）
+
+将任意会话的多标签页与分屏树布局（含终端命令、工作目录以及内置 Browser、Diff、Markdown、File 窗格）保存为可复用的 JSON 模板，存放在 `~/.config/weft/recipes/<name>.json`。内置三套开箱即用模板：
+
+- **`agent-dev`** — 左侧运行编程 Agent，右上角运行开发服务器，右下角运行测试。
+- **`agent-review`** — 左侧 Shell 终端，右侧并排打开实时 Git Diff 视图。
+- **`web-preview`** — 左侧开发终端，右侧打开内置 localhost 浏览器分屏。
+
+```bash
+weft recipe list
+weft recipe open agent-dev --dir ~/project
+weft recipe save backend-dev --description "API, worker, and git diff"
+weft recipe delete backend-dev
+```
+
+在桌面端命令面板中也可直接打开或保存模板（`client.recipe.open` / `client.recipe.save`）。
+
+### 回滚快照恢复（Scrollback Snapshot Recovery）
+
+Weft 服务端持久化工作区快照时，会为每个终端窗格保存分屏树结构、工作目录、启动命令以及最近最多 150 行（24 KB）的回滚输出。服务端重启恢复后，Weft 会自动重建分屏布局并将历史输出以暗化样式回放至 `--- restored session ---` 分隔线之前，避免上下文丢失。
+
+## 内置工作区窗格与实时侧边栏信息
+
+Weft 将分屏树与侧边栏能力延伸到纯终端之外：
+
+- **内置非终端分屏窗格**：在任意分屏树中直接打开原生 WebView **浏览器**（`weft browser open <url>`）、实时 **Git Diff** 查看器（`weft diff [--staged|--branch]`，支持 Unstaged / Staged / Last Commit 切换与复制/刷新）、**Markdown 预览**（`weft markdown <file>`）以及带行号的 **只读文件查看器**（`weft view <file>`）。
+- **侧边栏实时 Git 与监听端口**：侧边栏每个标签页自动展示当前聚焦窗格的 Git 分支名与脏工作区标记（`*`）；侧边栏 **PORTS** 区域实时列出本机监听端口筹码（如 `:3000`、`:5173`），点击即可在内置 WebView 浏览器分屏中打开对应 `http://127.0.0.1:<port>`。
+- **拖拽重排会话与标签页**：在侧边栏纵向拖拽会话或标签页、在顶部标签栏横向拖拽标签页，即可在不中断进程的前提下调整工作区顺序。
+
 ## 校验与安全热重载
 
-无需重启终端会话即可生成、查看、校验并热重载配置：
+无需重启终端会话即可生成、查看、体检、校验并热重载配置：
 
 ```bash
 # 生成默认配置模板 ~/.config/weft/init.lua
@@ -156,6 +216,9 @@ weft config init
 # 查看生效设置
 weft config get
 weft config get dark_theme
+
+# 体检配置、服务端状态、Shell 集成与 Agent Hook
+weft config doctor
 
 # 校验语法、按键格式与前缀冲突后热重载
 weft config check && weft config reload

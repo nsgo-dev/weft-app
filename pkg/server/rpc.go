@@ -204,11 +204,34 @@ func (s *Server) dispatchRPC(ctx context.Context, cc *clientConn, msg *protocol.
 		client.MethodTerminalProgramStatus, "weft.terminal.program_status",
 		client.MethodTerminalResumeRecords, "weft.terminal.program_resume_records",
 		"weft.terminal.search",
+		"weft.terminal.exec",
+		"weft.terminal.queue_prompt",
+		"weft.terminal.queue_list",
+		"weft.terminal.queue_clear",
 		"weft.terminal.clipboard_read",
 		"weft.terminal.list_dir",
 		"weft.terminal.download_begin",
 		"weft.terminal.upload_begin":
 		return s.invokeBlockMethod(ctx, cc, sessID, stringArg(params, "block_id"), msg.Method, params)
+
+	case "weft.browser.navigate", "weft.browser.url",
+		"weft.markdown.read", "weft.markdown.open",
+		"weft.file.read", "weft.file.open",
+		"weft.diff.read", "weft.diff.refresh":
+		return s.invokeBlockMethod(ctx, cc, sessID, stringArg(params, "block_id"), msg.Method, params)
+
+	case "agent.message":
+		return s.rpcAgentMessage(sessID, params, cc)
+	case "agent.inbox":
+		return s.rpcAgentInbox(params)
+	case "recipe.list":
+		return s.rpcRecipeList()
+	case "recipe.save":
+		return s.rpcRecipeSave(sessID, params, cc)
+	case "recipe.open":
+		return s.rpcRecipeOpen(sessID, params, cc)
+	case "recipe.delete":
+		return s.rpcRecipeDelete(params)
 
 	// --- FS / Tunnel / Onboarding Direct RPCs ---
 	case "weft.fs.download_begin":
@@ -636,10 +659,12 @@ func (s *Server) rpcWindowNew(sessID string, params map[string]any, cc *clientCo
 		WindowID:  winID,
 		Label:     stringArg(params, "label"),
 		Creator:   stringArg(params, "creator"),
+		Flavor:    stringArg(params, "flavor"),
 		HostID:    stringArg(params, "host_id"),
 		Command:   stringSliceArg(params, "command"),
 		Dir:       stringArg(params, "dir"),
 		Env:       stringMapArg(params, "env"),
+		Args:      mapArg(params, "args"),
 		Cols:      intArg(params, "cols"),
 		Rows:      intArg(params, "rows"),
 	})
@@ -960,10 +985,12 @@ func (s *Server) rpcSplitNew(sessID string, params map[string]any, cc *clientCon
 		WindowID:  wid,
 		Label:     stringArg(params, "label"),
 		Creator:   stringArg(params, "creator"),
+		Flavor:    stringArg(params, "flavor"),
 		HostID:    stringArg(params, "host_id"),
 		Command:   stringSliceArg(params, "command"),
 		Dir:       stringArg(params, "dir"),
 		Env:       stringMapArg(params, "env"),
+		Args:      mapArg(params, "args"),
 		Cols:      intArg(params, "cols"),
 		Rows:      intArg(params, "rows"),
 	})

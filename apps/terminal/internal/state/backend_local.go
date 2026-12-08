@@ -5,6 +5,7 @@ import (
 	"runtime"
 
 	"github.com/nsgo-dev/nsgo/base/terminal"
+	"github.com/nsgo-dev/weft-app/pkg/shellint"
 )
 
 // LocalBackend runs terminals locally via base/terminal.New on desktop,
@@ -83,6 +84,10 @@ func (b *LocalBackend) OpenBlockTerminal(_ context.Context, blockID string, sett
 	}
 	if b.useDemo() {
 		wrapDemo()
+	} else {
+		cmd, env := shellint.Inject(opts.Command, opts.Env)
+		opts.Command = cmd
+		opts.Env = env
 	}
 	term, err := terminal.New(opts)
 	if err != nil && !b.useDemo() {

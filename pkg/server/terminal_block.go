@@ -22,6 +22,8 @@ import (
 	"github.com/nsgo-dev/weft-app/pkg/client"
 	"github.com/nsgo-dev/weft-app/pkg/osc"
 	"github.com/nsgo-dev/weft-app/pkg/protocol"
+	"github.com/nsgo-dev/weft-app/pkg/shellint"
+	"github.com/nsgo-dev/weft-app/pkg/sysinfo"
 )
 
 const (
@@ -35,6 +37,10 @@ const (
 	CreatorTunnel        = "weft.tunnel"
 	CreatorOnboarding    = "weft.onboarding"
 	CreatorOnboard2      = "weft.onboarding.onboarding"
+	CreatorBrowser       = "weft.browser"
+	CreatorMarkdown      = "weft.markdown"
+	CreatorDiff          = "weft.diff"
+	CreatorFile          = "weft.file"
 )
 
 // BlockRuntime is implemented by all runtime block backends hosted inside a Weft Server.
@@ -74,19 +80,29 @@ type TerminalBlock struct {
 
 	term *terminal.Terminal
 
-	mu            sync.RWMutex
-	title         string
-	pwd           string
-	cols          int
-	rows          int
-	owner         string
-	exited        bool
-	exitCode      *int
-	status        *protocol.ProgramStatus
-	resumeRecords []protocol.ResumeRecord
-	notifications []protocol.TerminalNotification
-	clipboard     string
-	closed        bool
+	mu                  sync.RWMutex
+	title               string
+	pwd                 string
+	cols                int
+	rows                int
+	owner               string
+	exited              bool
+	exitCode            *int
+	status              *protocol.ProgramStatus
+	agentSessionID      string
+	resumeRecords       []protocol.ResumeRecord
+	notifications       []protocol.TerminalNotification
+	clipboard           string
+	closed              bool
+	hasShellIntegration bool
+	atPrompt            bool
+	cmdRunning          bool
+	cmdSeq              uint64
+	lastCommand         string
+	lastCmdExit         int
+	hasLastCmdExit      bool
+	promptQueue         []protocol.QueuedPrompt
+	promptSeq           uint64
 
 	oscMu     sync.Mutex
 	oscParser *osc.Parser
@@ -161,6 +177,14 @@ func NewTerminalBlock(opts TerminalBlockOptions) (*TerminalBlock, error) {
 			b.handleOSCNotification(n)
 			b.detector.FeedNotification(n)
 		},
+		OnAgentProtocol: func(ev osc.AgentProtocolEvent) {
+			if ev.SessionID != "" {
+				b.mu.Lock()
+				b.agentSessionID = ev.SessionID
+				b.mu.Unlock()
+			}
+			b.detector.FeedOSC26(ev.Agent, ev.State, ev.SessionID, ev.Message, ev.Progress)
+		},
 		OnDir: b.handleOSCDir,
 		OnTitle: func(title string) {
 			b.handleOSCTitle(title)
@@ -178,10 +202,12 @@ func NewTerminalBlock(opts TerminalBlockOptions) (*TerminalBlock, error) {
 		b.detector.FeedCommandMark(agent.MarkOutputStart, strings.Join(opts.Command, " "), 0, false)
 	}
 
+	spawnCmd, spawnEnv := shellint.Inject(opts.Command, env)
+
 	term, err := terminal.New(terminal.Options{
-		Command: opts.Command,
+		Command: spawnCmd,
 		Dir:     dir,
-		Env:     env,
+		Env:     spawnEnv,
 		OnOutput: func(p []byte) {
 			b.FeedOSC(p)
 			b.detector.FeedOutput(p)
@@ -200,6 +226,7 @@ func NewTerminalBlock(opts TerminalBlockOptions) (*TerminalBlock, error) {
 			b.signalWakers()
 		},
 		OnCommandMark: func(mark terminal.CommandMark) {
+			b.handleCommandMark(mark)
 			b.detector.FeedCommandMark(agent.MarkKind(mark.Kind), mark.Command, mark.ExitCode, mark.HasExitCode)
 			b.signalWakers()
 		},
@@ -248,6 +275,248 @@ func (b *TerminalBlock) handleOSCStatus(st protocol.ProgramStatus) {
 	b.status = &cp
 	b.mu.Unlock()
 	b.emit("block.status_changed", cp)
+	if cp.State == protocol.ProgramStateDone || cp.State == protocol.ProgramStateIdle {
+		b.flushPromptQueueIfReady()
+	}
+}
+
+func (b *TerminalBlock) handleCommandMark(mark terminal.CommandMark) {
+	shouldFlush := false
+	b.mu.Lock()
+	b.hasShellIntegration = true
+	switch mark.Kind {
+	case terminal.CommandPromptStart, terminal.CommandInputStart:
+		b.atPrompt = true
+		b.cmdRunning = false
+		shouldFlush = len(b.promptQueue) > 0
+	case terminal.CommandOutputStart:
+		b.atPrompt = false
+		b.cmdRunning = true
+		if mark.Command != "" {
+			b.lastCommand = mark.Command
+		}
+	case terminal.CommandEnd:
+		b.cmdSeq++
+		b.cmdRunning = false
+		b.lastCmdExit = mark.ExitCode
+		b.hasLastCmdExit = mark.HasExitCode
+		shouldFlush = len(b.promptQueue) > 0
+	}
+	b.mu.Unlock()
+	if shouldFlush {
+		b.flushPromptQueueIfReady()
+	}
+}
+
+// QueuePrompt submits text to the terminal immediately if idle/forced, or enqueues
+// it on the pane's FIFO Prompt Queue until the active turn/command completes.
+// Never sends Enter while the pane is waiting on a Blocked approval prompt.
+func (b *TerminalBlock) QueuePrompt(text, source string, submitNow bool) (status string, queued int, err error) {
+	text = strings.TrimRight(text, "\r\n")
+	if text == "" {
+		return "", 0, errors.New("empty prompt text")
+	}
+	b.mu.Lock()
+	if b.exited || b.closed {
+		b.mu.Unlock()
+		return "", 0, errors.New("terminal block is not running")
+	}
+	curState := ""
+	if b.status != nil {
+		curState = b.status.State
+	}
+	if curState == protocol.ProgramStateBlocked {
+		if submitNow {
+			b.mu.Unlock()
+			return "", len(b.promptQueue), errors.New("pane is awaiting approval (blocked); refusing immediate submit")
+		}
+		b.promptSeq++
+		b.promptQueue = append(b.promptQueue, protocol.QueuedPrompt{
+			ID:        fmt.Sprintf("pq_%d", b.promptSeq),
+			Text:      text,
+			Source:    source,
+			CreatedAt: time.Now().UTC(),
+		})
+		q := len(b.promptQueue)
+		b.mu.Unlock()
+		b.emit("block.queue_changed", map[string]any{"count": q})
+		return "queued", q, nil
+	}
+
+	busy := curState == protocol.ProgramStateWorking || b.cmdRunning || len(b.promptQueue) > 0
+	if !submitNow && busy {
+		b.promptSeq++
+		b.promptQueue = append(b.promptQueue, protocol.QueuedPrompt{
+			ID:        fmt.Sprintf("pq_%d", b.promptSeq),
+			Text:      text,
+			Source:    source,
+			CreatedAt: time.Now().UTC(),
+		})
+		q := len(b.promptQueue)
+		b.mu.Unlock()
+		b.emit("block.queue_changed", map[string]any{"count": q})
+		return "queued", q, nil
+	}
+	b.mu.Unlock()
+
+	b.sendSubmittedPrompt(text)
+	return "sent", b.QueuedPromptCount(), nil
+}
+
+func (b *TerminalBlock) sendSubmittedPrompt(text string) {
+	if strings.Contains(text, "\n") {
+		b.Paste(text)
+		b.WriteInput([]byte("\r"))
+		return
+	}
+	b.WriteInput([]byte(text + "\r"))
+}
+
+func (b *TerminalBlock) flushPromptQueueIfReady() {
+	b.mu.Lock()
+	if b.exited || b.closed || len(b.promptQueue) == 0 || b.cmdRunning {
+		b.mu.Unlock()
+		return
+	}
+	if b.status != nil && (b.status.State == protocol.ProgramStateBlocked || b.status.State == protocol.ProgramStateWorking) {
+		b.mu.Unlock()
+		return
+	}
+	next := b.promptQueue[0]
+	b.promptQueue = append([]protocol.QueuedPrompt(nil), b.promptQueue[1:]...)
+	rem := len(b.promptQueue)
+	b.mu.Unlock()
+
+	b.sendSubmittedPrompt(next.Text)
+	b.emit("block.queue_changed", map[string]any{"count": rem, "flushed_id": next.ID})
+}
+
+func (b *TerminalBlock) ListQueuedPrompts() []protocol.QueuedPrompt {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	out := make([]protocol.QueuedPrompt, len(b.promptQueue))
+	copy(out, b.promptQueue)
+	return out
+}
+
+func (b *TerminalBlock) QueuedPromptCount() int {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return len(b.promptQueue)
+}
+
+func (b *TerminalBlock) ClearQueuedPrompts() int {
+	b.mu.Lock()
+	n := len(b.promptQueue)
+	b.promptQueue = nil
+	b.mu.Unlock()
+	if n > 0 {
+		b.emit("block.queue_changed", map[string]any{"count": 0})
+	}
+	return n
+}
+
+// ExecInPane runs command inside this live shell pane, waits for completion
+// (via OSC 133;D when shell integration is active, or via POSIX sentinels otherwise),
+// and returns the captured output and exact exit code.
+func (b *TerminalBlock) ExecInPane(ctx context.Context, command string, timeout time.Duration) (output string, exitCode int, err error) {
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return "", 1, errors.New("empty command")
+	}
+	if b.term == nil {
+		return "", 1, errors.New("terminal not initialized")
+	}
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
+	execCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	// Use unique begin/end sentinels so exact exit code and stdout/stderr capture work
+	// reliably across zsh, bash, fish, and plain /bin/sh (even when OSC 133 isn't loaded).
+	token := fmt.Sprintf("WEFTEXEC%d", time.Now().UnixNano())
+	beginMark := "__" + token + "_BEGIN__"
+	endPrefix := "__" + token + "_END_"
+	// Emit markers via printf so the echoed input line (which contains printf '...') never
+	// matches the literal output marker lines.
+	wrapped := fmt.Sprintf(
+		"printf '\\n__%s''_BEGIN__\\n'; ( %s ); __weft_ec=$?; printf '\\n__%s''_END_%%d__\\n' \"$__weft_ec\"\r",
+		token, command, token,
+	)
+
+	waker := b.registerWaker()
+	defer b.unregisterWaker(waker)
+
+	b.WriteInput([]byte(wrapped))
+
+	endRe := regexp.MustCompile(regexp.QuoteMeta(endPrefix) + `(\d+)__`)
+	ticker := time.NewTicker(40 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		text := strings.ReplaceAll(b.term.Text(), "\r\n", "\n")
+		if bIdx := strings.LastIndex(text, beginMark); bIdx >= 0 {
+			after := text[bIdx+len(beginMark):]
+			if loc := endRe.FindStringSubmatchIndex(after); loc != nil {
+				codeStr := after[loc[2]:loc[3]]
+				ec := 0
+				for _, ch := range codeStr {
+					if ch >= '0' && ch <= '9' {
+						ec = ec*10 + int(ch-'0')
+					}
+				}
+				body := strings.TrimPrefix(after[:loc[0]], "\n")
+				body = strings.TrimSuffix(body, "\n")
+				return body, ec, nil
+			}
+		}
+		b.mu.RLock()
+		exited := b.exited || b.closed
+		b.mu.RUnlock()
+		if exited {
+			return "", 1, errors.New("terminal exited while executing command")
+		}
+		select {
+		case <-execCtx.Done():
+			return "", 124, fmt.Errorf("exec timed out after %s", timeout)
+		case <-waker:
+		case <-ticker.C:
+		}
+	}
+}
+
+// ScrollbackTail returns up to maxLines / maxBytes of recent scrollback text for snapshot recovery.
+func (b *TerminalBlock) ScrollbackTail(maxLines, maxBytes int) string {
+	if b.term == nil {
+		return ""
+	}
+	text := strings.ReplaceAll(b.term.Text(), "\r\n", "\n")
+	lines := strings.Split(text, "\n")
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if maxLines > 0 && len(lines) > maxLines {
+		lines = lines[len(lines)-maxLines:]
+	}
+	out := strings.Join(lines, "\n")
+	if maxBytes > 0 && len(out) > maxBytes {
+		out = out[len(out)-maxBytes:]
+	}
+	return out
+}
+
+// FeedRecoveryTranscript writes a dimmed prior-session scrollback transcript into the VT
+// without emitting it to the PTY process.
+func (b *TerminalBlock) FeedRecoveryTranscript(transcript string) {
+	if b.term == nil || strings.TrimSpace(transcript) == "" {
+		return
+	}
+	var buf strings.Builder
+	buf.WriteString("\x1b[2m")
+	buf.WriteString(strings.ReplaceAll(transcript, "\n", "\r\n"))
+	buf.WriteString("\x1b[0m\r\n\x1b[2m--- restored session ---\x1b[0m\r\n")
+	b.term.Feed([]byte(buf.String()))
 }
 
 func (b *TerminalBlock) handleOSCResume(rec protocol.ResumeRecord) {
@@ -386,13 +655,12 @@ func (b *TerminalBlock) signalWakers() {
 func (b *TerminalBlock) FillView(view *protocol.BlockView) {
 	b.syncFromTerminal()
 	b.mu.RLock()
-	defer b.mu.RUnlock()
-
+	pwd := b.pwd
 	view.CreatorName = CreatorTerminal
 	view.Flavor = "terminal"
 	view.Owner = b.owner
 	view.Title = b.title
-	view.Pwd = b.pwd
+	view.Pwd = pwd
 	view.Exited = b.exited
 	if b.exitCode != nil {
 		c := *b.exitCode
@@ -402,8 +670,17 @@ func (b *TerminalBlock) FillView(view *protocol.BlockView) {
 		st := *b.status
 		view.Status = &st
 	}
+	view.AgentSessionID = b.agentSessionID
+	view.QueuedPrompts = len(b.promptQueue)
 	view.Cols = b.cols
 	view.Rows = b.rows
+	b.mu.RUnlock()
+
+	if pwd != "" {
+		gi := sysinfo.InspectGit(pwd)
+		view.GitBranch = gi.Branch
+		view.GitDirty = gi.Dirty
+	}
 }
 
 func (b *TerminalBlock) SetOwner(clientID string) {
@@ -960,7 +1237,47 @@ func (b *TerminalBlock) HandleMethod(ctx context.Context, srv *Server, clientID,
 		return map[string]any{"processes": procs}, nil
 
 	case "ports":
-		return map[string]any{"ports": []protocol.PortInfo{}}, nil
+		ports := sysinfo.ListeningPorts()
+		if ports == nil {
+			ports = []protocol.PortInfo{}
+		}
+		return map[string]any{"ports": ports}, nil
+
+	case "exec":
+		command := stringArg(params, "command", "cmd")
+		if command == "" {
+			return nil, protocol.NewRPCError(protocol.ErrCodeInvalidArgument, "missing command", nil)
+		}
+		timeoutSec := intArg(params, "timeout_sec")
+		timeout := 60 * time.Second
+		if timeoutSec > 0 {
+			timeout = time.Duration(timeoutSec) * time.Second
+		}
+		out, code, err := b.ExecInPane(ctx, command, timeout)
+		if err != nil {
+			return nil, protocol.NewRPCError(protocol.ErrCodeInternal, err.Error(), map[string]any{"exit_code": code})
+		}
+		return map[string]any{"output": out, "exit_code": code}, nil
+
+	case "queue_prompt":
+		text := stringArg(params, "text", "prompt")
+		if text == "" {
+			return nil, protocol.NewRPCError(protocol.ErrCodeInvalidArgument, "missing text", nil)
+		}
+		source := stringArg(params, "source")
+		submitNow := boolArg(params, "now", "submit_now")
+		st, count, err := b.QueuePrompt(text, source, submitNow)
+		if err != nil {
+			return nil, protocol.NewRPCError(protocol.ErrCodeConflict, err.Error(), map[string]any{"queued": count})
+		}
+		return map[string]any{"status": st, "queued": count}, nil
+
+	case "queue_list":
+		return map[string]any{"prompts": b.ListQueuedPrompts()}, nil
+
+	case "queue_clear":
+		cleared := b.ClearQueuedPrompts()
+		return map[string]any{"cleared": cleared}, nil
 
 	case "program_status":
 		b.mu.RLock()

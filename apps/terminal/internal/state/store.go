@@ -65,19 +65,28 @@ type CopyModeState struct {
 	AnchorCol int
 }
 
-// BlockState holds live runtime state for one terminal pane/block.
+// BlockState holds live runtime state for one terminal or built-in non-terminal pane/block.
 type BlockState struct {
-	BlockID   string
-	Label     string
-	Title     string
-	Pwd       string
-	Status    protocol.ProgramStatus
-	Exited    bool
-	ExitCode  int
-	Terminal      *terminal.Terminal
-	Ref           *terminal.Ref
-	OSCParser     *osc.Parser
-	AgentDetector *agent.Detector
+	BlockID        string
+	Label          string
+	Flavor         string // ""/"terminal", "browser", "diff", "markdown", "file"
+	URL            string
+	FilePath       string
+	DiffSource     string
+	Title          string
+	Pwd            string
+	GitBranch      string
+	GitDirty       bool
+	Unread         bool
+	AgentSessionID string
+	QueuedPrompts  []protocol.QueuedPrompt
+	Status         protocol.ProgramStatus
+	Exited         bool
+	ExitCode       int
+	Terminal       *terminal.Terminal
+	Ref            *terminal.Ref
+	OSCParser      *osc.Parser
+	AgentDetector  *agent.Detector
 
 	FindOpen     bool
 	FindQuery    string
@@ -174,6 +183,9 @@ type Store struct {
 	Snippets          *core.Signal[[]Snippet]
 	RenamingWindowID  *core.Signal[string]
 	RenamingSessionID *core.Signal[string]
+	ListeningPorts    *core.Signal[[]protocol.PortInfo]
+	QuickTerminalOpen *core.Signal[bool]
+	OnQuickTerminal   func()
 
 	// Structured domain state (mutated on UI thread, notifications via Rev/StatusRev)
 	Sessions          []*SessionState
@@ -198,9 +210,10 @@ type Store struct {
 	lastRemoteName    string
 	remoteSyncMu      sync.Mutex
 	remoteSyncPending bool
-	inFlightSyncs     atomic.Int32
-	syncEpoch         atomic.Uint64
-	closed            atomic.Bool
+	inFlightSyncs      atomic.Int32
+	syncEpoch          atomic.Uint64
+	allowRemoteControl atomic.Bool
+	closed             atomic.Bool
 
 	sessionSeq int
 	tabSeq     int
@@ -268,6 +281,8 @@ func NewStore(cx *core.Scope, opts Options) *Store {
 		persistedSettings: persistedSettings,
 		RenamingWindowID:  core.NewSignal(cx, ""),
 		RenamingSessionID: core.NewSignal(cx, ""),
+		ListeningPorts:    core.NewSignalFunc[[]protocol.PortInfo](cx, nil, nil),
+		QuickTerminalOpen: core.NewSignal(cx, false),
 
 		Blocks:            make(map[string]*BlockState),
 		CollapsedSessions: make(map[string]bool),
@@ -275,6 +290,8 @@ func NewStore(cx *core.Scope, opts Options) *Store {
 			{HostID: "local", Name: "Local", Kind: "local", Address: "local"},
 		},
 	}
+
+	s.allowRemoteControl.Store(initSettings.AllowRemoteControl)
 
 	s.paletteMemo = core.NewMemo(cx, func() theme.ChromePalette {
 		st := s.Settings.Get()
@@ -412,6 +429,7 @@ func enrichDefaultChords(snap *config.Snapshot, apple bool) *config.Snapshot {
 		{key: "ctrl+a B", action: "pane.broadcast.toggle", title: "Toggle Broadcast Input"},
 		{key: "shift+mod+s", action: "client.snippets.toggle", title: "Snippets"},
 		{key: "shift+mod+o", action: "client.quick_select.toggle", title: "Quick Select"},
+		{key: "shift+mod+u", action: "client.unread.next", title: "Jump to Next Unread Agent"},
 		{key: "alt+mod+i", action: "client.inspector.toggle", title: "Terminal Inspector"},
 		{key: "alt+shift+mod+i", action: "pane.broadcast.toggle", title: "Broadcast Input"},
 		{key: "ctrl+a c", action: "client.tab.new", title: "New Tab"},
@@ -506,6 +524,13 @@ func (s *Store) useBackend(b Backend, hostID string) {
 }
 
 func (s *Store) handleClientPerform(req client.ClientPerformRequest) (any, error) {
+	// Remote Control Guard: refuse incoming remote UI actions when disabled by user.
+	if !s.allowRemoteControl.Load() {
+		s.post(func() {
+			s.Notify("Blocked remote UI action (" + req.Action + ") — enable Remote Control in Settings")
+		})
+		return nil, fmt.Errorf("remote control is disabled on this client")
+	}
 	switch req.Action {
 	case "client.url.open":
 		u := strArg(req.Args, "url", "")
@@ -629,12 +654,21 @@ func (s *Store) windowFromView(wv protocol.WindowView) *WindowState {
 	for _, lv := range wv.Layers {
 		for _, bv := range lv.Blocks {
 			if _, exists := s.Blocks[bv.BlockID]; !exists {
-				blk := s.createBlockWithID(bv.BlockID, bv.Label)
+				var blk *BlockState
+				if bv.Flavor != "" && bv.Flavor != "terminal" {
+					blk = s.createSpecialBlockWithID(bv.BlockID, bv.Flavor, bv.Label, bv.URL, bv.FilePath, bv.DiffSource, bv.Pwd)
+				} else {
+					blk = s.createBlockWithID(bv.BlockID, bv.Label)
+				}
 				if bv.Title != "" {
 					blk.Title = bv.Title
 				}
 				if bv.Pwd != "" {
 					blk.Pwd = bv.Pwd
+				}
+				if bv.GitBranch != "" {
+					blk.GitBranch = bv.GitBranch
+					blk.GitDirty = bv.GitDirty
 				}
 				if bv.Status != nil {
 					blk.Status = *bv.Status
@@ -799,6 +833,15 @@ func (s *Store) reconcileRemoteViews(views []protocol.SessionView) {
 						}
 						if bv.Pwd != "" && blk.Pwd != bv.Pwd {
 							blk.Pwd = bv.Pwd
+							metaChanged = true
+						}
+						if blk.GitBranch != bv.GitBranch || blk.GitDirty != bv.GitDirty {
+							blk.GitBranch = bv.GitBranch
+							blk.GitDirty = bv.GitDirty
+							metaChanged = true
+						}
+						if bv.URL != "" && blk.URL != bv.URL {
+							blk.URL = bv.URL
 							metaChanged = true
 						}
 						if bv.Status != nil && (blk.Status.State != bv.Status.State || blk.Status.Message != bv.Status.Message || blk.Status.Label != bv.Status.Label) {
@@ -1166,6 +1209,9 @@ func (s *Store) bumpStatus() {
 	s.StatusRev.Update(func(v uint64) uint64 { return v + 1 })
 }
 
+// BumpStatus notifies subscribers that live block metadata (URL, title, status, Git) changed.
+func (s *Store) BumpStatus() { s.bumpStatus() }
+
 // Notify shows a brief non-intrusive toast message.
 func (s *Store) Notify(msg string) {
 	s.toastSeq++
@@ -1259,6 +1305,12 @@ func (s *Store) createBlockWithID(blockID, label string) *BlockState {
 		OnNotification: func(n protocol.TerminalNotification) {
 			blk.AgentDetector.FeedNotification(n)
 			s.post(func() {
+				if b := s.Blocks[blockID]; b != nil {
+					if active := s.ActiveBlock(); active == nil || active.BlockID != blockID {
+						b.Unread = true
+						s.bumpStatus()
+					}
+				}
 				if core.Untracked(s.cx, s.Settings.Get).ShowSystemNotifications {
 					msg := n.Body
 					if n.Title != "" && msg != "" {
@@ -1272,11 +1324,22 @@ func (s *Store) createBlockWithID(blockID, label string) *BlockState {
 				}
 			})
 		},
+		OnAgentProtocol: func(ev osc.AgentProtocolEvent) {
+			if ev.SessionID != "" {
+				s.post(func() {
+					if b := s.Blocks[blockID]; b != nil {
+						b.AgentSessionID = ev.SessionID
+					}
+				})
+			}
+			blk.AgentDetector.FeedOSC26(ev.Agent, ev.State, ev.SessionID, ev.Message, ev.Progress)
+		},
 		OnDir: func(dir string) {
 			s.post(func() {
 				if b := s.Blocks[blockID]; b != nil && dir != "" && b.Pwd != dir {
 					b.Pwd = dir
 					s.bumpStatus()
+					s.refreshBlockGitAsync(blockID, dir)
 				}
 			})
 		},
@@ -1319,6 +1382,7 @@ func (s *Store) openTerminalForBlock(blk *BlockState) *terminal.Terminal {
 				if b := s.Blocks[id]; b != nil && dir != "" && b.Pwd != dir {
 					b.Pwd = dir
 					s.bumpStatus()
+					s.refreshBlockGitAsync(id, dir)
 				}
 			})
 		},
@@ -1389,9 +1453,13 @@ func (s *Store) UpdateBlockStatus(blockID string, st protocol.ProgramStatus) {
 		st.UpdatedAt = time.Now()
 	}
 	blk.Status = st
-	// Mark background tab unread and notify OS when an agent transitions to blocked/error/done.
+	// Mark background tab/block unread and notify OS when an agent transitions to blocked/error/done.
 	if st.State == protocol.ProgramStateBlocked || st.State == protocol.ProgramStateError || st.State == protocol.ProgramStateDone {
 		activeWin := s.ActiveWindow()
+		activeBlk := s.ActiveBlock()
+		if activeBlk == nil || activeBlk.BlockID != blockID {
+			blk.Unread = true
+		}
 		inBackground := false
 		for _, sess := range s.Sessions {
 			for _, w := range sess.Windows {
@@ -1434,6 +1502,9 @@ func (s *Store) UpdateBlockStatus(blockID string, st protocol.ProgramStatus) {
 	}
 	s.refreshBadge()
 	s.bumpStatus()
+	if st.State == protocol.ProgramStateDone || st.State == protocol.ProgramStateIdle {
+		s.flushLocalPromptQueue(blockID)
+	}
 }
 
 func (s *Store) showOSNotification(blockID, title, body string) {
@@ -1671,6 +1742,9 @@ func (s *Store) FocusBlock(blockID string) {
 			if w.Layout != nil && w.Layout.FindLayer(blockID) != nil {
 				sess.ActiveWindowID = w.WindowID
 				w.Unread = false
+				if blk := s.Blocks[blockID]; blk != nil {
+					blk.Unread = false
+				}
 				w.Layout.FocusedBlockID = blockID
 				s.ActiveSessionID.Set(sess.SessionID)
 				s.recordFocus(blockID)
@@ -2104,6 +2178,7 @@ func (s *Store) UpdateSettings(fn func(*Settings)) {
 	prevCursor := st.CursorStyle
 	prevScheme := st.ColorScheme
 	fn(&st)
+	s.allowRemoteControl.Store(st.AllowRemoteControl)
 	s.Settings.Set(st)
 	if st.CursorStyle != prevCursor {
 		cs := st.TerminalCursorStyle()

@@ -261,6 +261,49 @@ func (d *Detector) FeedTitle(title string) {
 	}
 }
 
+// FeedOSC26 ingests an OSC 26 Terminal Agent Protocol event (processing, awaiting, idle, done, error).
+func (d *Detector) FeedOSC26(agentName, state, sessionID, message string, progress int) {
+	mapped := ""
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "processing", "working", "running", "busy", "thinking":
+		mapped = protocol.ProgramStateWorking
+	case "awaiting", "blocked", "waiting", "approval", "attention", "needs_input":
+		mapped = protocol.ProgramStateBlocked
+	case "done", "complete", "completed", "finished":
+		mapped = protocol.ProgramStateDone
+	case "error", "failed", "fail":
+		mapped = protocol.ProgramStateError
+	case "idle", "ready", "clear", "none":
+		mapped = protocol.ProgramStateIdle
+	default:
+		return
+	}
+	st := protocol.ProgramStatus{
+		State:   mapped,
+		Message: strings.TrimSpace(message),
+	}
+	if progress > 0 {
+		p := float64(progress)
+		if p > 100 {
+			p = 100
+		}
+		st.Progress = &p
+	}
+	if agentName != "" {
+		if info, ok := Lookup(agentName); ok {
+			d.mu.Lock()
+			d.activeAgent = info
+			d.hasAgent = true
+			d.mu.Unlock()
+		}
+		if st.Message == "" {
+			st.Message = agentName
+		}
+	}
+	_ = sessionID
+	d.FeedExplicitStatus(st)
+}
+
 // FeedCommandMark ingests OSC 133 shell prompt/command boundaries.
 func (d *Detector) FeedCommandMark(kind MarkKind, command string, exitCode int, hasExitCode bool) {
 	d.mu.Lock()

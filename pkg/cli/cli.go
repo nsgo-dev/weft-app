@@ -798,8 +798,24 @@ func (s *runState) dispatch(ctx context.Context, cmd string, args []string) erro
 		return s.cmdListSessions(ctx, args)
 	case "run":
 		return s.cmdRun(ctx, args)
+	case "exec":
+		return s.cmdExec(ctx, args)
+	case "pane":
+		return s.cmdPane(ctx, args)
 	case "split":
 		return s.cmdSplit(ctx, args)
+	case "recipe":
+		return s.cmdRecipe(ctx, args)
+	case "import":
+		return s.cmdImport(args)
+	case "browser":
+		return s.cmdBrowser(ctx, args)
+	case "diff":
+		return s.cmdDiff(ctx, args)
+	case "view":
+		return s.cmdView(ctx, "file", args)
+	case "markdown":
+		return s.cmdView(ctx, "markdown", args)
 	case "do":
 		return s.cmdDo(ctx, args)
 	case "send":

@@ -1,0 +1,409 @@
+package state
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/nsgo-dev/weft-app/pkg/config"
+	"github.com/nsgo-dev/weft-app/pkg/layout"
+	"github.com/nsgo-dev/weft-app/pkg/protocol"
+	"github.com/nsgo-dev/weft-app/pkg/sysinfo"
+)
+
+func (s *Store) createSpecialBlockWithID(blockID, flavor, label, urlStr, filePath, diffSource, pwd string) *BlockState {
+	if label == "" {
+		switch flavor {
+		case "browser":
+			label = "Browser"
+		case "diff":
+			label = "Git Diff"
+		case "markdown":
+			label = "Markdown"
+		case "file":
+			label = "File"
+		default:
+			label = flavor
+		}
+	}
+	title := label
+	if flavor == "browser" && urlStr != "" {
+		title = urlStr
+	} else if filePath != "" {
+		title = filepath.Base(filePath)
+	}
+	if pwd == "" {
+		if wd, err := os.Getwd(); err == nil {
+			pwd = wd
+		}
+	}
+	blk := &BlockState{
+		BlockID:    blockID,
+		Label:      label,
+		Flavor:     flavor,
+		URL:        urlStr,
+		FilePath:   filePath,
+		DiffSource: diffSource,
+		Title:      title,
+		Pwd:        pwd,
+		Status:     protocol.ProgramStatus{State: protocol.ProgramStateIdle},
+		CreatedAt:  time.Now(),
+	}
+	s.Blocks[blockID] = blk
+	return blk
+}
+
+// OpenSpecialPane opens a built-in non-terminal split pane (browser, diff, markdown, or file)
+// beside the currently focused pane.
+func (s *Store) OpenSpecialPane(flavor, label, urlOrPath, diffSource string) *BlockState {
+	sess := s.ActiveSession()
+	win := s.ActiveWindow()
+	if sess == nil || win == nil || win.Layout == nil || win.Layout.Tiled == nil {
+		return nil
+	}
+	pwd := ""
+	if active := s.ActiveBlock(); active != nil && active.Pwd != "" && active.Pwd != "~" {
+		pwd = active.Pwd
+	}
+	var urlStr, filePath string
+	switch flavor {
+	case "browser":
+		urlStr = strings.TrimSpace(urlOrPath)
+		if urlStr == "" {
+			urlStr = "http://127.0.0.1:3000"
+		}
+	case "markdown", "file":
+		filePath = strings.TrimSpace(urlOrPath)
+	case "diff":
+		if diffSource == "" {
+			diffSource = "unstaged"
+		}
+	}
+
+	target := win.Layout.FocusedBlockID
+	blk := s.createSpecialBlockWithID(protocol.NewBlockID(), flavor, label, urlStr, filePath, diffSource, pwd)
+	if win.Layout.Tiled.Tree == nil {
+		win.Layout.Tiled.Tree = layout.NewTree(blk.BlockID)
+	} else {
+		_ = win.Layout.Tiled.Tree.Split(target, layout.DirRight, blk.BlockID)
+	}
+	win.Layout.FocusedBlockID = blk.BlockID
+	win.Layout.ZoomedBlockID = ""
+	s.bump()
+	return blk
+}
+
+// JumpNextUnread focuses the highest-priority unread/attention pane across all sessions & tabs
+// (priority: blocked -> error -> unread done/notification), matching cmux's Cmd+Shift+U workflow.
+func (s *Store) JumpNextUnread() bool {
+	activeBlk := s.ActiveBlock()
+	activeID := ""
+	if activeBlk != nil {
+		activeID = activeBlk.BlockID
+	}
+
+	type candidate struct {
+		blockID  string
+		priority int
+	}
+	var best *candidate
+	consider := func(bid string, prio int) {
+		if bid == activeID {
+			return
+		}
+		if best == nil || prio < best.priority {
+			best = &candidate{blockID: bid, priority: prio}
+		}
+	}
+
+	for _, sess := range s.Sessions {
+		for _, w := range sess.Windows {
+			if w.Layout == nil {
+				continue
+			}
+			for _, layer := range w.Layout.AllLayers() {
+				if layer.Tree == nil {
+					continue
+				}
+				for _, bid := range layer.Tree.BlockOrder() {
+					blk := s.Blocks[bid]
+					if blk == nil {
+						continue
+					}
+					switch {
+					case blk.Status.State == protocol.ProgramStateBlocked:
+						consider(bid, 0)
+					case blk.Status.State == protocol.ProgramStateError && blk.Unread:
+						consider(bid, 1)
+					case blk.Unread || w.Unread:
+						consider(bid, 2)
+					case blk.Status.State == protocol.ProgramStateError:
+						consider(bid, 3)
+					}
+				}
+			}
+		}
+	}
+	if best == nil {
+		s.Notify("No unread agent alerts")
+		return false
+	}
+	s.FocusBlock(best.blockID)
+	return true
+}
+
+// QueuePrompt queues a prompt for blockID (submitting immediately if idle, or holding in FIFO
+// order while working/blocked so it never fires into a pending approval dialog).
+func (s *Store) QueuePrompt(blockID, text string, submitNow bool) error {
+	text = strings.TrimRight(text, "\r\n")
+	if text == "" {
+		return nil
+	}
+	if blockID == "" {
+		if blk := s.ActiveBlock(); blk != nil {
+			blockID = blk.BlockID
+		}
+	}
+	blk := s.Blocks[blockID]
+	if blk == nil {
+		return fmt.Errorf("block not found")
+	}
+	if blk.ReadOnly {
+		s.Notify(s.Strings().PaneLockedNotice)
+		return fmt.Errorf("pane is read-only")
+	}
+
+	// Remote server owns authoritative queue when connected.
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		sessID := s.ActiveSessionID.Get()
+		go func() {
+			_, err := rs.SyncRawCall(context.Background(), "weft.terminal.queue_prompt", sessID, map[string]any{
+				"block_id": blockID,
+				"text":     text,
+				"now":      submitNow,
+				"source":   "gui",
+			})
+			if err != nil {
+				s.post(func() { s.Notify(err.Error()) })
+			}
+		}()
+		return nil
+	}
+
+	if blk.Status.State == protocol.ProgramStateBlocked {
+		if submitNow {
+			err := fmt.Errorf("pane is awaiting approval; refusing immediate submit")
+			s.Notify(err.Error())
+			return err
+		}
+		blk.QueuedPrompts = append(blk.QueuedPrompts, protocol.QueuedPrompt{
+			ID:        fmt.Sprintf("pq_%d", time.Now().UnixNano()),
+			Text:      text,
+			Source:    "gui",
+			CreatedAt: time.Now(),
+		})
+		s.bumpStatus()
+		s.Notify(fmt.Sprintf("Queued prompt (%d pending)", len(blk.QueuedPrompts)))
+		return nil
+	}
+	if !submitNow && (blk.Status.State == protocol.ProgramStateWorking || len(blk.QueuedPrompts) > 0) {
+		blk.QueuedPrompts = append(blk.QueuedPrompts, protocol.QueuedPrompt{
+			ID:        fmt.Sprintf("pq_%d", time.Now().UnixNano()),
+			Text:      text,
+			Source:    "gui",
+			CreatedAt: time.Now(),
+		})
+		s.bumpStatus()
+		s.Notify(fmt.Sprintf("Queued prompt (%d pending)", len(blk.QueuedPrompts)))
+		return nil
+	}
+	s.SendQuickReply(blockID, text+"\r")
+	return nil
+}
+
+func (s *Store) flushLocalPromptQueue(blockID string) {
+	blk := s.Blocks[blockID]
+	if blk == nil || len(blk.QueuedPrompts) == 0 || blk.ReadOnly {
+		return
+	}
+	if blk.Status.State == protocol.ProgramStateBlocked || blk.Status.State == protocol.ProgramStateWorking {
+		return
+	}
+	next := blk.QueuedPrompts[0]
+	blk.QueuedPrompts = append([]protocol.QueuedPrompt(nil), blk.QueuedPrompts[1:]...)
+	s.bumpStatus()
+	s.SendQuickReply(blockID, next.Text+"\r")
+}
+
+// MoveSession reorders sessions in-place (used by drag-and-drop sidebar reordering).
+func (s *Store) MoveSession(fromIdx, toIdx int) {
+	if fromIdx < 0 || fromIdx >= len(s.Sessions) || toIdx < 0 || toIdx >= len(s.Sessions) || fromIdx == toIdx {
+		return
+	}
+	item := s.Sessions[fromIdx]
+	s.Sessions = append(s.Sessions[:fromIdx], s.Sessions[fromIdx+1:]...)
+	if toIdx > len(s.Sessions) {
+		toIdx = len(s.Sessions)
+	}
+	s.Sessions = append(s.Sessions[:toIdx], append([]*SessionState{item}, s.Sessions[toIdx:]...)...)
+	s.bump()
+}
+
+// RefreshContextAsync refreshes Git branch/dirty status for the active pane and local
+// listening ports in the background without blocking the UI thread.
+func (s *Store) RefreshContextAsync() {
+	if s.opts.DemoMode || runtime.GOOS == "ios" || runtime.GOOS == "android" || runtime.GOOS == "js" {
+		return
+	}
+	if blk := s.ActiveBlock(); blk != nil && blk.Pwd != "" && blk.Pwd != "~" {
+		s.refreshBlockGitAsync(blk.BlockID, blk.Pwd)
+	}
+	go func() {
+		ports := sysinfo.ListeningPorts()
+		s.post(func() {
+			if !s.closed.Load() {
+				s.ListeningPorts.Set(ports)
+			}
+		})
+	}()
+}
+
+func (s *Store) refreshBlockGitAsync(blockID, dir string) {
+	if s.opts.DemoMode || dir == "" || dir == "~" {
+		return
+	}
+	go func() {
+		gi := sysinfo.InspectGit(dir)
+		s.post(func() {
+			if s.closed.Load() {
+				return
+			}
+			if b := s.Blocks[blockID]; b != nil && (b.GitBranch != gi.Branch || b.GitDirty != gi.Dirty) {
+				b.GitBranch = gi.Branch
+				b.GitDirty = gi.Dirty
+				s.bumpStatus()
+			}
+		})
+	}()
+}
+
+// ListRecipes returns built-in and user-saved workspace layout recipes.
+func (s *Store) ListRecipes() []config.Recipe {
+	recipes, err := config.LoadRecipes("")
+	if err != nil {
+		return config.BuiltInRecipes()
+	}
+	return recipes
+}
+
+// SaveRecipe saves the current active session's tab/split layout as a named recipe.
+func (s *Store) SaveRecipe(name, desc string) {
+	sess := s.ActiveSession()
+	if sess == nil {
+		return
+	}
+	recipe := config.Recipe{Name: name, Description: desc}
+	for _, w := range sess.Windows {
+		rw := config.RecipeWindow{Label: w.Label}
+		if w.Layout != nil && w.Layout.Tiled != nil && w.Layout.Tiled.Tree != nil {
+			rw.Tree = s.snapshotLocalRecipeNode(w.Layout.Tiled.Tree.Root)
+		}
+		recipe.Windows = append(recipe.Windows, rw)
+	}
+	if _, err := config.SaveRecipe("", recipe); err != nil {
+		s.Notify("Save recipe failed: " + err.Error())
+		return
+	}
+	s.Notify("Saved recipe \"" + name + "\"")
+}
+
+func (s *Store) snapshotLocalRecipeNode(n *layout.Node) *config.RecipeNode {
+	if n == nil {
+		return nil
+	}
+	if n.IsLeaf() {
+		rn := &config.RecipeNode{Flavor: "terminal"}
+		if blk := s.Blocks[n.BlockID]; blk != nil {
+			rn.Label = blk.Label
+			rn.Dir = blk.Pwd
+			if blk.Flavor != "" {
+				rn.Flavor = blk.Flavor
+			}
+			rn.URL = blk.URL
+			rn.Path = blk.FilePath
+		}
+		return rn
+	}
+	return &config.RecipeNode{
+		Axis:   string(n.Axis),
+		Ratio:  n.Ratio,
+		First:  s.snapshotLocalRecipeNode(n.First),
+		Second: s.snapshotLocalRecipeNode(n.Second),
+	}
+}
+
+// OpenRecipe applies a named workspace layout recipe into the current session.
+func (s *Store) OpenRecipe(name string) {
+	recipe, ok, err := config.GetRecipe("", name)
+	if err != nil || !ok {
+		s.Notify("Recipe not found: " + name)
+		return
+	}
+	for _, rw := range recipe.Windows {
+		s.newTab(rw.Label)
+		w := s.ActiveWindow()
+		if w == nil || rw.Tree == nil || w.Layout == nil {
+			continue
+		}
+		s.applyLocalRecipeSplits(w, w.Layout.FocusedBlockID, rw.Tree)
+	}
+	s.Notify("Opened recipe \"" + recipe.Name + "\"")
+}
+
+func (s *Store) applyLocalRecipeSplits(w *WindowState, anchorBlockID string, node *config.RecipeNode) {
+	if node == nil || (node.First == nil && node.Second == nil) {
+		return
+	}
+	dir := layout.DirRight
+	if strings.EqualFold(node.Axis, string(layout.AxisVertical)) {
+		dir = layout.DirDown
+	}
+	second := node.Second
+	for second != nil && (second.First != nil || second.Second != nil) {
+		second = second.First
+	}
+	var newBlk *BlockState
+	if second != nil && second.Flavor != "" && second.Flavor != "terminal" {
+		newBlk = s.createSpecialBlockWithID(protocol.NewBlockID(), second.Flavor, second.Label, second.URL, second.Path, "unstaged", second.Dir)
+	} else {
+		lbl := ""
+		if second != nil {
+			lbl = second.Label
+		}
+		newBlk = s.createBlockWithID(protocol.NewBlockID(), lbl)
+	}
+	if w.Layout.Tiled.Tree != nil {
+		_ = w.Layout.Tiled.Tree.Split(anchorBlockID, dir, newBlk.BlockID)
+	}
+	s.applyLocalRecipeSplits(w, anchorBlockID, node.First)
+	s.applyLocalRecipeSplits(w, newBlk.BlockID, node.Second)
+	s.bump()
+}
+
+// ImportGhosttyConfig imports settings from ~/.config/ghostty/config (or path) live into Store.Settings.
+func (s *Store) ImportGhosttyConfig(path string) error {
+	imp, err := config.ImportExternalConfig("ghostty", path)
+	if err != nil {
+		s.Notify(err.Error())
+		return err
+	}
+	s.UpdateSettings(func(st *Settings) {
+		st.ApplyLuaSettings(imp.Settings)
+	})
+	s.Notify(fmt.Sprintf("Imported %d Ghostty settings", len(imp.Settings)))
+	return nil
+}

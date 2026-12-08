@@ -934,6 +934,100 @@ func TestMobileApprovalBarFindToolsAndSnippetsDelete(t *testing.T) {
 	})
 }
 
+func TestFlagshipBuiltInPanesUnreadJumpPromptQueueAndRecipes(t *testing.T) {
+	a, store := startDesktopTestApp(t)
+
+	// 1. Open Built-in Browser split pane & Live Git Diff split pane.
+	scopeRun(a, store, func() {
+		store.Dispatch("client.browser.open", map[string]any{"url": "http://127.0.0.1:4321"})
+	})
+	browserID := store.ActiveBlock().BlockID
+	a.Advance(300 * time.Millisecond)
+	a.WaitUntil(2*time.Second, func() bool {
+		return a.Exists("id:pane-browser-"+browserID) && a.Exists("id:browser-url-"+browserID)
+	})
+
+	scopeRun(a, store, func() {
+		store.Dispatch("client.diff.open", map[string]any{"source": "unstaged"})
+	})
+	diffID := store.ActiveBlock().BlockID
+	a.Advance(300 * time.Millisecond)
+	a.WaitUntil(2*time.Second, func() bool {
+		return a.Exists("id:pane-diff-" + diffID)
+	})
+
+	// 2. Unread Jump (Cmd+Shift+U) jumps directly to a blocked background tab + Prompt Queue holds safely.
+	firstTab := store.ActiveWindow().WindowID
+	var blockedBlkID string
+	scopeRun(a, store, func() {
+		// Create a second tab and switch to it so tab 1 is in background.
+		store.Dispatch("client.tab.new", nil)
+		// Mark tab 1's first terminal pane blocked & queue a prompt onto it.
+		sess := store.ActiveSession()
+		for _, w := range sess.Windows {
+			if w.WindowID == firstTab {
+				blockedBlkID = w.Layout.Tiled.Tree.BlockOrder()[0]
+				break
+			}
+		}
+		store.UpdateBlockStatus(blockedBlkID, protocol.ProgramStatus{
+			State:   protocol.ProgramStateBlocked,
+			Label:   "Claude Code",
+			Message: "Approve migration?",
+		})
+		if err := store.QueuePrompt(blockedBlkID, "run tests after approval", false); err != nil {
+			t.Errorf("QueuePrompt failed: %v", err)
+		}
+		if err := store.QueuePrompt(blockedBlkID, "unsafe immediate", true); err == nil {
+			t.Errorf("expected submitNow while blocked to be refused")
+		}
+	})
+	if len(store.Blocks[blockedBlkID].QueuedPrompts) != 1 {
+		t.Fatalf("expected 1 queued prompt, got %d", len(store.Blocks[blockedBlkID].QueuedPrompts))
+	}
+
+	// Dispatch client.unread.next -> must focus blockedBlkID in tab 1!
+	scopeRun(a, store, func() {
+		store.Dispatch("client.unread.next", nil)
+	})
+	a.WaitUntil(2*time.Second, func() bool {
+		blk := store.ActiveBlock()
+		return blk != nil && blk.BlockID == blockedBlkID
+	})
+	a.Find("id:pane-queue-badge-" + blockedBlkID)
+
+	// Transitioning to done auto-flushes queued prompt.
+	scopeRun(a, store, func() {
+		store.UpdateBlockStatus(blockedBlkID, protocol.ProgramStatus{
+			State: protocol.ProgramStateDone,
+			Label: "Claude Code",
+		})
+	})
+	a.WaitUntil(2*time.Second, func() bool {
+		return len(store.Blocks[blockedBlkID].QueuedPrompts) == 0
+	})
+
+	// 3. Open built-in Workspace Recipe ("agent-dev") creates a 3-pane workspace tab.
+	beforeTabs := len(store.ActiveSession().Windows)
+	scopeRun(a, store, func() {
+		store.Dispatch("client.recipe.open", map[string]any{"name": "agent-dev"})
+	})
+	a.WaitUntil(2*time.Second, func() bool {
+		return len(store.ActiveSession().Windows) == beforeTabs+1
+	})
+	if panes := len(store.ActiveWindow().Layout.Tiled.Tree.BlockOrder()); panes != 3 {
+		t.Fatalf("expected agent-dev recipe to open 3 split panes, got %d", panes)
+	}
+
+	// 4. Settings exposes Quick Terminal, Tray Icon, Remote Control Guard, and Import Ghostty Config.
+	a.Press("id:sidebar-settings")
+	a.Find("id:setting-quick-terminal")
+	a.Find("id:setting-tray-icon")
+	a.Find("id:setting-remote-control")
+	a.Find("id:setting-import-ghostty")
+	a.Press("id:settings-close")
+}
+
 // ScopeRun helper posts fn onto the store's engine loop and waits briefly so tests
 // remain safe on both headless and native target runners.
 func scopeRun(a *nsgotest.App, store *state.Store, fn func()) {

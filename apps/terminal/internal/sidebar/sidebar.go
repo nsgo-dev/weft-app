@@ -331,6 +331,24 @@ func (v View) renderSessionTree(cx *core.Scope, lastTapID *string, lastTapAt *ti
 			OnContextMenu: func(ev core.ContextMenuEvent) {
 				openSessionMenu(ev.PagePosition)
 			},
+			OnPan: func(ev core.PanEvent) {
+				if ev.Phase != core.GestureEnded || len(store.Sessions) < 2 {
+					return
+				}
+				steps := int(ev.Translation.Y / 28)
+				if steps != 0 {
+					target := sIdx + steps
+					if target < 0 {
+						target = 0
+					}
+					if target >= len(store.Sessions) {
+						target = len(store.Sessions) - 1
+					}
+					if target != sIdx {
+						store.MoveSession(sIdx, target)
+					}
+				}
+			},
 			Style: core.Style{
 				Direction:      core.Row,
 				AlignItems:     core.AlignCenter,
@@ -557,10 +575,32 @@ func (v View) renderSessionTree(cx *core.Scope, lastTapID *string, lastTapAt *ti
 					fw = ui.Medium
 					col = p.Text
 				}
-				labelNode = core.Text{
-					Content:  w.Label,
-					MaxLines: 1,
-					Style:    core.Style{FontSize: 12.5, FontWeight: fw, Color: col},
+				labelNode = core.View{
+					Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 1},
+					Children: func() []core.Node {
+						row := []core.Node{
+							core.Text{
+								Content:  w.Label,
+								MaxLines: 1,
+								Style:    core.Style{FontSize: 12.5, FontWeight: fw, Color: col},
+							},
+						}
+						// Show compact Git branch + dirty indicator when active pane is inside a Git repo.
+						if w.Layout != nil {
+							if fblk := store.Blocks[w.Layout.FocusedBlockID]; fblk != nil && fblk.GitBranch != "" {
+								br := fblk.GitBranch
+								if fblk.GitDirty {
+									br += " *"
+								}
+								row = append(row, core.Text{
+									Content:  br,
+									MaxLines: 1,
+									Style:    core.Style{FontSize: 10, FontFamily: "monospace", Color: p.TextFaint},
+								})
+							}
+						}
+						return row
+					}(),
 				}
 			}
 
@@ -579,6 +619,24 @@ func (v View) renderSessionTree(cx *core.Scope, lastTapID *string, lastTapAt *ti
 					store.SelectWindow(sess.SessionID, w.WindowID)
 					if v.Overlay {
 						store.SidebarOpen.Set(false)
+					}
+				},
+				OnPan: func(ev core.PanEvent) {
+					if ev.Phase != core.GestureEnded || len(sess.Windows) < 2 {
+						return
+					}
+					steps := int(ev.Translation.Y / 36)
+					if steps != 0 {
+						target := wIdx + steps
+						if target < 0 {
+							target = 0
+						}
+						if target >= len(sess.Windows) {
+							target = len(sess.Windows) - 1
+						}
+						if target != wIdx {
+							store.Dispatch("tab.move", map[string]any{"window_id": w.WindowID, "index": target})
+						}
 					}
 				},
 				OnContextMenu: func(ev core.ContextMenuEvent) {
@@ -613,6 +671,52 @@ func (v View) renderSessionTree(cx *core.Scope, lastTapID *string, lastTapAt *ti
 				},
 			})
 		}
+	}
+
+	// Live Listening Ports chips (cmux-style dev server discovery — click to open in built-in Browser split)
+	if ports := store.ListeningPorts.Get(); len(ports) > 0 {
+		var chips []core.Node
+		maxPorts := len(ports)
+		if maxPorts > 6 {
+			maxPorts = 6
+		}
+		for _, pt := range ports[:maxPorts] {
+			portNum := pt.Port
+			proc := pt.Process
+			label := fmt.Sprintf(":%d", portNum)
+			if proc != "" && len(proc) <= 8 {
+				label = fmt.Sprintf(":%d %s", portNum, proc)
+			}
+			chips = append(chips, core.View{
+				TestID: fmt.Sprintf("sidebar-port-%d", portNum),
+				OnPress: func(core.PressEvent) {
+					store.OpenSpecialPane("browser", fmt.Sprintf("localhost:%d", portNum), fmt.Sprintf("http://127.0.0.1:%d", portNum), "")
+				},
+				Style: core.Style{
+					Padding:      core.Symmetric(2, 7),
+					CornerRadius: 6,
+					Background:   p.SurfaceBG,
+					BorderWidth:  1,
+					BorderColor:  p.Hairline,
+					Cursor:       core.CursorPointer,
+					Hover:        &core.Style{Background: p.HoverBG, BorderColor: p.Accent},
+				},
+				Children: []core.Node{
+					core.Text{Content: label, Style: core.Style{FontSize: 10, FontFamily: "monospace", Color: p.Accent}},
+				},
+			})
+		}
+		nodes = append(nodes, core.View{
+			TestID: "sidebar-listening-ports",
+			Style:  core.Style{Margin: core.Edges{Top: 12}, Padding: core.Edges{Left: 4, Right: 4}, Gap: 6},
+			Children: []core.Node{
+				core.Text{Content: "PORTS", Style: core.Style{FontSize: 9.5, FontWeight: ui.Semibold, Color: p.TextFaint, LetterSpacing: 0.6}},
+				core.View{
+					Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 4},
+					Children: chips,
+				},
+			},
+		})
 	}
 
 	return core.View{Style: core.Style{Gap: 1}, Children: nodes}

@@ -71,6 +71,26 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 			desktop.SetWindowMaterial(cx, desktop.WindowMaterialSidebar)
 			installMenuBar(cx, store)
 			installDockMenu(cx, store)
+			installQuickTerminalAndTray(cx, store)
+		}
+
+		// Gently poll Git branch + listening ports in background on desktop (never in DemoMode).
+		if desktop.IsAvailable(cx) && !winOpts.DemoMode {
+			stopCtx := make(chan struct{})
+			cx.Cleanup(func() { close(stopCtx) })
+			go func() {
+				store.RefreshContextAsync()
+				t := time.NewTicker(6 * time.Second)
+				defer t.Stop()
+				for {
+					select {
+					case <-stopCtx:
+						return
+					case <-t.C:
+						store.RefreshContextAsync()
+					}
+				}
+			}()
 		}
 
 		cx.Effect(func() {
@@ -476,8 +496,9 @@ func NewRoot(opts state.Options, onStore func(*state.Store)) func(cx *core.Scope
 								return core.Style{
 									Position:        core.Absolute,
 									Bottom:          core.Pt(18),
-									Left:            core.Pt(18),
+									Right:           core.Pt(18),
 									ZIndex:          95,
+									PointerEvents:   core.PointerEventsNone,
 									Direction:       core.Row,
 									AlignItems:      core.AlignCenter,
 									Gap:             8,

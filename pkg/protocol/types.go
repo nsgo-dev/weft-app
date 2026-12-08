@@ -144,21 +144,47 @@ type LayoutNodeView struct {
 
 // BlockView describes a terminal or custom block hosted inside a layer.
 type BlockView struct {
-	BlockID     string         `json:"block_id"`
-	Label       string         `json:"label,omitempty"`
-	CreatorName string         `json:"creator_name,omitempty"`
-	Flavor      string         `json:"flavor,omitempty"`
-	HostID      string         `json:"host_id,omitempty"`
-	Owner       string         `json:"owner,omitempty"`
-	Title       string         `json:"title,omitempty"`
-	Pwd         string         `json:"pwd,omitempty"`
-	Exited      bool           `json:"exited,omitempty"`
-	ExitCode    *int           `json:"exit_code,omitempty"`
-	Status      *ProgramStatus `json:"status,omitempty"`
-	Ports       []PortInfo     `json:"ports,omitempty"`
-	Cols        int            `json:"cols,omitempty"`
-	Rows        int            `json:"rows,omitempty"`
-	CreatedAt   time.Time      `json:"created_at"`
+	BlockID        string         `json:"block_id"`
+	Label          string         `json:"label,omitempty"`
+	CreatorName    string         `json:"creator_name,omitempty"`
+	Flavor         string         `json:"flavor,omitempty"`
+	HostID         string         `json:"host_id,omitempty"`
+	Owner          string         `json:"owner,omitempty"`
+	Title          string         `json:"title,omitempty"`
+	Pwd            string         `json:"pwd,omitempty"`
+	GitBranch      string         `json:"git_branch,omitempty"`
+	GitDirty       bool           `json:"git_dirty,omitempty"`
+	Exited         bool           `json:"exited,omitempty"`
+	ExitCode       *int           `json:"exit_code,omitempty"`
+	Status         *ProgramStatus `json:"status,omitempty"`
+	AgentSessionID string         `json:"agent_session_id,omitempty"`
+	QueuedPrompts  int            `json:"queued_prompts,omitempty"`
+	Ports          []PortInfo     `json:"ports,omitempty"`
+	URL            string         `json:"url,omitempty"`
+	FilePath       string         `json:"file_path,omitempty"`
+	DiffSource     string         `json:"diff_source,omitempty"`
+	Cols           int            `json:"cols,omitempty"`
+	Rows           int            `json:"rows,omitempty"`
+	CreatedAt      time.Time      `json:"created_at"`
+}
+
+// QueuedPrompt represents a user or agent prompt queued to submit to a pane when ready.
+type QueuedPrompt struct {
+	ID        string    `json:"id"`
+	Text      string    `json:"text"`
+	Source    string    `json:"source,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// AgentMessage represents an inter-agent or user-to-agent message delivered to a block inbox.
+type AgentMessage struct {
+	ID        string    `json:"id"`
+	From      string    `json:"from,omitempty"`
+	TargetID  string    `json:"target_id"`
+	ReplyTo   string    `json:"reply_to,omitempty"`
+	Text      string    `json:"text"`
+	Read      bool      `json:"read,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // BlockCreatorInfo describes a registered block creator.

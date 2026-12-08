@@ -17,15 +17,25 @@ import (
 // so malformed or unterminated sequences cannot cause unbounded memory growth.
 const MaxBufferSize = 64 * 1024
 
+// AgentProtocolEvent represents a parsed OSC 26 (Terminal Agent Protocol) report.
+type AgentProtocolEvent struct {
+	Agent     string
+	State     string
+	SessionID string
+	Message   string
+	Progress  int
+}
+
 // Callbacks receives parsed events emitted by the streaming OSC parser.
 type Callbacks struct {
-	OnStatus       func(protocol.ProgramStatus)
-	OnProgress     func(protocol.ProgramStatus) // Optional: if nil, OSC 9;4 falls back to OnStatus.
-	OnResume       func(protocol.ResumeRecord)
-	OnNotification func(protocol.TerminalNotification)
-	OnDir          func(dir string)
-	OnTitle        func(title string)
-	OnClipboard    func(text string)
+	OnStatus        func(protocol.ProgramStatus)
+	OnProgress      func(protocol.ProgramStatus) // Optional: if nil, OSC 9;4 falls back to OnStatus.
+	OnResume        func(protocol.ResumeRecord)
+	OnNotification  func(protocol.TerminalNotification)
+	OnAgentProtocol func(AgentProtocolEvent)
+	OnDir           func(dir string)
+	OnTitle         func(title string)
+	OnClipboard     func(text string)
 }
 
 type parseState uint8
@@ -37,6 +47,11 @@ const (
 	stateOSCESC
 )
 
+type osc99Pending struct {
+	title string
+	body  string
+}
+
 // Parser is a chunk-safe, concurrency-safe streaming parser for terminal OSC escape sequences.
 // Feed raw PTY output chunks of any size (including 1-byte chunks) via Feed.
 type Parser struct {
@@ -45,6 +60,7 @@ type Parser struct {
 	state    parseState
 	buf      []byte
 	overflow bool
+	osc99    map[string]*osc99Pending
 	nowFunc  func() time.Time
 }
 
@@ -184,6 +200,8 @@ func (p *Parser) dispatch(payload string) {
 		}
 	case "9":
 		p.handleOSC9(body)
+	case "26":
+		p.handleOSC26(body)
 	case "52":
 		if p.cb.OnClipboard != nil {
 			if _, b64, ok := strings.Cut(body, ";"); ok {
@@ -195,6 +213,8 @@ func (p *Parser) dispatch(payload string) {
 				}
 			}
 		}
+	case "99":
+		p.handleOSC99(body)
 	case "777":
 		p.handleOSC777(body)
 	case "7501":
@@ -616,6 +636,137 @@ func (p *Parser) handleOSC7577(body string) {
 	}
 	if matched {
 		p.cb.OnResume(rec)
+	}
+}
+
+// handleOSC99 parses Kitty Desktop Notification protocol sequences:
+// ESC ] 99 ; <colon-separated metadata> ; <payload> (BEL | ST)
+// Metadata supports: i=<id>, d=<0|1> (done, default 1), p=<title|body> (default title), e=<0|1> (base64).
+func (p *Parser) handleOSC99(body string) {
+	if p.cb.OnNotification == nil {
+		return
+	}
+	meta, payload, hasSemi := strings.Cut(body, ";")
+	if !hasSemi {
+		payload = meta
+		meta = ""
+	}
+	id := "_default"
+	done := true
+	part := "title"
+	b64 := false
+
+	for _, kv := range strings.Split(meta, ":") {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "i":
+			if v != "" {
+				id = v
+			}
+		case "d":
+			done = v != "0"
+		case "p":
+			if v != "" {
+				part = v
+			}
+		case "e":
+			b64 = v == "1"
+		}
+	}
+	if b64 && payload != "" {
+		if dec, err := base64.StdEncoding.DecodeString(payload); err == nil {
+			payload = string(dec)
+		}
+	}
+
+	p.mu.Lock()
+	if p.osc99 == nil {
+		p.osc99 = make(map[string]*osc99Pending)
+	}
+	entry := p.osc99[id]
+	if entry == nil {
+		entry = &osc99Pending{}
+		p.osc99[id] = entry
+	}
+	switch part {
+	case "body":
+		entry.body += payload
+	case "title", "":
+		entry.title += payload
+	}
+	var emit *protocol.TerminalNotification
+	if done {
+		delete(p.osc99, id)
+		if entry.title != "" || entry.body != "" {
+			emit = &protocol.TerminalNotification{
+				Title:     entry.title,
+				Body:      entry.body,
+				Timestamp: p.now(),
+			}
+		}
+	}
+	p.mu.Unlock()
+
+	if emit != nil {
+		p.cb.OnNotification(*emit)
+	}
+}
+
+// handleOSC26 parses Otty's proposed Terminal Agent Protocol (OSC 26):
+// ESC ] 26 ; key=value;key=value... (BEL | ST)
+// Supports agent/name, state (processing|working|awaiting|blocked|idle|done|error), session/session_id, message/title, progress.
+func (p *Parser) handleOSC26(body string) {
+	if p.cb.OnAgentProtocol == nil {
+		return
+	}
+	var ev AgentProtocolEvent
+	matched := false
+	for _, field := range strings.Split(body, ";") {
+		field = strings.TrimSpace(field)
+		if field == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(field, "=")
+		if !ok {
+			if ev.State == "" {
+				ev.State = strings.ToLower(field)
+				matched = true
+			}
+			continue
+		}
+		k = strings.ToLower(strings.TrimSpace(k))
+		v = strings.TrimSpace(v)
+		switch k {
+		case "agent", "name", "provider", "kind":
+			ev.Agent = v
+			matched = true
+		case "state", "status":
+			ev.State = strings.ToLower(v)
+			matched = true
+		case "session", "session_id", "session-id":
+			ev.SessionID = v
+			matched = true
+		case "message", "msg", "title", "detail":
+			ev.Message = v
+			matched = true
+		case "progress":
+			if n, err := strconv.Atoi(v); err == nil {
+				if n < 0 {
+					n = 0
+				}
+				if n > 100 {
+					n = 100
+				}
+				ev.Progress = n
+				matched = true
+			}
+		}
+	}
+	if matched {
+		p.cb.OnAgentProtocol(ev)
 	}
 }
 
