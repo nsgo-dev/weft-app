@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nsgo-dev/nsgo/base/terminal"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -28,6 +27,12 @@ func (v View) Render(cx *core.Scope) core.Node {
 	cx.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways}, func() {
 		store.SettingsOpen.Set(false)
 	})
+
+	// Phone / tablet mobile viewports use a dedicated full-screen native Settings page
+	// instead of a centered desktop modal dialog.
+	if !cx.Env().Desktop() {
+		return v.renderMobile(cx, themeQuery)
+	}
 
 	scrimMotion := core.NewMotion(cx, &motion.ScrimEnter)
 	scrimMotion.Exit(motion.ScrimExit)
@@ -423,7 +428,7 @@ func (v View) renderThemes(cx *core.Scope, query *core.Signal[string]) core.Node
 
 				names := state.PopularThemes
 				if q != "" {
-					all := terminal.GhosttyThemes()
+					all := theme.GhosttyThemes()
 					names = nil
 					for _, n := range all {
 						if strings.Contains(strings.ToLower(n), q) {

@@ -1,11 +1,32 @@
 package theme
 
 import (
+	"sync"
+
 	"github.com/nsgo-dev/nsgo/base/terminal"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 	"github.com/nsgo-dev/weft-app/pkg/protocol"
 )
+
+type themeCacheKey struct {
+	name string
+	dark bool
+}
+
+var (
+	resolvedThemeCache sync.Map
+	ghosttyThemesOnce  sync.Once
+	ghosttyThemesList  []string
+)
+
+// GhosttyThemes returns the cached list of built-in Ghostty theme names.
+func GhosttyThemes() []string {
+	ghosttyThemesOnce.Do(func() {
+		ghosttyThemesList = terminal.GhosttyThemes()
+	})
+	return ghosttyThemesList
+}
 
 // ChromePalette defines theme-tinted Weft UI surfaces and semantic colors.
 type ChromePalette struct {
@@ -44,22 +65,35 @@ type ChromePalette struct {
 }
 
 // ResolveTerminalTheme loads a Ghostty theme by name, falling back to dark/light default.
+// Results are cached in-memory so repeated palette and theme-gallery reads avoid re-parsing theme files.
 func ResolveTerminalTheme(name string, dark bool) *terminal.Theme {
+	key := themeCacheKey{name: name, dark: dark}
+	if cached, ok := resolvedThemeCache.Load(key); ok {
+		return cached.(*terminal.Theme)
+	}
+	var resolved *terminal.Theme
 	if name != "" {
 		if th, err := terminal.GhosttyTheme(name); err == nil && th != nil {
-			return th
+			resolved = th
 		}
 	}
-	if dark {
-		if th, err := terminal.GhosttyTheme("GitHub Dark Default"); err == nil && th != nil {
-			return th
+	if resolved == nil {
+		if dark {
+			if th, err := terminal.GhosttyTheme("GitHub Dark Default"); err == nil && th != nil {
+				resolved = th
+			} else {
+				resolved = terminal.DarkTheme()
+			}
+		} else {
+			if th, err := terminal.GhosttyTheme("GitHub Light Default"); err == nil && th != nil {
+				resolved = th
+			} else {
+				resolved = terminal.LightTheme()
+			}
 		}
-		return terminal.DarkTheme()
 	}
-	if th, err := terminal.GhosttyTheme("GitHub Light Default"); err == nil && th != nil {
-		return th
-	}
-	return terminal.LightTheme()
+	actual, _ := resolvedThemeCache.LoadOrStore(key, resolved)
+	return actual.(*terminal.Theme)
 }
 
 // Compute derives harmonious Weft chrome surfaces from the active Ghostty theme and NSGo palette.

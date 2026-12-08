@@ -14,8 +14,9 @@ import (
 	"github.com/nsgo-dev/weft-app/pkg/protocol"
 )
 
-// View renders the first-class Mobile (iOS / Android) Weft shell with a touch-friendly
-// bottom navigation bar (Terminal, Sessions, Devices) and QR Pairing Hub.
+// View renders the native mobile (iOS / Android) Weft shell with large-title mobile
+// navigation headers, inset-grouped touch lists, keyboard-aware terminal chrome,
+// and a native pill-indicator bottom navigation bar.
 type View struct {
 	Store *state.Store
 }
@@ -62,8 +63,13 @@ func (v View) Render(cx *core.Scope) core.Node {
 					}),
 				},
 			},
-			// Touch-friendly bottom navigation bar
-			v.renderBottomBar(cx),
+			// Native bottom navigation bar (auto-hidden while software keyboard is open)
+			core.Show{
+				When: func() bool { return cx.Env().KeyboardHeight() <= 0 },
+				Then: func(cx *core.Scope) core.Node {
+					return v.renderBottomBar(cx)
+				},
+			},
 		},
 	}
 }
@@ -111,8 +117,8 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 			headerRight = append(headerRight, core.View{
 				TestID: "mobile-terminal-status-" + blk.Status.State,
 				Style: core.Style{
-					Padding:      core.Symmetric(2, 7),
-					CornerRadius: 9,
+					Padding:      core.Symmetric(3, 8),
+					CornerRadius: 10,
 					Background:   theme.WithAlpha(sc, 0.16),
 					BorderWidth:  1,
 					BorderColor:  theme.WithAlpha(sc, 0.35),
@@ -121,13 +127,69 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 				Children: []core.Node{
 					core.Text{
 						Content: shortStatusName(store, blk.Status.State),
-						Style:   core.Style{FontSize: 10, FontWeight: ui.Bold, Color: sc},
+						Style:   core.Style{FontSize: 10.5, FontWeight: ui.Bold, Color: sc},
 					},
 				},
 			})
 		}
 
-		// Compact top header bar extending cleanly behind the iOS status bar / Dynamic Island
+		// Keyboard-aware topbar action: dismiss keyboard while typing, quick settings otherwise
+		headerRight = append(headerRight, core.Show{
+			When: func() bool { return cx.Env().KeyboardHeight() > 0 },
+			Then: func(cx *core.Scope) core.Node {
+				return core.View{
+					TestID: "mobile-dismiss-keyboard",
+					Label:  tr.Close,
+					OnPress: func(core.PressEvent) {
+						cx.PlayHaptic(core.HapticLight)
+						cx.DismissKeyboard()
+					},
+					Style: core.Style{
+						Width:          core.Pt(36),
+						Height:         core.Pt(34),
+						CornerRadius:   10,
+						BorderCurve:    core.BorderCurveContinuous,
+						AlignItems:     core.AlignCenter,
+						JustifyContent: core.JustifyCenter,
+						Background:     p.SurfaceBG,
+						BorderWidth:    1,
+						BorderColor:    p.Hairline,
+						Cursor:         core.CursorPointer,
+						Transition:     motion.FastTransition,
+						Active:         motion.PressScale(),
+					},
+					Children: []core.Node{
+						ui.Icon(lucide.KeyboardOff, 16, ui.Fixed(p.Text)),
+					},
+				}
+			},
+			Else: func(cx *core.Scope) core.Node {
+				return core.View{
+					TestID: "mobile-terminal-settings",
+					Label:  tr.Settings,
+					OnPress: func(core.PressEvent) {
+						cx.PlayHaptic(core.HapticLight)
+						store.Dispatch("client.settings", nil)
+					},
+					Style: core.Style{
+						Width:          core.Pt(36),
+						Height:         core.Pt(34),
+						CornerRadius:   10,
+						BorderCurve:    core.BorderCurveContinuous,
+						AlignItems:     core.AlignCenter,
+						JustifyContent: core.JustifyCenter,
+						Cursor:         core.CursorPointer,
+						Transition:     motion.FastTransition,
+						Active:         motion.PressScale(),
+					},
+					Children: []core.Node{
+						ui.Icon(lucide.Settings, 17, ui.Fixed(p.TextMuted)),
+					},
+				}
+			},
+		})
+
+		// Compact mobile terminal top bar extending behind the status bar / Dynamic Island
 		sa := cx.Env().SafeArea()
 		topBar := core.View{
 			TestID: "mobile-terminal-topbar",
@@ -135,7 +197,7 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 				Direction:      core.Row,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifySpaceBetween,
-				Height:         core.Pt(42 + sa.Top),
+				Height:         core.Pt(46 + sa.Top),
 				Padding:        core.Edges{Top: sa.Top, Left: 12, Right: 12},
 				Gap:            8,
 				Background:     p.ToolbarBG,
@@ -144,15 +206,38 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{
+				// Tappable session/tab switcher capsule
 				core.View{
-					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 9, FlexGrow: 1, MinWidth: core.Pt(0)},
+					TestID: "mobile-terminal-session-pill",
+					OnPress: func(core.PressEvent) {
+						cx.PlayHaptic(core.HapticSelection)
+						cx.DismissKeyboard()
+						store.MobileTab.Set("sessions")
+					},
+					Style: core.Style{
+						Direction:    core.Row,
+						AlignItems:   core.AlignCenter,
+						Gap:          7,
+						Height:       core.Pt(34),
+						Padding:      core.Symmetric(0, 10),
+						CornerRadius: 17,
+						Background:   p.SurfaceBG,
+						BorderWidth:  1,
+						BorderColor:  p.Hairline,
+						FlexShrink:   core.Shrink(1),
+						MinWidth:     core.Pt(0),
+						Cursor:       core.CursorPointer,
+						Transition:   motion.FastTransition,
+						Active:       motion.PressScale(),
+					},
 					Children: []core.Node{
-						motion.PulseDot{Color: dotColor, Size: 8, Active: store.ConnectionStatus.Get() == "connecting"},
+						motion.PulseDot{Color: dotColor, Size: 7.5, Active: store.ConnectionStatus.Get() == "connecting"},
 						core.Text{
 							Content:  title,
 							MaxLines: 1,
 							Style:    core.Style{FontSize: 13.5, FontWeight: ui.Semibold, Color: p.Text},
 						},
+						ui.Icon(lucide.ChevronDown, 13, ui.Fixed(p.TextFaint)),
 					},
 				},
 				core.View{
@@ -185,26 +270,27 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 				pills = append(pills, core.View{
 					TestID: fmt.Sprintf("mobile-pane-pill-%d", i),
 					OnPress: func(core.PressEvent) {
+						cx.PlayHaptic(core.HapticSelection)
 						store.FocusBlock(bid)
 					},
 					Style: core.Style{
-						Height:       core.Pt(28),
-						Padding:      core.Symmetric(0, 10),
-						Margin:       core.Edges{Right: 6},
-						CornerRadius: 14,
-						AlignItems:   core.AlignCenter,
+						Height:         core.Pt(32),
+						Padding:        core.Symmetric(0, 12),
+						Margin:         core.Edges{Right: 8},
+						CornerRadius:   16,
+						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifyCenter,
-						Background:   bg,
-						BorderWidth:  1,
-						BorderColor:  border,
-						FlexShrink:   core.NoShrink,
-						Cursor:       core.CursorPointer,
+						Background:     bg,
+						BorderWidth:    1,
+						BorderColor:    border,
+						FlexShrink:     core.NoShrink,
+						Cursor:         core.CursorPointer,
 					},
 					Children: []core.Node{
 						core.Text{
 							Content:  label,
 							MaxLines: 1,
-							Style:    core.Style{FontSize: 11, FontWeight: ui.Medium, Color: fg},
+							Style:    core.Style{FontSize: 12, FontWeight: ui.Medium, Color: fg},
 						},
 					},
 				})
@@ -213,8 +299,8 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 				Horizontal:    true,
 				HideIndicator: true,
 				Style: core.Style{
-					Height:       core.Pt(38),
-					Padding:      core.Symmetric(5, 10),
+					Height:       core.Pt(44),
+					Padding:      core.Symmetric(6, 12),
 					Background:   p.SidebarBG,
 					Borders:      core.Edges{Bottom: 1},
 					BorderColors: core.EdgeColors{Bottom: p.Hairline},
@@ -243,7 +329,7 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 			children = append(children, core.View{
 				Style: core.Style{FlexGrow: 1, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 				Children: []core.Node{
-					core.Text{Content: tr.NoPanes, Style: core.Style{FontSize: 13, Color: p.TextMuted}},
+					core.Text{Content: tr.NoPanes, Style: core.Style{FontSize: 14, Color: p.TextMuted}},
 				},
 			})
 		}
@@ -264,7 +350,7 @@ func (v View) renderSessionsTab(cx *core.Scope) core.Node {
 		tr := store.Strings()
 		activeSessID := store.ActiveSessionID.Get()
 
-		var cards []core.Node
+		var sections []core.Node
 		for sIdx, sess := range store.Sessions {
 			sess := sess
 			isActiveSess := sess.SessionID == activeSessID
@@ -276,8 +362,21 @@ func (v View) renderSessionsTab(cx *core.Scope) core.Node {
 				ws := store.WindowStatus(w)
 				hasStatus := ws.State != "" && ws.State != protocol.ProgramStateIdle
 				paneCount := 0
+				subtitle := ""
 				if w.Layout != nil && w.Layout.Tiled != nil && w.Layout.Tiled.Tree != nil {
-					paneCount = len(w.Layout.Tiled.Tree.BlockOrder())
+					order := w.Layout.Tiled.Tree.BlockOrder()
+					paneCount = len(order)
+					if blk := store.Blocks[w.Layout.FocusedBlockID]; blk != nil {
+						if blk.Status.Message != "" {
+							subtitle = blk.Status.Message
+						} else if blk.Pwd != "" {
+							subtitle = blk.Pwd
+						}
+					} else if len(order) > 0 {
+						if blk := store.Blocks[order[0]]; blk != nil && blk.Pwd != "" {
+							subtitle = blk.Pwd
+						}
+					}
 				}
 
 				dotCol := p.TextFaint
@@ -293,68 +392,97 @@ func (v View) renderSessionsTab(cx *core.Scope) core.Node {
 					rightNodes = append(rightNodes, core.View{
 						TestID: fmt.Sprintf("mobile-session-status-%s", ws.State),
 						Style: core.Style{
-							Padding:      core.Symmetric(2, 7),
-							CornerRadius: 9,
+							Padding:      core.Symmetric(3, 8),
+							CornerRadius: 10,
 							Background:   theme.WithAlpha(sc, 0.16),
 						},
 						Children: []core.Node{
 							core.Text{
 								Content: shortStatusName(store, ws.State),
-								Style:   core.Style{FontSize: 10, FontWeight: ui.Bold, Color: sc},
+								Style:   core.Style{FontSize: 10.5, FontWeight: ui.Bold, Color: sc},
 							},
 						},
 					})
 				}
 				if paneCount > 1 {
-					rightNodes = append(rightNodes, core.Text{
-						Content: fmt.Sprintf("%d", paneCount),
-						Style:   core.Style{FontSize: 11, Color: p.TextFaint, FontVariant: core.FontTabularNums},
+					rightNodes = append(rightNodes, core.View{
+						Style: core.Style{
+							Padding:      core.Symmetric(2, 7),
+							CornerRadius: 8,
+							Background:   p.InputBG,
+						},
+						Children: []core.Node{
+							core.Text{
+								Content: fmt.Sprintf("%d", paneCount),
+								Style:   core.Style{FontSize: 11, FontWeight: ui.Medium, Color: p.TextMuted, FontVariant: core.FontTabularNums},
+							},
+						},
 					})
 				}
-				rightNodes = append(rightNodes, ui.Icon(lucide.ChevronRight, 14, ui.Fixed(p.TextFaint)))
+				rightNodes = append(rightNodes, ui.Icon(lucide.ChevronRight, 16, ui.Fixed(p.TextFaint)))
 
-				rowBG := core.RGBA(0, 0)
+				rowStyle := core.Style{
+					Direction:      core.Row,
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifySpaceBetween,
+					MinHeight:      core.Pt(54),
+					Padding:        core.Symmetric(10, 14),
+					Cursor:         core.CursorPointer,
+					Transition:     motion.FastTransition,
+					Active:         &core.Style{Background: p.HoverBG},
+				}
 				if isActiveWin {
-					rowBG = p.ActiveBG
+					rowStyle.Background = p.ActiveBG
+				}
+				if wIdx < len(sess.Windows)-1 {
+					rowStyle.Borders = core.Edges{Bottom: 1}
+					rowStyle.BorderColors = core.EdgeColors{Bottom: p.Hairline}
+				}
+
+				labelCol := []core.Node{
+					core.Text{
+						Content:  w.Label,
+						MaxLines: 1,
+						Style:    core.Style{FontSize: 15, FontWeight: ui.Medium, Color: p.Text},
+					},
+				}
+				if subtitle != "" {
+					labelCol = append(labelCol, core.Text{
+						Content:  subtitle,
+						MaxLines: 1,
+						Style:    core.Style{FontSize: 12, Color: p.TextMuted},
+					})
 				}
 
 				tabRows = append(tabRows, core.View{
 					TestID: fmt.Sprintf("mobile-session-%d-tab-%d", sIdx, wIdx),
 					OnPress: func(core.PressEvent) {
+						cx.PlayHaptic(core.HapticSelection)
 						store.SelectWindow(sess.SessionID, w.WindowID)
 						store.MobileTab.Set("terminal")
 					},
-					Style: core.Style{
-						Direction:      core.Row,
-						AlignItems:     core.AlignCenter,
-						JustifyContent: core.JustifySpaceBetween,
-						MinHeight:      core.Pt(44),
-						Padding:        core.Symmetric(8, 12),
-						CornerRadius:   8,
-						Background:     rowBG,
-						Cursor:         core.CursorPointer,
-					},
+					Style: rowStyle,
 					Children: []core.Node{
 						core.View{
-							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10, FlexGrow: 1, MinWidth: core.Pt(0)},
+							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12, FlexGrow: 1, MinWidth: core.Pt(0)},
 							Children: []core.Node{
 								core.View{
 									Style: core.Style{
-										Width:        core.Pt(8),
-										Height:       core.Pt(8),
-										CornerRadius: 4,
-										Background:   dotCol,
-										FlexShrink:   core.NoShrink,
+										Width:          core.Pt(30),
+										Height:         core.Pt(30),
+										CornerRadius:   15,
+										Background:     theme.WithAlpha(dotCol, 0.16),
+										AlignItems:     core.AlignCenter,
+										JustifyContent: core.JustifyCenter,
+										FlexShrink:     core.NoShrink,
+									},
+									Children: []core.Node{
+										ui.Icon(lucide.Terminal, 14, ui.Fixed(dotCol)),
 									},
 								},
-								core.Text{
-									Content:  w.Label,
-									MaxLines: 1,
-									Style: core.Style{
-										FontSize:   14,
-										FontWeight: ui.Medium,
-										Color:      p.Text,
-									},
+								core.View{
+									Style:    core.Style{Gap: 2, FlexGrow: 1, MinWidth: core.Pt(0)},
+									Children: labelCol,
 								},
 							},
 						},
@@ -366,140 +494,124 @@ func (v View) renderSessionsTab(cx *core.Scope) core.Node {
 				})
 			}
 
-			cards = append(cards, core.View{
+			// Native inset-grouped section: uppercase header + rounded list card
+			sections = append(sections, core.View{
 				TestID: fmt.Sprintf("mobile-session-card-%d", sIdx),
-				Style: core.Style{
-					Padding:      core.All(10),
-					CornerRadius: 12,
-					Background:   p.SurfaceBG,
-					BorderWidth:  1,
-					BorderColor: func() core.Color {
-						if isActiveSess {
-							return p.Border
-						}
-						return p.Hairline
-					}(),
-					Gap: 6,
-				},
+				Style:  core.Style{Gap: 8},
 				Children: []core.Node{
 					core.View{
 						Style: core.Style{
 							Direction:      core.Row,
 							AlignItems:     core.AlignCenter,
 							JustifyContent: core.JustifySpaceBetween,
-							Padding:        core.Edges{Left: 6, Right: 6, Bottom: 4},
-							Borders:        core.Edges{Bottom: 1},
-							BorderColors:   core.EdgeColors{Bottom: p.Hairline},
+							Padding:        core.Symmetric(0, 6),
 						},
 						Children: []core.Node{
-							core.View{
-								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7},
-								Children: []core.Node{
-									ui.Icon(lucide.Layers, 14, ui.Fixed(p.Accent)),
-									core.Text{
-										Content: sess.Label,
-										Style:   core.Style{FontSize: 13, FontWeight: ui.Semibold, Color: p.Text},
-									},
-								},
+							core.Text{
+								Content:  strings.ToUpper(sess.Label),
+								MaxLines: 1,
+								Style:    core.Style{FontSize: 12, FontWeight: ui.Semibold, Color: p.TextFaint},
 							},
 							core.Text{
 								Content: fmt.Sprintf("%d", len(sess.Windows)),
-								Style:   core.Style{FontSize: 11, Color: p.TextFaint, FontVariant: core.FontTabularNums},
+								Style:   core.Style{FontSize: 12, Color: p.TextFaint, FontVariant: core.FontTabularNums},
 							},
 						},
 					},
 					core.View{
-						Style:    core.Style{Gap: 2},
+						Style: core.Style{
+							CornerRadius: 14,
+							BorderCurve:  core.BorderCurveContinuous,
+							Overflow:     core.Hidden,
+							Background:   p.SurfaceBG,
+							BorderWidth:  1,
+							BorderColor:  p.Hairline,
+						},
 						Children: tabRows,
 					},
 				},
 			})
 		}
 
+		sa := cx.Env().SafeArea()
 		return core.View{
 			Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0)},
 			Children: []core.Node{
-				// Header extending seamlessly behind iOS status bar / Dynamic Island
+				// Native mobile large-title header with clean circular touch actions
 				core.View{
 					Style: core.Style{
 						Direction:      core.Row,
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifySpaceBetween,
-						Height:         core.Pt(48 + cx.Env().SafeArea().Top),
-						Padding:        core.Edges{Top: cx.Env().SafeArea().Top, Left: 14, Right: 14},
-						Background:     p.ToolbarBG,
-						Borders:        core.Edges{Bottom: 1},
-						BorderColors:   core.EdgeColors{Bottom: p.Hairline},
+						Padding:        core.Edges{Top: sa.Top + 14, Bottom: 12, Left: 18, Right: 16},
 						FlexShrink:     core.NoShrink,
 					},
 					Children: []core.Node{
 						core.Text{
 							Content: tr.Sessions,
-							Style:   core.Style{FontSize: 16, FontWeight: ui.Semibold, Color: p.Text},
+							Style:   core.Style{FontSize: 28, FontWeight: ui.Bold, Color: p.Text},
 						},
 						core.View{
-							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10},
 							Children: []core.Node{
 								core.View{
 									TestID: "mobile-new-session",
 									Label:  tr.NewSession,
 									OnPress: func(core.PressEvent) {
+										cx.PlayHaptic(core.HapticLight)
 										store.Dispatch("session.new", nil)
 									},
 									Style: core.Style{
-										Direction:    core.Row,
-										AlignItems:   core.AlignCenter,
-										Gap:          4,
-										Height:       core.Pt(30),
-										Padding:      core.Symmetric(0, 10),
-										CornerRadius: 8,
-										Background:   p.SurfaceBG,
-										BorderWidth:  1,
-										BorderColor:  p.Border,
-										Cursor:       core.CursorPointer,
-										Transition:   motion.FastTransition,
-										Active:       motion.PressScale(),
+										Width:          core.Pt(38),
+										Height:         core.Pt(38),
+										CornerRadius:   19,
+										AlignItems:     core.AlignCenter,
+										JustifyContent: core.JustifyCenter,
+										Background:     p.SurfaceBG,
+										BorderWidth:    1,
+										BorderColor:    p.Border,
+										Cursor:         core.CursorPointer,
+										Transition:     motion.FastTransition,
+										Active:         motion.PressScale(),
 									},
 									Children: []core.Node{
-										ui.Icon(lucide.Plus, 13, ui.Fixed(p.Text)),
-										core.Text{Content: tr.NewSession, Style: core.Style{FontSize: 12, FontWeight: ui.Medium, Color: p.Text}},
+										ui.Icon(lucide.FolderPlus, 18, ui.Fixed(p.Text)),
 									},
 								},
 								core.View{
 									TestID: "mobile-new-tab",
 									Label:  tr.NewTab,
 									OnPress: func(core.PressEvent) {
+										cx.PlayHaptic(core.HapticMedium)
 										store.Dispatch("client.tab.new", nil)
 										store.MobileTab.Set("terminal")
 									},
 									Style: core.Style{
-										Direction:    core.Row,
-										AlignItems:   core.AlignCenter,
-										Gap:          4,
-										Height:       core.Pt(30),
-										Padding:      core.Symmetric(0, 10),
-										CornerRadius: 8,
-										Background:   p.Accent,
-										Cursor:       core.CursorPointer,
-										Transition:   motion.FastTransition,
-										Active:       motion.PressScale(),
+										Width:          core.Pt(38),
+										Height:         core.Pt(38),
+										CornerRadius:   19,
+										AlignItems:     core.AlignCenter,
+										JustifyContent: core.JustifyCenter,
+										Background:     p.Accent,
+										Cursor:         core.CursorPointer,
+										Transition:     motion.FastTransition,
+										Active:         motion.PressScale(),
 									},
 									Children: []core.Node{
-										ui.Icon(lucide.Plus, 13, ui.Fixed(p.OnAccent)),
-										core.Text{Content: tr.NewTab, Style: core.Style{FontSize: 12, FontWeight: ui.Semibold, Color: p.OnAccent}},
+										ui.Icon(lucide.Plus, 20, ui.Fixed(p.OnAccent)),
 									},
 								},
 							},
 						},
 					},
 				},
-				// Scrollable session cards
+				// Scrollable inset-grouped session list
 				core.Scroll{
-					Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Padding: core.All(12)},
+					Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Padding: core.Edges{Top: 4, Left: 16, Right: 16, Bottom: 24}},
 					Children: []core.Node{
 						core.View{
-							Style:    core.Style{Gap: 10},
-							Children: cards,
+							Style:    core.Style{Gap: 20},
+							Children: sections,
 						},
 					},
 				},
@@ -533,36 +645,48 @@ func (v View) renderDevicesTab(cx *core.Scope, linkInput, codeInput *core.Signal
 			}
 		}
 
-		// Connected host status card
-		var hostCardChildren []core.Node
-		if remote {
+		var sections []core.Node
+
+		// 1. Live Connected / Connecting banner (only shown when actively connected or connecting)
+		if remote || connStatus == "connecting" {
 			displayHost := hostName
 			if displayHost == "" {
 				displayHost = hostID
 			}
-			hostCardChildren = []core.Node{
+			dotColor := p.StatusDone
+			subText := hostID
+			borderCol := theme.WithAlpha(p.StatusDone, 0.45)
+			if !remote {
+				dotColor = p.StatusWorking
+				subText = "Connecting..."
+				borderCol = theme.WithAlpha(p.StatusWorking, 0.45)
+			}
+
+			bannerChildren := []core.Node{
 				core.View{
-					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 11, FlexGrow: 1, MinWidth: core.Pt(0)},
+					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12, FlexGrow: 1, MinWidth: core.Pt(0)},
 					Children: []core.Node{
-						motion.PulseDot{Color: p.StatusDone, Size: 9, Active: true},
+						motion.PulseDot{Color: dotColor, Size: 10, Active: true},
 						core.View{
 							Style: core.Style{Gap: 2, FlexGrow: 1, MinWidth: core.Pt(0)},
 							Children: []core.Node{
 								core.Text{
-									Content:  tr.ConnectedTo + " " + displayHost,
+									Content:  displayHost,
 									MaxLines: 1,
-									Style:    core.Style{FontSize: 13.5, FontWeight: ui.Semibold, Color: p.Text},
+									Style:    core.Style{FontSize: 15, FontWeight: ui.Semibold, Color: p.Text},
 								},
 								core.Text{
-									Content:  hostID,
+									Content:  subText,
 									MaxLines: 1,
-									Style:    core.Style{FontSize: 11, FontFamily: ui.Mono, Color: p.TextMuted},
+									Style:    core.Style{FontSize: 12, FontFamily: ui.Mono, Color: p.TextMuted},
 								},
 							},
 						},
 					},
 				},
-				core.View{
+			}
+			if remote {
+				bannerChildren = append(bannerChildren, core.View{
 					TestID: "mobile-disconnect",
 					Label:  tr.Disconnect,
 					OnPress: func(core.PressEvent) {
@@ -574,121 +698,80 @@ func (v View) renderDevicesTab(cx *core.Scope, linkInput, codeInput *core.Signal
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifyCenter,
 						Gap:            5,
-						Height:         core.Pt(32),
+						Height:         core.Pt(36),
 						Padding:        core.Symmetric(0, 12),
-						CornerRadius:   9,
+						CornerRadius:   10,
 						BorderCurve:    core.BorderCurveContinuous,
 						Background:     theme.WithAlpha(p.StatusError, 0.14),
-						BorderWidth:    1,
-						BorderColor:    theme.WithAlpha(p.StatusError, 0.32),
 						Cursor:         core.CursorPointer,
 						Transition:     motion.FastTransition,
 						Active:         motion.PressScale(),
 					},
 					Children: []core.Node{
-						ui.Icon(lucide.Unplug, 13, ui.Fixed(p.StatusError)),
-						core.Text{Content: tr.Disconnect, Style: core.Style{FontSize: 12, FontWeight: ui.Semibold, Color: p.StatusError}},
+						ui.Icon(lucide.Unplug, 14, ui.Fixed(p.StatusError)),
+						core.Text{Content: tr.Disconnect, Style: core.Style{FontSize: 13, FontWeight: ui.Semibold, Color: p.StatusError}},
 					},
-				},
+				})
 			}
-		} else {
-			statusText := tr.Disconnected
-			dotColor := p.TextFaint
-			connecting := connStatus == "connecting"
-			if connecting {
-				statusText = "Connecting..."
-				dotColor = p.StatusWorking
-			}
-			hostCardChildren = []core.Node{
-				core.View{
-					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 11, FlexGrow: 1, MinWidth: core.Pt(0)},
-					Children: []core.Node{
-						motion.PulseDot{Color: dotColor, Size: 9, Active: connecting},
-						core.View{
-							Style: core.Style{Gap: 2},
-							Children: []core.Node{
-								core.Text{
-									Content: tr.DemoShell,
-									Style:   core.Style{FontSize: 13.5, FontWeight: ui.Semibold, Color: p.Text},
-								},
-								core.Text{
-									Content: statusText,
-									Style:   core.Style{FontSize: 11.5, Color: p.TextMuted},
-								},
-							},
-						},
-					},
-				},
-			}
-		}
 
-		sections := []core.Node{
-			// Connected Host Card
-			core.View{
+			sections = append(sections, core.View{
 				TestID: "mobile-host-card",
 				Style: core.Style{
 					Direction:      core.Row,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifySpaceBetween,
-					Padding:        core.All(14),
-					CornerRadius:   15,
+					Padding:        core.All(16),
+					CornerRadius:   16,
 					BorderCurve:    core.BorderCurveContinuous,
 					Background:     p.SurfaceBG,
 					BorderWidth:    1,
-					BorderColor: func() core.Color {
-						if remote {
-							return theme.WithAlpha(p.StatusDone, 0.5)
-						}
-						return p.Border
-					}(),
-					Shadows: motion.CardShadows(p.Dark),
-					Gap:     10,
-				},
-				Children: hostCardChildren,
-			},
-
-			// Prominent Scan Desktop QR Code CTA (unified accent system)
-			core.View{
-				TestID: "mobile-scan-qr",
-				Label:  tr.ScanQRCode,
-				OnPress: func(core.PressEvent) {
-					cx.PlayHaptic(core.HapticMedium)
-					cx.ScanCode(core.ScanOptions{Kinds: []core.CodeKind{core.CodeQR}}, func(code *core.ScannedCode, err error) {
-						if err != nil {
-							store.MobilePairError.Set(err.Error())
-							return
-						}
-						if code != nil && strings.TrimSpace(code.Text) != "" {
-							cx.PlayHaptic(core.HapticSuccess)
-							store.StartMobilePairURI(code.Text)
-						}
-					})
-				},
-				Style: core.Style{
-					Direction:      core.Row,
-					AlignItems:     core.AlignCenter,
-					JustifyContent: core.JustifyCenter,
-					Height:         core.Pt(50),
+					BorderColor:    borderCol,
 					Gap:            10,
-					CornerRadius:   14,
-					BorderCurve:    core.BorderCurveContinuous,
-					Background:     p.Accent,
-					Shadows:        motion.CardShadows(p.Dark),
-					Cursor:         core.CursorPointer,
-					Transition:     motion.HoverTransition,
-					Active:         motion.PressScale(),
 				},
-				Children: []core.Node{
-					ui.Icon(lucide.QrCode, 18, ui.Fixed(p.OnAccent)),
-					core.Text{
-						Content: tr.ScanQRCode,
-						Style:   core.Style{FontSize: 15, FontWeight: ui.Semibold, Color: p.OnAccent},
-					},
-				},
-			},
+				Children: bannerChildren,
+			})
 		}
 
-		// Live Waiting for Desktop Approval card
+		// 2. Primary Hero CTA: Scan Desktop QR Code (54pt mobile touch height)
+		sections = append(sections, core.View{
+			TestID: "mobile-scan-qr",
+			Label:  tr.ScanQRCode,
+			OnPress: func(core.PressEvent) {
+				cx.PlayHaptic(core.HapticMedium)
+				cx.ScanCode(core.ScanOptions{Kinds: []core.CodeKind{core.CodeQR}}, func(code *core.ScannedCode, err error) {
+					if err != nil {
+						store.MobilePairError.Set(err.Error())
+						return
+					}
+					if code != nil && strings.TrimSpace(code.Text) != "" {
+						cx.PlayHaptic(core.HapticSuccess)
+						store.StartMobilePairURI(code.Text)
+					}
+				})
+			},
+			Style: core.Style{
+				Direction:      core.Row,
+				AlignItems:     core.AlignCenter,
+				JustifyContent: core.JustifyCenter,
+				Height:         core.Pt(54),
+				Gap:            10,
+				CornerRadius:   16,
+				BorderCurve:    core.BorderCurveContinuous,
+				Background:     p.Accent,
+				Cursor:         core.CursorPointer,
+				Transition:     motion.HoverTransition,
+				Active:         motion.PressScale(),
+			},
+			Children: []core.Node{
+				ui.Icon(lucide.QrCode, 20, ui.Fixed(p.OnAccent)),
+				core.Text{
+					Content: tr.ScanQRCode,
+					Style:   core.Style{FontSize: 16, FontWeight: ui.Semibold, Color: p.OnAccent},
+				},
+			},
+		})
+
+		// 3. Live Waiting for Desktop Approval card
 		if busy {
 			waitChildren := []core.Node{
 				core.View{
@@ -697,7 +780,7 @@ func (v View) renderDevicesTab(cx *core.Scope, linkInput, codeInput *core.Signal
 						motion.PulseDot{Color: p.StatusWorking, Size: 8, Active: true},
 						core.Text{
 							Content: tr.ConfirmPairing,
-							Style:   core.Style{FontSize: 13.5, FontWeight: ui.Semibold, Color: p.Text},
+							Style:   core.Style{FontSize: 14.5, FontWeight: ui.Semibold, Color: p.Text},
 						},
 					},
 				},
@@ -705,7 +788,7 @@ func (v View) renderDevicesTab(cx *core.Scope, linkInput, codeInput *core.Signal
 			if pairHost != "" {
 				waitChildren = append(waitChildren, core.Text{
 					Content: pairHost,
-					Style:   core.Style{FontSize: 11.5, FontFamily: ui.Mono, Color: p.TextMuted},
+					Style:   core.Style{FontSize: 12, FontFamily: ui.Mono, Color: p.TextMuted},
 				})
 			}
 			if pairCode != "" {
@@ -713,10 +796,10 @@ func (v View) renderDevicesTab(cx *core.Scope, linkInput, codeInput *core.Signal
 					TestID:  "mobile-pair-waiting-code",
 					Content: pairCode,
 					Style: core.Style{
-						FontSize:      28,
+						FontSize:      30,
 						FontWeight:    ui.Bold,
 						FontFamily:    ui.Mono,
-						LetterSpacing: 3,
+						LetterSpacing: 4,
 						Color:         p.Accent,
 					},
 				})
@@ -729,9 +812,9 @@ func (v View) renderDevicesTab(cx *core.Scope, linkInput, codeInput *core.Signal
 					store.CancelMobilePair()
 				},
 				Style: core.Style{
-					Height:         core.Pt(34),
-					Padding:        core.Symmetric(0, 18),
-					CornerRadius:   9,
+					Height:         core.Pt(40),
+					Padding:        core.Symmetric(0, 22),
+					CornerRadius:   12,
 					BorderCurve:    core.BorderCurveContinuous,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
@@ -743,34 +826,33 @@ func (v View) renderDevicesTab(cx *core.Scope, linkInput, codeInput *core.Signal
 					Active:         motion.PressScale(),
 				},
 				Children: []core.Node{
-					core.Text{Content: tr.Close, Style: core.Style{FontSize: 12.5, FontWeight: ui.Medium, Color: p.Text}},
+					core.Text{Content: tr.Close, Style: core.Style{FontSize: 14, FontWeight: ui.Medium, Color: p.Text}},
 				},
 			})
 
 			sections = append(sections, core.View{
 				TestID: "mobile-pair-waiting",
 				Style: core.Style{
-					Padding:      core.All(18),
-					CornerRadius: 15,
+					Padding:      core.All(20),
+					CornerRadius: 16,
 					BorderCurve:  core.BorderCurveContinuous,
 					Background:   p.ElevatedBG,
 					BorderWidth:  1,
 					BorderColor:  p.PaneBorder,
-					Shadows:      motion.CardShadows(p.Dark),
 					AlignItems:   core.AlignCenter,
-					Gap:          10,
+					Gap:          12,
 				},
 				Children: waitChildren,
 			})
 		}
 
-		// Pairing error banner
+		// 4. Pairing error banner
 		if pairErr != "" {
 			sections = append(sections, core.View{
 				TestID: "mobile-pair-error",
 				Style: core.Style{
-					Padding:      core.Symmetric(11, 14),
-					CornerRadius: 12,
+					Padding:      core.Symmetric(12, 14),
+					CornerRadius: 14,
 					BorderCurve:  core.BorderCurveContinuous,
 					Background:   theme.WithAlpha(p.StatusError, 0.14),
 					BorderWidth:  1,
@@ -779,94 +861,19 @@ func (v View) renderDevicesTab(cx *core.Scope, linkInput, codeInput *core.Signal
 				Children: []core.Node{
 					core.Text{
 						Content: pairErr,
-						Style:   core.Style{FontSize: 12, Color: p.StatusError},
+						Style:   core.Style{FontSize: 13, Color: p.StatusError},
 					},
 				},
 			})
 		}
 
-		// Manual Pairing Card (harmonious obsidian inputs & elevated secondary button)
-		sections = append(sections, core.View{
-			TestID: "mobile-pair-manual-card",
-			Style: core.Style{
-				Padding:      core.All(16),
-				CornerRadius: 16,
-				BorderCurve:  core.BorderCurveContinuous,
-				Background:   p.SurfaceBG,
-				BorderWidth:  1,
-				BorderColor:  p.Border,
-				Shadows:      motion.CardShadows(p.Dark),
-				Gap:          11,
-			},
-			Children: []core.Node{
-				core.View{
-					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7},
-					Children: []core.Node{
-						ui.Icon(lucide.Link, 14, ui.Fixed(p.Accent)),
-						core.Text{
-							Content: tr.PairManually,
-							Style:   core.Style{FontSize: 13.5, FontWeight: ui.Semibold, Color: p.Text},
-						},
-					},
-				},
-				mobileField(p, "mobile-pair-link", tr.EnterLinkOrHost, linkInput.Get, linkInput.Set, submitManualPair),
-				mobileField(p, "mobile-pair-code", tr.EnterSixDigitCode, codeInput.Get, codeInput.Set, submitManualPair),
-				core.View{
-					TestID: "mobile-pair-submit",
-					Label:  tr.Connect,
-					OnPress: func(core.PressEvent) {
-						cx.PlayHaptic(core.HapticLight)
-						submitManualPair()
-					},
-					Style: core.Style{
-						Direction:      core.Row,
-						AlignItems:     core.AlignCenter,
-						JustifyContent: core.JustifyCenter,
-						Gap:            8,
-						Height:         core.Pt(44),
-						CornerRadius:   12,
-						BorderCurve:    core.BorderCurveContinuous,
-						Background:     p.ElevatedBG,
-						BorderWidth:    1,
-						BorderColor:    p.Border,
-						Shadows:        motion.CardShadows(p.Dark),
-						Cursor:         core.CursorPointer,
-						Transition:     motion.HoverTransition,
-						Hover:          &core.Style{Background: p.HoverBG},
-						Active:         motion.PressScale(),
-					},
-					Children: []core.Node{
-						ui.Icon(lucide.Plug, 15, ui.Fixed(p.Accent)),
-						core.Text{
-							Content: tr.Connect,
-							Style:   core.Style{FontSize: 14, FontWeight: ui.Semibold, Color: p.Text},
-						},
-					},
-				},
-			},
-		})
-
-		// Saved Paired Computers list
-		var savedRows []core.Node
-		savedRows = append(savedRows, core.View{
-			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween},
-			Children: []core.Node{
-				core.Text{
-					Content: tr.PairedDevices,
-					Style:   core.Style{FontSize: 13, FontWeight: ui.Semibold, Color: p.Text},
-				},
-				core.Text{
-					Content: fmt.Sprintf("%d", len(saved)),
-					Style:   core.Style{FontSize: 11, Color: p.TextFaint, FontVariant: core.FontTabularNums},
-				},
-			},
-		})
-
+		// 5. Saved Paired Computers (prominently placed BEFORE manual form for 1-tap reconnect)
+		var savedListContent core.Node
 		if len(saved) == 0 {
-			savedRows = append(savedRows, core.View{
+			savedListContent = core.View{
 				Style: core.Style{
 					Padding:      core.Symmetric(22, 16),
-					CornerRadius: 15,
+					CornerRadius: 14,
 					BorderCurve:  core.BorderCurveContinuous,
 					Background:   p.SurfaceBG,
 					BorderWidth:  1,
@@ -875,51 +882,69 @@ func (v View) renderDevicesTab(cx *core.Scope, linkInput, codeInput *core.Signal
 					Gap:          8,
 				},
 				Children: []core.Node{
-					ui.Icon(lucide.Laptop, 22, ui.Fixed(p.TextFaint)),
+					ui.Icon(lucide.Laptop, 24, ui.Fixed(p.TextFaint)),
 					core.Text{
 						Content: tr.NoPairedDevices,
-						Style:   core.Style{FontSize: 12.5, Color: p.TextMuted},
+						Style:   core.Style{FontSize: 13.5, Color: p.TextMuted},
 					},
 				},
-			})
+			}
 		} else {
-			for _, h := range saved {
-				h := h
+			var hostRows []core.Node
+			for idx, h := range saved {
+				idx, h := idx, h
 				isCurrent := remote && hostID == h.Endpoint
-				savedRows = append(savedRows, core.View{
+				rowStyle := core.Style{
+					Direction:      core.Row,
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifySpaceBetween,
+					MinHeight:      core.Pt(58),
+					Padding:        core.Symmetric(10, 14),
+					Gap:            10,
+					Cursor:         core.CursorPointer,
+					Transition:     motion.FastTransition,
+					Active:         &core.Style{Background: p.HoverBG},
+				}
+				if idx < len(saved)-1 {
+					rowStyle.Borders = core.Edges{Bottom: 1}
+					rowStyle.BorderColors = core.EdgeColors{Bottom: p.Hairline}
+				}
+				iconCol := p.Accent
+				if isCurrent {
+					iconCol = p.StatusDone
+				}
+				hostRows = append(hostRows, core.View{
 					TestID: "mobile-saved-host-" + h.DeviceID,
 					OnPress: func(core.PressEvent) {
+						cx.PlayHaptic(core.HapticMedium)
 						go func() {
 							_ = store.ConnectRemote(h.Endpoint, h.Token, h.Name)
 						}()
 					},
-					Style: core.Style{
-						Direction:      core.Row,
-						AlignItems:     core.AlignCenter,
-						JustifyContent: core.JustifySpaceBetween,
-						Padding:        core.Symmetric(10, 12),
-						CornerRadius:   10,
-						Background:     p.SurfaceBG,
-						BorderWidth:    1,
-						BorderColor: func() core.Color {
-							if isCurrent {
-								return p.StatusDone
-							}
-							return p.Hairline
-						}(),
-						Gap:    8,
-						Cursor: core.CursorPointer,
-					},
+					Style: rowStyle,
 					Children: []core.Node{
 						core.View{
-							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10, FlexGrow: 1, MinWidth: core.Pt(0)},
+							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12, FlexGrow: 1, MinWidth: core.Pt(0)},
 							Children: []core.Node{
-								ui.Icon(lucide.Laptop, 16, ui.Fixed(p.Accent)),
+								core.View{
+									Style: core.Style{
+										Width:          core.Pt(34),
+										Height:         core.Pt(34),
+										CornerRadius:   17,
+										Background:     theme.WithAlpha(iconCol, 0.16),
+										AlignItems:     core.AlignCenter,
+										JustifyContent: core.JustifyCenter,
+										FlexShrink:     core.NoShrink,
+									},
+									Children: []core.Node{
+										ui.Icon(lucide.Laptop, 16, ui.Fixed(iconCol)),
+									},
+								},
 								core.View{
 									Style: core.Style{Gap: 2, FlexGrow: 1, MinWidth: core.Pt(0)},
 									Children: []core.Node{
-										core.Text{Content: h.Name, MaxLines: 1, Style: core.Style{FontSize: 13, FontWeight: ui.Semibold, Color: p.Text}},
-										core.Text{Content: h.Endpoint, MaxLines: 1, Style: core.Style{FontSize: 11, FontFamily: ui.Mono, Color: p.TextMuted}},
+										core.Text{Content: h.Name, MaxLines: 1, Style: core.Style{FontSize: 15, FontWeight: ui.Medium, Color: p.Text}},
+										core.Text{Content: h.Endpoint, MaxLines: 1, Style: core.Style{FontSize: 12, FontFamily: ui.Mono, Color: p.TextMuted}},
 									},
 								},
 							},
@@ -928,79 +953,165 @@ func (v View) renderDevicesTab(cx *core.Scope, linkInput, codeInput *core.Signal
 							TestID: "mobile-saved-remove-" + h.DeviceID,
 							Label:  tr.Remove,
 							OnPress: func(core.PressEvent) {
+								cx.PlayHaptic(core.HapticWarning)
 								store.RemovePairedHost(h.DeviceID)
 							},
 							Style: core.Style{
-								Width:          core.Pt(32),
-								Height:         core.Pt(32),
-								CornerRadius:   8,
+								Width:          core.Pt(38),
+								Height:         core.Pt(38),
+								CornerRadius:   10,
 								AlignItems:     core.AlignCenter,
 								JustifyContent: core.JustifyCenter,
 								Cursor:         core.CursorPointer,
 							},
 							Children: []core.Node{
-								ui.Icon(lucide.Trash, 14, ui.Fixed(p.TextMuted)),
+								ui.Icon(lucide.Trash, 16, ui.Fixed(p.TextFaint)),
 							},
 						},
 					},
 				})
 			}
+			savedListContent = core.View{
+				Style: core.Style{
+					CornerRadius: 14,
+					BorderCurve:  core.BorderCurveContinuous,
+					Overflow:     core.Hidden,
+					Background:   p.SurfaceBG,
+					BorderWidth:  1,
+					BorderColor:  p.Hairline,
+				},
+				Children: hostRows,
+			}
 		}
 
 		sections = append(sections, core.View{
-			Style:    core.Style{Gap: 8},
-			Children: savedRows,
+			Style: core.Style{Gap: 8},
+			Children: []core.Node{
+				core.View{
+					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Padding: core.Symmetric(0, 6)},
+					Children: []core.Node{
+						core.Text{
+							Content:  strings.ToUpper(tr.PairedDevices),
+							MaxLines: 1,
+							Style:    core.Style{FontSize: 12, FontWeight: ui.Semibold, Color: p.TextFaint},
+						},
+						core.Text{
+							Content: fmt.Sprintf("%d", len(saved)),
+							Style:   core.Style{FontSize: 12, Color: p.TextFaint, FontVariant: core.FontTabularNums},
+						},
+					},
+				},
+				savedListContent,
+			},
 		})
 
+		// 6. Manual Pairing inset-grouped form
+		sections = append(sections, core.View{
+			Style: core.Style{Gap: 8},
+			Children: []core.Node{
+				core.View{
+					Style: core.Style{Padding: core.Edges{Left: 6}},
+					Children: []core.Node{
+						core.Text{
+							Content:  strings.ToUpper(tr.PairManually),
+							MaxLines: 1,
+							Style:    core.Style{FontSize: 12, FontWeight: ui.Semibold, Color: p.TextFaint},
+						},
+					},
+				},
+				core.View{
+					TestID: "mobile-pair-manual-card",
+					Style: core.Style{
+						CornerRadius: 14,
+						BorderCurve:  core.BorderCurveContinuous,
+						Overflow:     core.Hidden,
+						Background:   p.SurfaceBG,
+						BorderWidth:  1,
+						BorderColor:  p.Hairline,
+					},
+					Children: []core.Node{
+						mobileGroupedInput(p, "mobile-pair-link", tr.EnterLinkOrHost, linkInput.Get, linkInput.Set, submitManualPair, true),
+						mobileGroupedInput(p, "mobile-pair-code", tr.EnterSixDigitCode, codeInput.Get, codeInput.Set, submitManualPair, true),
+						core.View{
+							TestID: "mobile-pair-submit",
+							Label:  tr.Connect,
+							OnPress: func(core.PressEvent) {
+								cx.PlayHaptic(core.HapticMedium)
+								submitManualPair()
+							},
+							Style: core.Style{
+								Direction:      core.Row,
+								AlignItems:     core.AlignCenter,
+								JustifyContent: core.JustifyCenter,
+								Gap:            8,
+								Height:         core.Pt(50),
+								Cursor:         core.CursorPointer,
+								Transition:     motion.FastTransition,
+								Active:         &core.Style{Background: p.HoverBG},
+							},
+							Children: []core.Node{
+								ui.Icon(lucide.Plug, 16, ui.Fixed(p.Accent)),
+								core.Text{
+									Content: tr.Connect,
+									Style:   core.Style{FontSize: 15, FontWeight: ui.Semibold, Color: p.Accent},
+								},
+							},
+						},
+					},
+				},
+			},
+		})
+
+		sa := cx.Env().SafeArea()
 		return core.View{
 			Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0)},
 			Children: []core.Node{
-				// Header extending seamlessly behind iOS status bar / Dynamic Island
+				// Native mobile large-title header
 				core.View{
 					Style: core.Style{
 						Direction:      core.Row,
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifySpaceBetween,
-						Height:         core.Pt(48 + cx.Env().SafeArea().Top),
-						Padding:        core.Edges{Top: cx.Env().SafeArea().Top, Left: 14, Right: 14},
-						Background:     p.ToolbarBG,
-						Borders:        core.Edges{Bottom: 1},
-						BorderColors:   core.EdgeColors{Bottom: p.Hairline},
+						Padding:        core.Edges{Top: sa.Top + 14, Bottom: 12, Left: 18, Right: 16},
 						FlexShrink:     core.NoShrink,
 					},
 					Children: []core.Node{
 						core.Text{
 							Content: tr.MobileTabDevices,
-							Style:   core.Style{FontSize: 16, FontWeight: ui.Semibold, Color: p.Text},
+							Style:   core.Style{FontSize: 28, FontWeight: ui.Bold, Color: p.Text},
 						},
 						core.View{
 							TestID: "mobile-open-settings",
 							Label:  tr.Settings,
 							OnPress: func(core.PressEvent) {
+								cx.PlayHaptic(core.HapticLight)
 								store.Dispatch("client.settings", nil)
 							},
 							Style: core.Style{
-								Width:          core.Pt(32),
-								Height:         core.Pt(32),
-								CornerRadius:   8,
+								Width:          core.Pt(40),
+								Height:         core.Pt(40),
+								CornerRadius:   20,
 								AlignItems:     core.AlignCenter,
 								JustifyContent: core.JustifyCenter,
+								Background:     p.SurfaceBG,
+								BorderWidth:    1,
+								BorderColor:    p.Hairline,
 								Cursor:         core.CursorPointer,
 								Transition:     motion.FastTransition,
 								Active:         motion.PressScale(),
 							},
 							Children: []core.Node{
-								ui.Icon(lucide.Settings, 16, ui.Fixed(p.TextMuted)),
+								ui.Icon(lucide.Settings, 18, ui.Fixed(p.Text)),
 							},
 						},
 					},
 				},
 				// Scrollable content
 				core.Scroll{
-					Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Padding: core.All(14)},
+					Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Padding: core.Edges{Top: 4, Left: 16, Right: 16, Bottom: 28}},
 					Children: []core.Node{
 						core.View{
-							Style:    core.Style{Gap: 14},
+							Style:    core.Style{Gap: 20},
 							Children: sections,
 						},
 					},
@@ -1010,21 +1121,19 @@ func (v View) renderDevicesTab(cx *core.Scope, linkInput, codeInput *core.Signal
 	})
 }
 
-func mobileField(p theme.ChromePalette, testID, placeholder string, value func() string, onChange func(string), onSubmit func()) core.Node {
+func mobileGroupedInput(p theme.ChromePalette, testID, placeholder string, value func() string, onChange func(string), onSubmit func(), divider bool) core.Node {
+	s := core.Style{
+		Direction:  core.Row,
+		AlignItems: core.AlignCenter,
+		Height:     core.Pt(50),
+		Padding:    core.Symmetric(0, 14),
+	}
+	if divider {
+		s.Borders = core.Edges{Bottom: 1}
+		s.BorderColors = core.EdgeColors{Bottom: p.Hairline}
+	}
 	return core.View{
-		Style: core.Style{
-			Direction:    core.Row,
-			AlignItems:   core.AlignCenter,
-			Height:       core.Pt(42),
-			Padding:      core.Symmetric(0, 12),
-			CornerRadius: 11,
-			BorderCurve:  core.BorderCurveContinuous,
-			Background:   p.InputBG,
-			BorderWidth:  1,
-			BorderColor:  p.Hairline,
-			Transition:   motion.FastTransition,
-			FocusWithin:  &core.Style{BorderColor: theme.WithAlpha(p.Accent, 0.75)},
-		},
+		Style: s,
 		Children: []core.Node{
 			core.Input{
 				TestID:      testID,
@@ -1034,8 +1143,8 @@ func mobileField(p theme.ChromePalette, testID, placeholder string, value func()
 				OnSubmit:    func(string) { onSubmit() },
 				Style: core.Style{
 					FlexGrow:         1,
-					Height:           core.Pt(38),
-					FontSize:         13.5,
+					Height:           core.Pt(44),
+					FontSize:         15,
 					Color:            p.Text,
 					PlaceholderColor: p.TextFaint,
 				},
@@ -1046,33 +1155,45 @@ func mobileField(p theme.ChromePalette, testID, placeholder string, value func()
 
 func (v View) renderBottomBar(cx *core.Scope) core.Node {
 	store := v.Store
-	termRef := &core.Ref{}
-	sessRef := &core.Ref{}
-	devRef := &core.Ref{}
 
-	tabBtn := func(ref *core.Ref, id, testID string, icon func() *core.SVG, label func() string, showConnectedDot bool) core.Node {
+	tabBtn := func(id, testID string, icon func() *core.SVG, label func() string, showConnectedDot bool) core.Node {
 		return core.View{
-			Ref:    ref,
 			TestID: testID,
 			OnPress: func(core.PressEvent) {
 				cx.PlayHaptic(core.HapticSelection)
 				store.MobileTab.Set(id)
 			},
-			StyleFunc: func() core.Style {
-				return core.Style{
-					FlexGrow:       1,
-					Height:         core.Pt(56),
-					AlignItems:     core.AlignCenter,
-					JustifyContent: core.JustifyCenter,
-					Gap:            4,
-					Cursor:         core.CursorPointer,
-					Transition:     motion.FastTransition,
-					Active:         motion.PressScale(),
-				}
+			Style: core.Style{
+				FlexGrow:       1,
+				Height:         core.Pt(54),
+				AlignItems:     core.AlignCenter,
+				JustifyContent: core.JustifyCenter,
+				Gap:            3,
+				Cursor:         core.CursorPointer,
+				Transition:     motion.FastTransition,
+				Active:         motion.PressScale(),
 			},
 			Children: []core.Node{
+				// Native mobile pill-highlighted icon container (no desktop/web top border bar)
 				core.View{
-					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4},
+					StyleFunc: func() core.Style {
+						p := store.Palette()
+						bg := core.RGBA(0, 0)
+						if store.MobileTab.Get() == id {
+							bg = p.AccentSoft
+						}
+						return core.Style{
+							Direction:      core.Row,
+							AlignItems:     core.AlignCenter,
+							JustifyContent: core.JustifyCenter,
+							Gap:            4,
+							Width:          core.Pt(56),
+							Height:         core.Pt(30),
+							CornerRadius:   15,
+							Background:     bg,
+							Transition:     motion.FastTransition,
+						}
+					},
 					Children: []core.Node{
 						ui.Icon(icon, 19, func() core.Color {
 							p := store.Palette()
@@ -1101,7 +1222,7 @@ func (v View) renderBottomBar(cx *core.Scope) core.Node {
 						},
 					},
 				},
-				ui.Textf(label, 10.5, ui.Medium, func() core.Color {
+				ui.Textf(label, 11, ui.Medium, func() core.Color {
 					p := store.Palette()
 					if store.MobileTab.Get() == id {
 						return p.Accent
@@ -1120,9 +1241,8 @@ func (v View) renderBottomBar(cx *core.Scope) core.Node {
 			return core.Style{
 				Direction:       core.Row,
 				AlignItems:      core.AlignStart,
-				Position:        core.Relative,
-				Height:          core.Pt(56 + sa.Bottom),
-				Padding:         core.Edges{Bottom: sa.Bottom},
+				Height:          core.Pt(58 + sa.Bottom),
+				Padding:         core.Edges{Top: 4, Bottom: sa.Bottom},
 				Background:      p.GlassBG,
 				BackdropFilters: []core.Filter{core.Blur(24)},
 				GlassEffect:     core.GlassRegular,
@@ -1132,34 +1252,9 @@ func (v View) renderBottomBar(cx *core.Scope) core.Node {
 			}
 		},
 		Children: []core.Node{
-			// Sliding top active accent bar following the active tab
-			core.View{
-				PointerEvents: core.PointerEventsNone,
-				Follow: func() *core.Ref {
-					switch store.MobileTab.Get() {
-					case "sessions":
-						return sessRef
-					case "devices":
-						return devRef
-					default:
-						return termRef
-					}
-				},
-				FollowTransition: motion.FollowTransition,
-				StyleFunc: func() core.Style {
-					return core.Style{
-						Position:     core.Absolute,
-						Top:          core.Pt(0),
-						Height:       core.Pt(2.5),
-						Margin:       core.Symmetric(0, 26),
-						CornerRadius: 2,
-						Background:   store.Palette().Accent,
-					}
-				},
-			},
-			tabBtn(termRef, "terminal", "mobile-tab-terminal", lucide.Terminal, func() string { return store.Strings().MobileTabTerminal }, false),
-			tabBtn(sessRef, "sessions", "mobile-tab-sessions", lucide.Layers, func() string { return store.Strings().MobileTabSessions }, false),
-			tabBtn(devRef, "devices", "mobile-tab-devices", lucide.Smartphone, func() string { return store.Strings().MobileTabDevices }, true),
+			tabBtn("terminal", "mobile-tab-terminal", lucide.Terminal, func() string { return store.Strings().MobileTabTerminal }, false),
+			tabBtn("sessions", "mobile-tab-sessions", lucide.Layers, func() string { return store.Strings().MobileTabSessions }, false),
+			tabBtn("devices", "mobile-tab-devices", lucide.Smartphone, func() string { return store.Strings().MobileTabDevices }, true),
 		},
 	}
 }

@@ -2,9 +2,10 @@ package palette
 
 import (
 	"fmt"
+	"sort"
 	"strings"
+	"unicode"
 
-	"github.com/nsgo-dev/nsgo/base/terminal"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -13,19 +14,67 @@ import (
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/theme"
 )
 
+const (
+	maxPaletteVisible       = 14
+	maxPaletteEmptyActions  = 8
+	maxPaletteEmptyThemes   = 4
+	maxPaletteEmptySnippets = 2
+)
+
+type iconKind int
+
+const (
+	iconNone iconKind = iota
+	iconSession
+	iconTab
+	iconPane
+	iconAction
+	iconLayout
+	iconSnippet
+	iconTheme
+)
+
+func iconForKind(k iconKind) func() *core.SVG {
+	switch k {
+	case iconSession:
+		return lucide.Layers
+	case iconTab:
+		return lucide.AppWindow
+	case iconPane:
+		return lucide.Terminal
+	case iconAction:
+		return lucide.Command
+	case iconLayout:
+		return lucide.LayoutGrid
+	case iconSnippet:
+		return lucide.Bookmark
+	case iconTheme:
+		return lucide.Palette
+	default:
+		return nil
+	}
+}
+
 type entry struct {
 	ID       string
 	Group    string
 	Title    string
 	Subtitle string
 	Shortcut string
-	Icon     func() *core.SVG
+	IconKind iconKind
 	Swatches []core.Color
 	Run      func()
+	score    int
+	order    int
 }
 
-// View renders the Weft Command Palette modal overlay with fuzzy search across
-// Sessions, Tabs, Panes, Actions, and Ghostty Themes.
+type filteredResult struct {
+	Items []entry
+	Total int
+}
+
+// View renders the Weft Command Palette modal overlay with ranked fuzzy search across
+// Sessions, Tabs, Panes, Actions, Snippets, and Ghostty Themes.
 type View struct {
 	Store *state.Store
 }
@@ -35,13 +84,32 @@ func (v View) Render(cx *core.Scope) core.Node {
 	query := core.NewSignal(cx, "")
 	selected := core.NewSignal(cx, 0)
 
-	allEntries := func() []entry {
+	var lastResult filteredResult
+	filtered := core.NewMemoFunc(cx, func() filteredResult {
+		// Freeze results while the modal is playing its exit fade so executing an action
+		// (which bumps store.Rev) never triggers an invisible palette rebuild.
+		if !store.PaletteOpen.Get() && len(lastResult.Items) > 0 {
+			return lastResult
+		}
+		store.Rev.Get()
 		tr := store.Strings()
 		q := strings.ToLower(strings.TrimSpace(query.Get()))
+		dark := store.IsDark()
 		var out []entry
+		seq := 0
 
 		add := func(e entry) {
-			if q == "" || fuzzyMatch(q, e.Title+" "+e.Subtitle+" "+e.Group) {
+			if q == "" {
+				e.order = seq
+				seq++
+				out = append(out, e)
+				return
+			}
+			sc, ok := FuzzyScore(q, e.Title, e.Subtitle, e.Group)
+			if ok {
+				e.score = sc
+				e.order = seq
+				seq++
 				out = append(out, e)
 			}
 		}
@@ -54,7 +122,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 				Group:    tr.GroupSessions,
 				Title:    sess.Label,
 				Subtitle: fmt.Sprintf("%d tabs", len(sess.Windows)),
-				Icon:     lucide.Layers,
+				IconKind: iconSession,
 				Run:      func() { store.SelectSession(sess.SessionID) },
 			})
 		}
@@ -69,7 +137,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 					Group:    tr.GroupTabs,
 					Title:    w.Label,
 					Subtitle: sess.Label,
-					Icon:     lucide.AppWindow,
+					IconKind: iconTab,
 					Run:      func() { store.SelectWindow(sess.SessionID, w.WindowID) },
 				})
 			}
@@ -83,58 +151,61 @@ func (v View) Render(cx *core.Scope) core.Node {
 				Group:    tr.GroupPanes,
 				Title:    blk.Title,
 				Subtitle: blk.Pwd,
-				Icon:     lucide.Terminal,
+				IconKind: iconPane,
 				Run:      func() { store.FocusBlock(id) },
 			})
 		}
 
-		// Actions
+		// Actions (ordered by everyday frequency so empty-query view surfaces top commands first)
 		actions := []struct {
 			title, action, shortcut string
 			args                    map[string]any
 		}{
-			{tr.NewSession, "session.new", "", nil},
-			{tr.NewTab, "client.tab.new", "mod+t", nil},
 			{tr.SplitRight, "pane.split", "mod+d", map[string]any{"direction": "right"}},
 			{tr.SplitDown, "pane.split", "shift+mod+d", map[string]any{"direction": "down"}},
-			{tr.BalanceSplits, "pane.balance", "ctrl+a b", nil},
-			{tr.SwapNextPane, "pane.swap_next", "ctrl+a s", nil},
+			{tr.NewTab, "client.tab.new", "mod+t", nil},
+			{tr.NewSession, "session.new", "", nil},
 			{tr.ZoomPane, "pane.zoom", "shift+mod+z", nil},
+			{tr.BalanceSplits, "pane.balance", "ctrl+a b", nil},
+			{tr.MenuFind, "client.find.open", "mod+f", nil},
+			{tr.Snippets, "client.snippets.toggle", "shift+mod+s", nil},
+			{tr.QuickSelect, "client.quick_select.toggle", "shift+mod+o", nil},
+			{tr.Settings, "client.settings", "mod+,", nil},
+			{tr.ToggleSidebar, "client.sidebar.toggle", "mod+b", nil},
+			{tr.MenuClear, "weft.terminal.clear", "", nil},
+			{tr.SwapNextPane, "pane.swap_next", "ctrl+a s", nil},
 			{tr.NewFloatingPane, "pane.new_floating", "", nil},
 			{tr.FloatPane, "pane.float", "ctrl+a f", nil},
 			{tr.BroadcastInput, "pane.broadcast.toggle", "alt+shift+mod+i", nil},
 			{tr.ReadOnlyLock, "pane.readonly.toggle", "ctrl+a r", nil},
 			{tr.CopyMode, "pane.copy_mode.enter", "ctrl+a [", nil},
-			{tr.Snippets, "client.snippets.toggle", "shift+mod+s", nil},
-			{tr.QuickSelect, "client.quick_select.toggle", "shift+mod+o", nil},
 			{tr.Inspector, "client.inspector.toggle", "alt+mod+i", nil},
 			{tr.CopyScrollback, "pane.scrollback.copy", "", nil},
 			{tr.ExportTranscript, "pane.scrollback.export", "", nil},
 			{tr.ShowStatusBar, "client.statusbar.toggle", "", nil},
 			{tr.DuplicateTab, "client.tab.duplicate", "", nil},
 			{tr.Rename, "client.tab.rename", "", nil},
-			{tr.MenuFind, "client.find.open", "mod+f", nil},
-			{tr.ToggleSidebar, "client.sidebar.toggle", "mod+b", nil},
 			{tr.Activity, "client.sidebar.activity.toggle", "", nil},
 			{tr.PairMobileDevice + "…", "client.pair_device", "", nil},
-			{tr.Settings, "client.settings", "mod+,", nil},
 			{tr.ReloadConfig, "client.config.reload", "", nil},
 			{tr.MenuToggleTheme, "client.appearance.switch_mode", "", nil},
-			{tr.MenuClear, "weft.terminal.clear", "", nil},
 			{tr.MenuReset, "weft.terminal.reset", "", nil},
 			{tr.MenuUndoClose, "session.undo_close", "shift+mod+t", nil},
 			{tr.MenuFontInc, "client.font.increase", "mod+=", nil},
 			{tr.MenuFontDec, "client.font.decrease", "mod+-", nil},
 			{tr.MenuFontReset, "client.font.reset", "mod+0", nil},
 		}
-		for _, a := range actions {
+		for i, a := range actions {
+			if q == "" && i >= maxPaletteEmptyActions {
+				break
+			}
 			a := a
 			add(entry{
 				ID:       "act-" + a.action + "-" + a.title,
 				Group:    tr.GroupActions,
 				Title:    a.title,
 				Shortcut: formatShortcut(a.shortcut),
-				Icon:     lucide.Command,
+				IconKind: iconAction,
 				Run:      func() { store.Dispatch(a.action, a.args) },
 			})
 		}
@@ -151,57 +222,121 @@ func (v View) Render(cx *core.Scope) core.Node {
 		for _, pr := range presets {
 			pr := pr
 			add(entry{
-				ID:    "layout-" + pr.id,
-				Group: tr.GroupLayouts,
-				Title: pr.title,
-				Icon:  lucide.LayoutGrid,
-				Run:   func() { store.Dispatch("layout.preset", map[string]any{"preset": pr.id}) },
+				ID:       "layout-" + pr.id,
+				Group:    tr.GroupLayouts,
+				Title:    pr.title,
+				IconKind: iconLayout,
+				Run:      func() { store.Dispatch("layout.preset", map[string]any{"preset": pr.id}) },
 			})
 		}
 
 		// Saved Command Snippets
-		for _, sn := range store.Snippets.Get() {
+		snips := store.Snippets.Get()
+		for i, sn := range snips {
+			if q == "" && i >= maxPaletteEmptySnippets {
+				break
+			}
 			sn := sn
 			add(entry{
 				ID:       "snip-" + sn.ID,
 				Group:    tr.GroupSnippets,
 				Title:    sn.Title,
 				Subtitle: sn.Command,
-				Icon:     lucide.Bookmark,
+				IconKind: iconSnippet,
 				Run:      func() { store.RunSnippet(sn, false) },
 			})
 		}
 
-		// Ghostty Themes (popular when empty query, full list when searching)
-		themeNames := state.PopularThemes
-		if q != "" {
-			themeNames = terminal.GhosttyThemes()
-		}
-		themeHits := 0
-		for _, name := range themeNames {
-			name := name
-			if q == "" || fuzzyMatch(q, name+" theme") {
-				th := theme.ResolveTerminalTheme(name, store.IsDark())
+		// Ghostty Themes (curated popular themes when empty query; ranked full search when typing)
+		if q == "" {
+			for i, name := range state.PopularThemes {
+				if i >= maxPaletteEmptyThemes {
+					break
+				}
+				name := name
+				th := theme.ResolveTerminalTheme(name, dark)
 				add(entry{
 					ID:       "theme-" + name,
 					Group:    tr.GroupThemes,
 					Title:    name,
-					Icon:     lucide.Palette,
+					IconKind: iconTheme,
 					Swatches: []core.Color{th.Background, th.Palette[1], th.Palette[2], th.Palette[4], th.Palette[5]},
 					Run:      func() { store.Dispatch("client.theme.change", map[string]any{"theme": name}) },
 				})
-				themeHits++
-				if themeHits >= 12 {
-					break
+			}
+		} else {
+			type themeMatch struct {
+				name  string
+				score int
+			}
+			var matched []themeMatch
+			for _, name := range theme.GhosttyThemes() {
+				if sc, ok := FuzzyScore(q, name, "", tr.GroupThemes+" theme"); ok {
+					matched = append(matched, themeMatch{name: name, score: sc})
 				}
+			}
+			sort.SliceStable(matched, func(i, j int) bool {
+				return matched[i].score > matched[j].score
+			})
+			if len(matched) > 10 {
+				matched = matched[:10]
+			}
+			for _, m := range matched {
+				name := m.name
+				th := theme.ResolveTerminalTheme(name, dark)
+				themeScore := m.score
+				// Keep exact theme name matches at full score, while preventing 400+
+				// theme names from outranking primary commands on short partial queries.
+				if themeScore < 1150 {
+					themeScore -= 120
+				}
+				out = append(out, entry{
+					ID:       "theme-" + name,
+					Group:    tr.GroupThemes,
+					Title:    name,
+					IconKind: iconTheme,
+					Swatches: []core.Color{th.Background, th.Palette[1], th.Palette[2], th.Palette[4], th.Palette[5]},
+					Run:      func() { store.Dispatch("client.theme.change", map[string]any{"theme": name}) },
+					score:    themeScore,
+					order:    seq,
+				})
+				seq++
 			}
 		}
 
-		return out
+		if q != "" {
+			sort.SliceStable(out, func(i, j int) bool {
+				if out[i].score != out[j].score {
+					return out[i].score > out[j].score
+				}
+				return out[i].order < out[j].order
+			})
+		}
+
+		total := len(out)
+		if len(out) > maxPaletteVisible {
+			out = out[:maxPaletteVisible]
+		}
+		res := filteredResult{Items: out, Total: total}
+		lastResult = res
+		return res
+	}, nil)
+
+	slotRefs := make([]*core.Ref, maxPaletteVisible)
+	for i := range slotRefs {
+		slotRefs[i] = &core.Ref{}
+	}
+	revealSelected := func(idx int) {
+		if idx >= 0 && idx < len(slotRefs) && slotRefs[idx] != nil {
+			slotRefs[idx].Reveal(core.RevealOptions{Animated: true})
+		}
 	}
 
 	executeSelected := func() {
-		items := allEntries()
+		if !store.PaletteOpen.Get() {
+			return
+		}
+		items := filtered.GetUntracked().Items
 		if len(items) == 0 {
 			return
 		}
@@ -217,15 +352,19 @@ func (v View) Render(cx *core.Scope) core.Node {
 		store.PaletteOpen.Set(false)
 	})
 	cx.OnKeyWith("down", core.KeyOptions{When: core.KeyAlways}, func() {
-		n := len(allEntries())
+		n := len(filtered.GetUntracked().Items)
 		if n > 0 {
-			selected.Update(func(i int) int { return (i + 1) % n })
+			next := (selected.Get() + 1) % n
+			selected.Set(next)
+			revealSelected(next)
 		}
 	})
 	cx.OnKeyWith("up", core.KeyOptions{When: core.KeyAlways}, func() {
-		n := len(allEntries())
+		n := len(filtered.GetUntracked().Items)
 		if n > 0 {
-			selected.Update(func(i int) int { return (i - 1 + n) % n })
+			next := (selected.Get() - 1 + n) % n
+			selected.Set(next)
+			revealSelected(next)
 		}
 	})
 	cx.OnKeyWith("enter", core.KeyOptions{When: core.KeyAlways}, executeSelected)
@@ -324,139 +463,240 @@ func (v View) Render(cx *core.Scope) core.Node {
 							},
 						},
 					},
-					// Grouped results
+					// Ranked/grouped results: slot-pooled via core.Each keyed by visible row index
+					// so typing only patches text/icons in-place instead of tearing down views on every keystroke.
 					core.Scroll{
 						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Padding: core.Edges{Top: 6, Bottom: 12, Left: 8, Right: 8}},
 						Children: []core.Node{
-							core.Dynamic(func(cx *core.Scope) core.Node {
-								items := allEntries()
-								sel := selected.Get()
-								p := store.Palette()
-								if len(items) == 0 {
+							core.Show{
+								When: func() bool { return len(filtered.Get().Items) == 0 },
+								Then: func(cx *core.Scope) core.Node {
 									return core.View{
 										Style: core.Style{Padding: core.All(24), AlignItems: core.AlignCenter},
 										Children: []core.Node{
-											core.Text{Content: store.Strings().NoResults, Style: core.Style{FontSize: 12, Color: p.TextFaint}},
+											ui.Textf(func() string { return store.Strings().NoResults }, 12, ui.Regular, func() core.Color { return store.Palette().TextFaint }),
 										},
 									}
-								}
-								var rows []core.Node
-								lastGroup := ""
-								for i, item := range items {
-									i, item := i, item
-									if item.Group != lastGroup {
-										lastGroup = item.Group
-										rows = append(rows, core.View{
-											Style: core.Style{Padding: core.Edges{Top: 6, Bottom: 3, Left: 8}},
-											Children: []core.Node{
-												core.Text{
-													Content: strings.ToUpper(item.Group),
-													Style:   core.Style{FontSize: 10, FontWeight: ui.Bold, Color: p.TextFaint},
-												},
-											},
-										})
+								},
+							},
+							core.Each(
+								func() []int {
+									n := len(filtered.Get().Items)
+									slots := make([]int, n)
+									for i := 0; i < n; i++ {
+										slots[i] = i
 									}
-									isSel := i == sel
-									bg := core.RGBA(0, 0)
-									if isSel {
-										bg = p.ActiveBG
-									}
-									var right []core.Node
-									if len(item.Swatches) > 0 {
-										var dots []core.Node
-										for _, c := range item.Swatches {
-											dots = append(dots, core.View{
-												Style: core.Style{
-													Width:        core.Pt(10),
-													Height:       core.Pt(10),
-													CornerRadius: 3,
-													Background:   c,
-													BorderWidth:  1,
-													BorderColor:  p.Hairline,
-												},
-											})
+									return slots
+								},
+								func(slot int) int { return slot },
+								func(cx *core.Scope, slotFn func() int, _ func() int) core.Node {
+									slot := slotFn()
+									curItem := func() entry {
+										items := filtered.Get().Items
+										if slot >= 0 && slot < len(items) {
+											return items[slot]
 										}
-										right = append(right, core.View{
-											Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 3},
-											Children: dots,
-										})
+										return entry{}
 									}
-									if item.Shortcut != "" {
-										right = append(right, core.View{
-											Style: core.Style{
-												Padding:      core.Symmetric(2, 6),
-												CornerRadius: 5,
-												Background:   p.InputBG,
-												BorderWidth:  1,
-												BorderColor:  p.Hairline,
-											},
-											Children: []core.Node{
-												core.Text{
-													Content: item.Shortcut,
-													Style:   core.Style{FontSize: 10, FontFamily: ui.Mono, Color: p.TextMuted},
+									iconMemo := core.NewMemo(cx, func() iconKind {
+										return curItem().IconKind
+									})
+									hasSubtitle := core.NewMemo(cx, func() bool {
+										return curItem().Subtitle != ""
+									})
+									hasShortcut := core.NewMemo(cx, func() bool {
+										return curItem().Shortcut != ""
+									})
+									hasSwatches := core.NewMemo(cx, func() bool {
+										return len(curItem().Swatches) > 0
+									})
+									showGroupTag := core.NewMemo(cx, func() bool {
+										it := curItem()
+										return strings.TrimSpace(query.Get()) != "" && it.Shortcut == "" && it.Group != ""
+									})
+									showGroupHeader := core.NewMemo(cx, func() bool {
+										if strings.TrimSpace(query.Get()) != "" {
+											return false
+										}
+										items := filtered.Get().Items
+										if slot < 0 || slot >= len(items) {
+											return false
+										}
+										return slot == 0 || items[slot-1].Group != items[slot].Group
+									})
+
+									return core.View{
+										Children: []core.Node{
+											core.Show{
+												When: showGroupHeader.Get,
+												Then: func(cx *core.Scope) core.Node {
+													return core.View{
+														Style: core.Style{Padding: core.Edges{Top: 6, Bottom: 3, Left: 8}},
+														Children: []core.Node{
+															core.Text{
+																ContentFunc: func() string { return strings.ToUpper(curItem().Group) },
+																StyleFunc: func() core.Style {
+																	return core.Style{FontSize: 10, FontWeight: ui.Bold, Color: store.Palette().TextFaint}
+																},
+															},
+														},
+													}
 												},
 											},
-										})
-									}
-									iconColor := p.TextFaint
-									if isSel {
-										iconColor = p.Accent
-									}
-									leftChildren := []core.Node{}
-									if item.Icon != nil {
-										leftChildren = append(leftChildren, ui.Icon(item.Icon, 13.5, ui.Fixed(iconColor)))
-									}
-									leftChildren = append(leftChildren,
-										core.Text{
-											Content:  item.Title,
-											MaxLines: 1,
-											Style:    core.Style{FontSize: 12.5, FontWeight: ui.Medium, Color: p.Text},
-										},
-									)
-									if item.Subtitle != "" {
-										leftChildren = append(leftChildren, core.Text{
-											Content:  item.Subtitle,
-											MaxLines: 1,
-											Style:    core.Style{FontSize: 11, Color: p.TextFaint},
-										})
-									}
-									rows = append(rows, core.View{
-										TestID: fmt.Sprintf("palette-item-%d", i),
-										OnPress: func(core.PressEvent) {
-											store.PaletteOpen.Set(false)
-											item.Run()
-										},
-										Style: core.Style{
-											Direction:      core.Row,
-											AlignItems:     core.AlignCenter,
-											JustifyContent: core.JustifySpaceBetween,
-											Height:         core.Pt(36),
-											Padding:        core.Symmetric(0, 11),
-											CornerRadius:   9,
-											BorderCurve:    core.BorderCurveContinuous,
-											Background:     bg,
-											Cursor:         core.CursorPointer,
-											Transition:     motion.FastTransition,
-											Hover:          &core.Style{Background: p.HoverBG},
-											Active:         motion.PressScale(),
-										},
-										Children: []core.Node{
 											core.View{
-												Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 9, FlexGrow: 1, MinWidth: core.Pt(0)},
-												Children: leftChildren,
-											},
-											core.View{
-												Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
-												Children: right,
+												Ref:    slotRefs[slot],
+												TestID: fmt.Sprintf("palette-item-%d", slot),
+												OnPress: func(core.PressEvent) {
+													items := filtered.GetUntracked().Items
+													if slot < 0 || slot >= len(items) {
+														return
+													}
+													run := items[slot].Run
+													store.PaletteOpen.Set(false)
+													if run != nil {
+														run()
+													}
+												},
+												StyleFunc: func() core.Style {
+													pal := store.Palette()
+													bg := core.RGBA(0, 0)
+													if selected.Get() == slot {
+														bg = pal.ActiveBG
+													}
+													return core.Style{
+														Direction:      core.Row,
+														AlignItems:     core.AlignCenter,
+														JustifyContent: core.JustifySpaceBetween,
+														Height:         core.Pt(36),
+														Padding:        core.Symmetric(0, 11),
+														CornerRadius:   9,
+														BorderCurve:    core.BorderCurveContinuous,
+														Background:     bg,
+														Cursor:         core.CursorPointer,
+														Transition:     motion.FastTransition,
+														Hover:          &core.Style{Background: pal.HoverBG},
+														Active:         motion.PressScale(),
+													}
+												},
+												Children: []core.Node{
+													core.View{
+														Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 9, FlexGrow: 1, MinWidth: core.Pt(0)},
+														Children: []core.Node{
+															core.Dynamic(func(cx *core.Scope) core.Node {
+																ic := iconForKind(iconMemo.Get())
+																if ic == nil {
+																	return core.Group{}
+																}
+																return ui.Icon(ic, 13.5, func() core.Color {
+																	pal := store.Palette()
+																	if selected.Get() == slot {
+																		return pal.Accent
+																	}
+																	return pal.TextFaint
+																})
+															}),
+															core.Text{
+																ContentFunc: func() string { return curItem().Title },
+																MaxLines:    1,
+																StyleFunc: func() core.Style {
+																	return core.Style{FontSize: 12.5, FontWeight: ui.Medium, Color: store.Palette().Text}
+																},
+															},
+															core.Show{
+																When: hasSubtitle.Get,
+																Then: func(cx *core.Scope) core.Node {
+																	return core.Text{
+																		ContentFunc: func() string { return curItem().Subtitle },
+																		MaxLines:    1,
+																		StyleFunc: func() core.Style {
+																			return core.Style{FontSize: 11, Color: store.Palette().TextFaint}
+																		},
+																	}
+																},
+															},
+														},
+													},
+													core.View{
+														Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+														Children: []core.Node{
+															core.Show{
+																When: showGroupTag.Get,
+																Then: func(cx *core.Scope) core.Node {
+																	return core.Text{
+																		ContentFunc: func() string { return curItem().Group },
+																		StyleFunc: func() core.Style {
+																			return core.Style{FontSize: 10, Color: store.Palette().TextFaint}
+																		},
+																	}
+																},
+															},
+															core.Show{
+																When: hasSwatches.Get,
+																Then: func(cx *core.Scope) core.Node {
+																	dots := make([]core.Node, 5)
+																	for di := 0; di < 5; di++ {
+																		di := di
+																		dots[di] = core.View{
+																			StyleFunc: func() core.Style {
+																				pal := store.Palette()
+																				sw := curItem().Swatches
+																				var bg core.Color
+																				if di < len(sw) {
+																					bg = sw[di]
+																				}
+																				return core.Style{
+																					Width:        core.Pt(10),
+																					Height:       core.Pt(10),
+																					CornerRadius: 3,
+																					Background:   bg,
+																					BorderWidth:  1,
+																					BorderColor:  pal.Hairline,
+																				}
+																			},
+																		}
+																	}
+																	return core.View{
+																		Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 3},
+																		Children: dots,
+																	}
+																},
+															},
+															core.Show{
+																When: hasShortcut.Get,
+																Then: func(cx *core.Scope) core.Node {
+																	return core.View{
+																		StyleFunc: func() core.Style {
+																			pal := store.Palette()
+																			return core.Style{
+																				Padding:      core.Symmetric(2, 6),
+																				CornerRadius: 5,
+																				Background:   pal.InputBG,
+																				BorderWidth:  1,
+																				BorderColor:  pal.Hairline,
+																			}
+																		},
+																		Children: []core.Node{
+																			core.Text{
+																				ContentFunc: func() string { return curItem().Shortcut },
+																				StyleFunc: func() core.Style {
+																					return core.Style{FontSize: 10, FontFamily: ui.Mono, Color: store.Palette().TextMuted}
+																				},
+																			},
+																		},
+																	}
+																},
+															},
+														},
+													},
+												},
 											},
 										},
-									})
-								}
-								return core.View{Children: rows}
-							}),
+									}
+								},
+							),
 						},
 					},
-					// Keyboard hints footer bar
+					// Keyboard hints + match count footer bar
 					core.View{
 						StyleFunc: func() core.Style {
 							p := store.Palette()
@@ -480,7 +720,16 @@ func (v View) Render(cx *core.Scope) core.Node {
 									keyHintChip(store, "Esc", "Close"),
 								},
 							},
-							ui.Text("Weft", 10.5, ui.Medium, func() core.Color { return store.Palette().TextFaint }),
+							ui.Textf(func() string {
+								res := filtered.Get()
+								if strings.TrimSpace(query.Get()) == "" {
+									return "Weft"
+								}
+								if res.Total > len(res.Items) {
+									return fmt.Sprintf("%d / %d", len(res.Items), res.Total)
+								}
+								return fmt.Sprintf("%d", res.Total)
+							}, 10.5, ui.Medium, func() core.Color { return store.Palette().TextFaint }),
 						},
 					},
 				},
@@ -540,20 +789,86 @@ func formatShortcut(s string) string {
 	return strings.Join(parts, " ")
 }
 
-func fuzzyMatch(query, target string) bool {
-	target = strings.ToLower(target)
-	if strings.Contains(target, query) {
-		return true
+// FuzzyScore evaluates how well query matches an entry's title, subtitle, and group.
+// Higher scores rank closer matches (exact > prefix > acronym/word-boundary > contiguous > scattered).
+func FuzzyScore(query, title, subtitle, group string) (int, bool) {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return 0, true
 	}
-	qi := 0
-	qr := []rune(query)
-	for _, r := range target {
-		if r == qr[qi] {
-			qi++
-			if qi == len(qr) {
-				return true
-			}
+	best := -1
+	if sc, ok := scoreField(q, title); ok {
+		// Title matches take clear precedence over subtitle or group matches.
+		best = sc + 200
+	}
+	if subtitle != "" {
+		if sc, ok := scoreField(q, subtitle); ok && sc+60 > best {
+			best = sc + 60
 		}
 	}
-	return false
+	if group != "" {
+		if sc, ok := scoreField(q, group); ok && sc > best {
+			best = sc
+		}
+	}
+	if best < 0 && (subtitle != "" || group != "") {
+		if sc, ok := scoreField(q, title+" "+subtitle+" "+group); ok {
+			best = sc - 20
+		}
+	}
+	if best < 0 {
+		return 0, false
+	}
+	return best, true
+}
+
+func scoreField(q, target string) (int, bool) {
+	if target == "" {
+		return 0, false
+	}
+	tl := strings.ToLower(target)
+	if tl == q {
+		return 1000, true
+	}
+	if strings.HasPrefix(tl, q) {
+		return 850 - min(len(tl)-len(q), 80), true
+	}
+	if idx := strings.Index(tl, q); idx >= 0 {
+		bonus := 0
+		if idx > 0 && isWordBoundary(rune(tl[idx-1])) {
+			bonus = 80
+		}
+		return 650 + bonus - min(idx*2, 100), true
+	}
+
+	// Subsequence scan with word-boundary and contiguous-run bonuses.
+	qr := []rune(q)
+	tr := []rune(tl)
+	qi := 0
+	score := 200
+	prevIdx := -2
+	for ti, r := range tr {
+		if r != qr[qi] {
+			continue
+		}
+		if ti == 0 || isWordBoundary(tr[ti-1]) {
+			score += 36
+		}
+		if ti == prevIdx+1 {
+			score += 24
+		} else if prevIdx >= 0 {
+			score -= min(ti-prevIdx-1, 12)
+		}
+		prevIdx = ti
+		qi++
+		if qi == len(qr) {
+			score -= min(len(tr)-len(qr), 60)
+			return score, true
+		}
+	}
+	return 0, false
+}
+
+func isWordBoundary(r rune) bool {
+	return unicode.IsSpace(r) || r == '-' || r == '_' || r == '/' || r == '.' || r == ':'
 }
