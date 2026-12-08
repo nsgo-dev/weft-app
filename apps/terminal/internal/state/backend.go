@@ -74,12 +74,16 @@ type RemoteSyncer interface {
 	SyncRenameSession(ctx context.Context, sessionID, label string) error
 	SyncNewWindow(ctx context.Context, sessionID, label string) (*protocol.WindowView, error)
 	SyncCloseWindow(ctx context.Context, sessionID, windowID string) error
+	SyncFocusWindow(ctx context.Context, sessionID, windowID string) error
+	SyncRenameWindow(ctx context.Context, sessionID, windowID, label string) error
 	SyncSplit(ctx context.Context, sessionID, blockID, direction string) (*protocol.BlockView, error)
 	SyncCloseBlock(ctx context.Context, sessionID, blockID string) error
+	SyncFocusBlock(ctx context.Context, sessionID, blockID string) error
+	SyncSwapBlocks(ctx context.Context, sessionID, firstBlockID, secondBlockID string) error
 	SyncZoomBlock(ctx context.Context, sessionID, blockID string) error
 	SyncBalance(ctx context.Context, sessionID, windowID string) error
 	SyncFloatBlock(ctx context.Context, sessionID, blockID string) (*protocol.LayerView, error)
-	SyncNewFloating(ctx context.Context, sessionID string) (*protocol.LayerView, error)
+	SyncNewFloating(ctx context.Context, sessionID, windowID string, bounds *[4]float64) (*protocol.LayerView, error)
 	SyncCloseLayer(ctx context.Context, sessionID, layerID string) error
 	SyncMinimizeLayer(ctx context.Context, sessionID, layerID string, minimized bool) error
 	SyncListHosts(ctx context.Context) ([]protocol.HostConfig, error)

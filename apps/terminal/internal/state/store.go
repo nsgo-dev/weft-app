@@ -475,72 +475,76 @@ func (s *Store) sessionFromView(sv protocol.SessionView) *SessionState {
 		sess.Label = "Session"
 	}
 	for _, wv := range sv.Windows {
-		win := &WindowState{
-			WindowID: wv.WindowID,
-			Label:    wv.Label,
-			Unread:   wv.Unread,
-			Muted:    wv.Muted,
-		}
-		if win.Label == "" {
-			win.Label = "Tab"
-		}
-		var tiled *layout.Layer
-		var floating []*layout.Layer
-		for _, lv := range wv.Layers {
-			for _, bv := range lv.Blocks {
-				if _, exists := s.Blocks[bv.BlockID]; !exists {
-					blk := s.createBlockWithID(bv.BlockID, bv.Label)
-					if bv.Title != "" {
-						blk.Title = bv.Title
-					}
-					if bv.Pwd != "" {
-						blk.Pwd = bv.Pwd
-					}
-					if bv.Status != nil {
-						blk.Status = *bv.Status
-					}
-				}
-			}
-			l := &layout.Layer{
-				LayerID:   lv.LayerID,
-				Kind:      lv.Kind,
-				Bounds:    lv.Bounds,
-				Minimized: lv.Minimized,
-				ZIndex:    lv.ZIndex,
-				Tree:      &layout.Tree{Root: nodeFromView(lv.Layout)},
-			}
-			if lv.Kind == protocol.LayerKindFloating {
-				floating = append(floating, l)
-			} else {
-				tiled = l
-			}
-		}
-		if tiled == nil {
-			blk := s.newBlock("shell")
-			tiled = &layout.Layer{
-				LayerID: protocol.NewLayerID(),
-				Kind:    protocol.LayerKindTiled,
-				Bounds:  [4]float64{0, 0, 1, 1},
-				Tree:    layout.NewTree(blk.BlockID),
-			}
-		}
-		win.Layout = &layout.WindowLayout{
-			Tiled:          tiled,
-			Floating:       floating,
-			FocusedBlockID: wv.FocusedBlockID,
-			ZoomedBlockID:  wv.ZoomedBlockID,
-		}
-		if win.Layout.FocusedBlockID == "" && tiled.Tree != nil {
-			if order := tiled.Tree.BlockOrder(); len(order) > 0 {
-				win.Layout.FocusedBlockID = order[0]
-			}
-		}
-		sess.Windows = append(sess.Windows, win)
+		sess.Windows = append(sess.Windows, s.windowFromView(wv))
 	}
 	if sess.ActiveWindowID == "" && len(sess.Windows) > 0 {
 		sess.ActiveWindowID = sess.Windows[0].WindowID
 	}
 	return sess
+}
+
+func (s *Store) windowFromView(wv protocol.WindowView) *WindowState {
+	win := &WindowState{
+		WindowID: wv.WindowID,
+		Label:    wv.Label,
+		Unread:   wv.Unread,
+		Muted:    wv.Muted,
+	}
+	if win.Label == "" {
+		win.Label = "Tab"
+	}
+	var tiled *layout.Layer
+	var floating []*layout.Layer
+	for _, lv := range wv.Layers {
+		for _, bv := range lv.Blocks {
+			if _, exists := s.Blocks[bv.BlockID]; !exists {
+				blk := s.createBlockWithID(bv.BlockID, bv.Label)
+				if bv.Title != "" {
+					blk.Title = bv.Title
+				}
+				if bv.Pwd != "" {
+					blk.Pwd = bv.Pwd
+				}
+				if bv.Status != nil {
+					blk.Status = *bv.Status
+				}
+			}
+		}
+		l := &layout.Layer{
+			LayerID:   lv.LayerID,
+			Kind:      lv.Kind,
+			Bounds:    lv.Bounds,
+			Minimized: lv.Minimized,
+			ZIndex:    lv.ZIndex,
+			Tree:      &layout.Tree{Root: nodeFromView(lv.Layout)},
+		}
+		if lv.Kind == protocol.LayerKindFloating {
+			floating = append(floating, l)
+		} else {
+			tiled = l
+		}
+	}
+	if tiled == nil {
+		blk := s.newBlock("shell")
+		tiled = &layout.Layer{
+			LayerID: protocol.NewLayerID(),
+			Kind:    protocol.LayerKindTiled,
+			Bounds:  [4]float64{0, 0, 1, 1},
+			Tree:    layout.NewTree(blk.BlockID),
+		}
+	}
+	win.Layout = &layout.WindowLayout{
+		Tiled:          tiled,
+		Floating:       floating,
+		FocusedBlockID: wv.FocusedBlockID,
+		ZoomedBlockID:  wv.ZoomedBlockID,
+	}
+	if win.Layout.FocusedBlockID == "" && tiled.Tree != nil {
+		if order := tiled.Tree.BlockOrder(); len(order) > 0 {
+			win.Layout.FocusedBlockID = order[0]
+		}
+	}
+	return win
 }
 
 func nodeFromView(v *protocol.LayoutNodeView) *layout.Node {
@@ -1021,6 +1025,26 @@ func (s *Store) CreateSession(label string) *SessionState {
 	if strings.TrimSpace(label) == "" {
 		label = fmt.Sprintf("Session %d", s.sessionSeq)
 	}
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		sv, err := rs.SyncCreateSession(ctx, label)
+		cancel()
+		if err != nil || sv == nil {
+			if err != nil {
+				s.Notify(err.Error())
+			}
+			return nil
+		}
+		sess := s.sessionFromView(*sv)
+		s.Sessions = append(s.Sessions, sess)
+		s.ActiveSessionID.Set(sess.SessionID)
+		if w := s.ActiveWindow(); w != nil && w.Layout != nil {
+			s.recordFocus(w.Layout.FocusedBlockID)
+			s.focusBlockRef(w.Layout.FocusedBlockID)
+		}
+		s.bump()
+		return sess
+	}
 	blk := s.newBlock("zsh")
 	winID := protocol.NewWindowID()
 	s.tabSeq++
@@ -1039,9 +1063,6 @@ func (s *Store) CreateSession(label string) *SessionState {
 	s.ActiveSessionID.Set(sess.SessionID)
 	s.recordFocus(blk.BlockID)
 	s.bump()
-	if rs, ok := s.backend.(RemoteSyncer); ok {
-		go func() { _, _ = rs.SyncCreateSession(context.Background(), label) }()
-	}
 	return sess
 }
 
@@ -1074,6 +1095,9 @@ func (s *Store) SelectWindow(sessionID, windowID string) {
 					s.focusBlockRef(w.Layout.FocusedBlockID)
 				}
 				s.bump()
+				if rs, ok := s.backend.(RemoteSyncer); ok {
+					go func() { _ = rs.SyncFocusWindow(context.Background(), sessionID, windowID) }()
+				}
 				return
 			}
 		}
@@ -1092,6 +1116,10 @@ func (s *Store) FocusBlock(blockID string) {
 				s.recordFocus(blockID)
 				s.focusBlockRef(blockID)
 				s.bump()
+				if rs, ok := s.backend.(RemoteSyncer); ok {
+					sid := sess.SessionID
+					go func() { _ = rs.SyncFocusBlock(context.Background(), sid, blockID) }()
+				}
 				return
 			}
 		}

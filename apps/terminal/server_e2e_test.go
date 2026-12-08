@@ -125,4 +125,59 @@ func TestGUIConnectedToLivePersistentServerE2E(t *testing.T) {
 	if !strings.Contains(guiText, "NSGO_GUI_SERVER_E2E_OK") {
 		t.Fatalf("expected GUI MirrorConn terminal to display echoed marker, got %q", guiText)
 	}
+
+	assertLiveBlockEcho := func(label, marker string) {
+		t.Helper()
+		blk := store.ActiveBlock()
+		if blk == nil || blk.Terminal == nil {
+			t.Fatalf("%s: expected live non-nil Terminal backed by server PTY, got blk=%+v", label, blk)
+		}
+		a.Find("id:terminal-active")
+		if err := cli.TerminalWrite(ctx, store.ActiveSessionID.Get(), blk.BlockID, []byte("echo "+marker+"\r")); err != nil {
+			t.Fatalf("%s: TerminalWrite(%s): %v", label, blk.BlockID, err)
+		}
+		dl := time.Now().Add(4 * time.Second)
+		for time.Now().Before(dl) {
+			if strings.Contains(blk.Terminal.Text(), marker) {
+				return
+			}
+			time.Sleep(60 * time.Millisecond)
+		}
+		t.Fatalf("%s: expected %q in GUI MirrorConn output, got %q", label, marker, blk.Terminal.Text())
+	}
+
+	// 1. Click New Tab (+) -> must create real server window + live PTY (never "No open panes")
+	a.Press("id:toolbar-new-tab")
+	assertLiveBlockEcho("new-tab", "WEFT_TAB2_LIVE_OK")
+
+	// 2. Split Right -> must create real server block + live PTY
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.split", map[string]any{"direction": "right"})
+	})
+	assertLiveBlockEcho("split-right", "WEFT_SPLIT_LIVE_OK")
+
+	// 3. New Floating Pane -> must create real server floating layer + live PTY
+	scopeRun(a, store, func() {
+		store.Dispatch("pane.new_floating", nil)
+	})
+	assertLiveBlockEcho("floating-pane", "WEFT_FLOAT_LIVE_OK")
+
+	// 4. Layout preset 2x2-grid -> all 4 tiled panes must have live server PTYs
+	scopeRun(a, store, func() {
+		store.Dispatch("layout.preset", map[string]any{"preset": "2x2-grid"})
+	})
+	order := store.ActiveWindow().Layout.Tiled.Tree.BlockOrder()
+	if len(order) != 4 {
+		t.Fatalf("2x2-grid: expected 4 panes, got %d", len(order))
+	}
+	for i, bid := range order {
+		b := store.Blocks[bid]
+		if b == nil || b.Terminal == nil {
+			t.Fatalf("2x2-grid pane %d (%s): expected live Terminal, got %+v", i, bid, b)
+		}
+	}
+
+	// 5. New Session -> must create real server session + live PTY
+	a.Press("id:sidebar-new-session")
+	assertLiveBlockEcho("new-session", "WEFT_SESSION2_LIVE_OK")
 }
