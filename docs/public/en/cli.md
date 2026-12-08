@@ -10,26 +10,29 @@ The `weft` CLI controls local and remote Weft servers over the JSON-RPC control 
 | Flag | Environment | Description |
 | --- | --- | --- |
 | `--socket <path>` | `WEFT_SOCKET` | Connect to a specific Unix domain socket |
-| `-S, --server <uri>` | `WEFT_SERVER` | Connect to a named host or URI (`unix://`, `tcp://`, `ws://`, `wss://`, `ssh://`) |
+| `-S, --server <uri>` | `WEFT_SERVER` / `WEFT_HOST` | Connect to a saved host label or URI (`unix://`, `tcp://`, `ws://`, `wss://`, `ssh://`) |
 | `--token <secret>` | `WEFT_TOKEN` | Bearer token for authenticated remote servers |
-| `--session <id\|name>` | `WEFT_SESSION` | Target session ID or name |
-| `--window <id>` | `WEFT_WINDOW` | Target window (tab) ID |
-| `-b, --block <id>` | `WEFT_BLOCK` | Target block (pane) ID |
-| `--config <path>` | `WEFT_CONFIG` | Path to `init.lua` configuration file |
+| `-C, --client <id\|label>` | — | Target client ID or label |
+| `-s, --session <id\|name>` | `WEFT_SESSION` | Target session ID, label, or 1-based index |
+| `-w, --window <id\|name>` | `WEFT_WINDOW` | Target window (tab) ID, label, or 1-based index |
+| `-b, --block <id\|name>` | `WEFT_BLOCK` | Target block (pane) ID, label, or 1-based index |
 | `--json` | — | Emit machine-readable JSON output |
-| `--timeout <dur>` | — | RPC request timeout (e.g. `10s`) |
+| `--autostart` / `--no-autostart` | — | Auto-start local daemon when connecting to a local Unix socket (default: true) |
+| `--timeout <dur>` | — | RPC request timeout (default: `10s`) |
+| `--color <mode>` | `NO_COLOR` | Color output: `auto`, `always`, or `never` |
+| `-v, --verbose` | — | Enable verbose diagnostic output |
 
 ## Workspace & Execution
 
 ### `weft new`
-Create a new session (or window inside an existing session) and optionally run an initial command.
+Create a new session (alias of `weft session new`) and optionally run an initial command.
 
 ```bash
 weft new --name backend --cwd ~/api -- go run ./cmd/server
 ```
 
-### `weft ls`
-List active sessions, windows, blocks, working directories, titles, and OSC 7501 program statuses.
+### `weft ls` (alias `list`)
+List active sessions, window/block counts, labels, and status summaries.
 
 ```bash
 weft ls
@@ -37,44 +40,48 @@ weft ls --json
 ```
 
 ### `weft run`
-Execute a command in a new or existing block. Pass `--wait` to block until the command finishes and return its exit status.
+Run a command in a new window/block. Pass `--wait` to wait until the process exits and report its exit code.
 
 ```bash
-weft run --block blk_01j9 --wait -- go test -race ./...
+weft run --wait --dir ~/project --label tests -- go test -race ./...
 ```
 
 ### `weft split`
-Split the focused or target block into a binary split tree node (`--split=right|left|up|down`, `--ratio`, `--cwd`, `--float`).
+Split the focused or target block into a binary split tree node (`--split=right|left|above|below|up|down|auto`, `--ratio`, `--dir`/`--cwd`, `--float`).
 
 ```bash
 weft split --split=right --ratio 0.45 --cwd ~/project
 ```
 
 ### `weft do`
-Dispatch a named built-in or Lua-defined action directly on the server or focused client.
+Perform a named server, client (`-C`), or Lua action, or evaluate an inline sandboxed Lua snippet via `--lua`.
 
 ```bash
-weft do toggle_zoom
-weft do undo_close
+weft do pane.zoom          # alias: toggle_zoom
+weft do pane.undo_close    # alias: undo_close
+weft do client.tab.new
+weft do pane.swap_next
+weft do weft.terminal.clear
+weft do --lua "weft.client.queue('pane.split', { direction = 'right' })"
 ```
 
 ### `weft send`
-Write raw or UTF-8 text into a block's PTY input stream. Add `--enter` to append a carriage return.
+Write text or bracketed paste (`--paste`) input to a terminal block. Reads stdin if no text is provided. Add `--newline` or `--enter` to submit.
 
 ```bash
-weft send blk_01j9 "git status" --enter
+weft send -b blk_01j9 --enter "git status"
 ```
 
 ### `weft send-key`
-Send structured keyboard events (including modifiers, function keys, and Kitty keyboard protocol encodings) to a block.
+Send one or more named keys (`ctrl+c`, `enter`, `escape`, `up`, `ctrl+a`, etc.) to a terminal block.
 
 ```bash
-weft send-key blk_01j9 ctrl+c
-weft send-key blk_01j9 escape
+weft send-key -b blk_01j9 ctrl+c
+weft send-key -b blk_01j9 escape
 ```
 
 ### `weft capture`
-Capture the visible screen or scrollback buffer of a block as plain text, ANSI, or JSON lines.
+Capture the visible screen or scrollback buffer of a block (`--format text|plain|ansi|html|vt|json`, `--ansi`, `--scrollback`, `--lines`, `--trim`).
 
 ```bash
 weft capture blk_01j9 --lines 120
@@ -82,15 +89,15 @@ weft capture blk_01j9 --scrollback --ansi
 ```
 
 ### `weft kill`
-Terminate a block, window, or entire session cleanly (with optional `--force` / `--signal`).
+Destroy one or more sessions by ID, label, or 1-based index. (To close a single pane or tab, use `weft block close` or `weft window close`.)
 
 ```bash
-weft kill blk_01j9
-weft kill --session dev
+weft kill dev
+weft kill --session api-refactor
 ```
 
 ### `weft open`
-Open a URL, local file path, or remote resource through the attached client's native OS handler.
+Open one or more URLs or file paths via a connected Weft client (or directly on the local machine with `--local`).
 
 ```bash
 weft open https://localhost:5173
@@ -100,26 +107,28 @@ weft open ./coverage.html
 ## File Transfer & Tunnels
 
 ### `weft cp`
-Copy files or directories between the local machine and a remote Weft server over the framed binary stream—no separate `scp` or `sftp` channel required.
+Copy files or directories (`-r`) between the local machine and a remote Weft server over the framed binary stream. Remote paths use `HOST:PATH`.
 
 ```bash
-weft cp ssh://ops@prod:/var/log/app.log ./app.log
-weft cp ./build.tar.gz ssh://ops@prod:/tmp/
+weft cp prod:/var/log/app.log ./app.log
+weft cp -r ./dist prod:/tmp/dist
 ```
 
-### `weft forward`
-Create and manage local or remote TCP/Unix port forwards multiplexed through the active Weft connection.
+### `weft forward` (alias `fwd`)
+Forward local (`-L`) or remote (`-R`) TCP/Unix ports over the active Weft connection. Runs in the foreground until interrupted (`Ctrl+C`).
 
 ```bash
-weft forward 8080:127.0.0.1:8080
-weft forward ls
-weft forward rm fwd_01
+# Local forward: localhost:8080 -> remote 127.0.0.1:8080
+weft forward -L 8080:127.0.0.1:8080
+
+# Remote forward: remote:9000 -> local 127.0.0.1:3000
+weft forward -R 9000:127.0.0.1:3000
 ```
 
 ## Layout & Navigation
 
 ### `weft focus`
-Move focus to a specific block ID, direction (`left`, `right`, `up`, `down`), or step through focus history (`--back`, `--forward`).
+Focus a specific block or window, move focus in a direction (`left`, `right`, `up`, `down`, `next`, `prev`), or step back in focus history (`--back`).
 
 ```bash
 weft focus left
@@ -128,120 +137,167 @@ weft focus --back
 ```
 
 ### `weft zoom`
-Toggle zoom on the active or specified block so it temporarily fills the entire window viewport.
+Toggle or explicitly enable/disable zoom (`--on`, `--off`, `--toggle`) on the active or specified block.
 
 ```bash
 weft zoom
-weft zoom --block blk_01j9 --state on
+weft zoom blk_01j9 --on
 ```
 
 ### `weft move`
-Move a block to another position in the binary split tree, another window, or convert between tiled and floating layers.
+Move a block beside another block (`--beside TARGET --split=right|left|above|below`), to another window (`--target-window`), or convert it to a floating layer (`--float`).
 
 ```bash
-weft move blk_01j9 --to right
+weft move blk_01j9 --beside blk_01ja --split=right
 weft move blk_01j9 --float
 ```
 
 ### `weft swap`
-Swap the positions of two blocks in the split tree without restarting their processes.
+Swap the layout positions of two blocks in the split tree without restarting their processes.
 
 ```bash
 weft swap blk_01j9 blk_01ja
 ```
 
 ### `weft resize`
-Adjust split ratios along a direction (`left`, `right`, `up`, `down`) or set an explicit floating geometry.
+Resize a pane along a direction (`left`, `right`, `up`, `down`) using `--amount` (percentage points, default `5`), `--delta`, or an explicit `--ratio` (`0.1`–`0.9`).
 
 ```bash
-weft resize right --amount 8
-weft resize --block blk_01j9 --ratio 0.6
+weft resize --direction right --amount 8
+weft resize -b blk_01j9 --direction right --ratio 0.6
 ```
 
 ## Resource Management
 
 ### `weft session`
-Inspect, rename, attach, detach, or clean up sessions (`ls`, `new`, `rename`, `kill`, `attach`, `undo-close`).
+Manage sessions (`new`, `ls`/`list`, `inspect`, `rename`, `move`, `kill`, `undo-close`).
 
 ```bash
+weft session inspect dev --json
 weft session rename dev api-refactor
 weft session undo-close
 ```
 
 ### `weft window`
-Manage window tabs inside a session (`ls`, `new`, `rename`, `focus`, `kill`, `next`, `prev`).
+Manage window tabs inside a session (`new`, `ls`/`list`, `inspect`, `focus`, `move`, `rename`, `close`/`kill`).
 
 ```bash
 weft window new --name logs
+weft window focus --next
 weft window rename win_02 tests
 ```
 
 ### `weft block`
-Low-level block inspection and lifecycle commands (`ls`, `info`, `title`, `cwd`, `status`, `clear`, `kill`).
+Low-level block inspection and lifecycle commands (`new`, `ls`/`list`, `inspect`/`info`, `focus`, `types`, `send`, `send-key`, `capture`, `zoom`, `move`, `swap`, `stream`, `call`, `rename`, `close`/`kill`).
 
 ```bash
-weft block info blk_01j9 --json
+weft block ls --json
+weft block inspect blk_01j9 --json
+weft block call blk_01j9 weft.terminal.clear
 ```
 
 ### `weft client`
-List connected GUI/CLI clients, inspect viewport dimensions, or dispatch client-side UI actions (`ls`, `info`, `focus`, `notify`).
+Manage connected GUI/CLI clients (`ls`/`list`, `inspect`/`info`, `rename`). To trigger client-side UI actions, use `weft do -C <client> <action>`.
 
 ```bash
 weft client ls --json
+weft client rename cli_01 macbook-pro
 ```
 
-## Events, Waiting & Raw Protocol
+## Automation, Agents & Events
 
-### `weft events`
-Stream real-time server pub/sub events as NDJSON—covering layout updates, block lifecycle, OSC 7501 program status, OSC 7577 resume records, and notifications.
+### `weft status`
+Report explicit OSC 7501 program/agent status (`working`, `blocked`, `done`, `error`, `idle`, `clear`) to the current terminal block. Uses server RPC when `WEFT_SOCKET` and `WEFT_BLOCK` are present; otherwise writes OSC 7501 (or pass `--osc` to always emit OSC 7501 to stdout).
 
 ```bash
-weft events --filter program_status,notification --json
+weft status working "Running test suite" --agent claude --progress 60
+weft status blocked "Approve migration?" --agent codex
+weft status done "Build complete"
+weft status clear
+```
+
+### `weft agent`
+Inspect supported AI coding agents, list live active agents across all sessions, or manage native hooks (`list`/`ls`, `status`, `hooks print|install|uninstall|status|doctor`).
+
+```bash
+weft agent list
+weft agent status --json
+weft agent hooks print claude
+weft agent hooks install all
+weft agent hooks status
+weft agent hooks doctor all
+weft agent hooks uninstall gemini
+```
+
+### `weft events`
+Stream real-time server pub/sub events as NDJSON (`--json`)—covering block status transitions (`block.status_changed`), resume records (`block.resume_recorded`), notifications (`block.notification`), CWD/title updates, and layout changes.
+
+```bash
+weft events --type block.status_changed --json
+weft events --type block.status_changed,block.notification --json
 ```
 
 ### `weft wait`
-Block until a condition is met: a block exits, reaches an OSC 7501 status (`done`, `blocked`, `error`, `idle`), or matches an output pattern.
+Wait until a target block exits, a window/session closes, or a block reaches a target program status (`--status done,blocked,error,idle`).
 
 ```bash
 weft wait blk_01j9 --status done,blocked --timeout 5m
 ```
 
 ### `weft api`
-Invoke any raw JSON-RPC 2.0 method exposed by `pkg/server` directly from the shell.
+Inspect and invoke raw JSON-RPC 2.0 methods exposed by `pkg/server` (`list`/`ls`, `describe`, `call`).
 
 ```bash
+weft api list --json
+weft api describe session.list
+weft api call session.list
 weft api session.list '{}'
-weft api block.split '{"direction":"right"}'
 ```
 
 ### `weft actions`
-List every registered built-in and Lua-defined action along with its description and parameter schema.
+List server, Lua config, block, and client (`-C`) actions with their descriptions and parameter schemas.
 
 ```bash
 weft actions --json
 ```
 
-## Daemon, Config & Environment
+## Daemon, Pairing, Config & Utilities
 
 ### `weft server`
-Manage the persistent Weft daemon (`start`, `stop`, `restart`, `run`, `status`, `logs`).
+Manage the persistent Weft daemon (`run`, `start`, `status`, `logs`, `stop [--if-idle]`, `stdio`, `pair`).
 
 ```bash
 weft server start
 weft server status --json
-weft server stop
+weft server logs -n 100
+weft server stop --if-idle
+```
+
+### `weft pair`
+Pair mobile and remote devices via QR code and 6-digit verification (`open`, `status`, `confirm`, `reject`, `close`, `ls`/`list`, `remove`/`rm`). Also accessible as `weft server pair`.
+
+```bash
+weft pair open --ttl 5m
+weft pair status
+weft pair confirm
+weft pair ls
+weft pair remove <device-id>
 ```
 
 ### `weft config`
-Initialize, inspect, reload, or validate `~/.config/weft/init.lua` (`init`, `path`, `validate`, `reload`, `get`).
+Initialize, inspect, validate, or reload `~/.config/weft/init.lua` (`init`, `get`, `check`/`validate`, `reload`, `path`).
 
 ```bash
-weft config validate
+weft config init
+weft config path
+weft config get
+weft config get dark_theme
+weft config check
 weft config reload
 ```
 
 ### `weft keymap`
-Display active key bindings, chord prefixes, and exclusive modes resolved from Lua config.
+Display active keybindings, modes, config path, generation, and SHA-256 hash resolved from `init.lua`.
 
 ```bash
 weft keymap
@@ -249,43 +305,44 @@ weft keymap --mode repeat
 ```
 
 ### `weft hosts`
-List, add, test, or remove saved remote hosts (SSH, TCP, WebSocket) for quick attachment.
+Manage saved remote host shortcuts (`ls`/`list`, `add`, `remove`/`rm`).
 
 ```bash
 weft hosts ls
 weft hosts add prod ssh://ops@10.0.4.12
+weft hosts remove prod
 ```
 
 ### `weft whoami`
-Print the current Weft context injected into child PTYs (`WEFT_SESSION`, `WEFT_WINDOW`, `WEFT_BLOCK`, `WEFT_SOCKET`, `WEFT_SERVER`, and server identity).
+Display caller identity, server endpoint, PID, version, and active session/window/block context.
 
 ```bash
 weft whoami --json
 ```
 
 ### `weft terminfo`
-Print or install the `weft` terminfo definition (`show`, `install`).
+Inspect or install the terminal info definition (`show`, `install`).
 
 ```bash
 weft terminfo install
 ```
 
 ### `weft completion`
-Generate shell completion scripts for `bash`, `zsh`, `fish`, or `powershell`.
+Generate shell completion scripts for `bash`, `zsh`, or `fish`.
 
 ```bash
 weft completion zsh > "${fpath[1]}/_weft"
 ```
 
 ### `weft skill`
-Install, inspect, or remove the Weft AI Agent skill guide (`setup`, `remove`, `show`) so coding agents can operate Weft autonomously.
+Display, install, or remove the built-in AI coding agent guide (`show`, `setup`, `remove`).
 
 ```bash
 weft skill setup
 ```
 
 ### `weft version`
-Print the Weft CLI version, protocol revision, Go runtime version, and target OS/architecture.
+Print CLI version, commit, build timestamp, API revision (`weft.v1`), and Go runtime version.
 
 ```bash
 weft version --json

@@ -3,7 +3,7 @@ title: Quick Start
 description: Install Weft, start the persistent server daemon, launch the native GUI app, and create your first multiplexed session.
 ---
 
-Get Weft running on macOS, Linux, Windows, or Web/WASM in a few minutes.
+Get Weft running on macOS, Linux, Windows, iOS, Android, or Web/WASM in a few minutes.
 
 ## Prerequisites
 
@@ -47,22 +47,22 @@ weft server status
 Use `--socket /path/to/weft.sock` or set `WEFT_SOCKET` when running isolated development or test servers so you never collide with your live personal sessions.
 :::
 
-### Exposing TCP or WebSocket (Remote & Browser Access)
+### Exposing WebSocket or Connecting over SSH
 
-To allow remote desktop, mobile, or Web/WASM clients to attach directly:
+To allow mobile (`iOS` / `Android`) or Web/WASM clients to attach over WebSocket (the desktop GUI embeds a WebSocket listener on port **`7502`** by default):
 
 ```bash
-# Start a headless server listening on Unix socket + WebSocket
+# Start a headless server listening on Unix socket + WebSocket (default port 7502)
 weft server run \
   --socket ~/.local/share/weft/server.sock \
-  --ws 127.0.0.1:7500
+  --ws 0.0.0.0:7502
 ```
 
-For remote machines over SSH, you do not even need to open a port—Weft can tunnel automatically via `weft --server ssh://user@hostname` (or `WEFT_SERVER=ssh://user@hostname`).
+On desktop, you can also attach to remote Linux/macOS hosts over SSH without exposing extra ports—`weft --server ssh://user@hostname` (or `WEFT_SERVER=ssh://user@hostname`) bridges traffic through your local OpenSSH client via `ssh -T user@hostname weft server stdio`.
 
 ## Create Your First Session
 
-Use the CLI to create a session, split a pane, and run a command:
+Use the CLI to create a session, split a pane, and inspect active workspaces:
 
 ```bash
 # Create a new session rooted in your current project
@@ -71,13 +71,13 @@ weft new --name dev --cwd .
 # Split the active pane to the right
 weft split --split=right
 
-# List all sessions, windows, and blocks
+# List all sessions
 weft ls
 ```
 
 ## Launch the Native GUI App
 
-Launch the NSGo native application from `apps/terminal`. It automatically discovers and attaches to your running `weft server`:
+Launch the NSGo native application from `apps/terminal`. On desktop, it starts or attaches to your local Weft server and listens on WebSocket port `7502` for mobile QR pairing:
 
 ### macOS, Linux, and Windows
 
@@ -107,25 +107,30 @@ go tool nsgo build --target ios ./apps/terminal
 go tool nsgo build --target android ./apps/terminal
 ```
 
-## Shell Integration & Completions
+Pair your phone via **Settings → Devices** (or the toolbar **Pair** button) on desktop, or by running `weft pair open`. See [Mobile & QR Pairing](mobile/).
 
-Enable shell completions and install the `weft` terminfo entry for full color and keyboard protocol fidelity:
+## Shell Integration & Agent Hooks
+
+Enable shell completions, install terminfo, and optionally install native status hooks for Claude Code, Codex, and Gemini CLI:
 
 ```bash
-# Install weft terminfo entry
+# Install terminfo entry
 weft terminfo install
 
 # Enable shell completions (bash, zsh, or fish)
 source <(weft completion zsh)
+
+# Optional: install native AI coding agent status hooks
+weft agent hooks install all
 ```
 
-## Configure Your Keymaps
+## Configure Your Keymaps & Settings
 
-Create `~/.config/weft/init.lua` (or point `WEFT_CONFIG` to a custom file) to set your Ghostty theme, font, and tmux-style prefix chords, then verify it:
+Create `~/.config/weft/init.lua` (or point `WEFT_CONFIG` to a custom file) to configure Ghostty themes, font, and prefix chords, then validate it:
 
 ```bash
 weft config init
-weft config validate
+weft config check
 ```
 
-See the [Lua Configuration](config/) guide for full details on `weft.bind`, `weft.mode`, and `weft.call`.
+See [Lua Configuration](config/) for `weft.setting`, `weft.bind`, `weft.mode`, and `weft.action`.

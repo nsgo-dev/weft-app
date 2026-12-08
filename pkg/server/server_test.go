@@ -640,3 +640,98 @@ func TestTerminalBlockRealPTYAgentAndOSCDetection(t *testing.T) {
 		return err == nil && st != nil && st.State == protocol.ProgramStateDone && st.Message == "All tests green"
 	})
 }
+
+func TestServerModesSearchClipboardAndSessionRestore(t *testing.T) {
+	stateDir := t.TempDir()
+	sockDir, err := os.MkdirTemp("", "weft-snap-*")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "s.sock")
+
+	srv1, err := New(Options{
+		SocketPath:      sock,
+		StateDir:        stateDir,
+		ConfigPath:      filepath.Join(stateDir, "init.lua"),
+		RestoreSessions: true,
+	})
+	if err != nil {
+		t.Fatalf("New srv1: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := srv1.Start(ctx); err != nil {
+		t.Fatalf("Start srv1: %v", err)
+	}
+
+	c1, err := client.Dial(ctx, "unix://"+sock, client.DialOptions{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("dial srv1: %v", err)
+	}
+	boot, err := c1.Bootstrap(ctx, client.BootstrapParams{
+		CreateIfMissing: true,
+		Label:           "Work",
+		Command:         []string{"/bin/sh"},
+	})
+	if err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	sessID := boot.Session.SessionID
+	blkID := boot.Session.Windows[0].FocusedBlockID
+
+	// Test OSC 52 clipboard write + weft.terminal.clipboard_read + weft.terminal.search + modes.
+	// Base64("weft-clip-ok") = "d2VmdC1jbGlwLW9r"
+	if err := c1.TerminalWrite(ctx, sessID, blkID, []byte(`printf '\033]52;c;d2VmdC1jbGlwLW9r\007\033[?2004hWEFT_SEARCH_Needle_42\n'`+"\n")); err != nil {
+		t.Fatalf("TerminalWrite: %v", err)
+	}
+	waitUntil(t, 5*time.Second, "OSC 52 clipboard populated", func() bool {
+		raw, err := c1.RawCall(ctx, "weft.terminal.clipboard_read", sessID, map[string]any{"block_id": blkID})
+		return err == nil && strings.Contains(string(raw), "weft-clip-ok")
+	})
+	waitUntil(t, 5*time.Second, "bracketed paste mode reported by weft.terminal.modes", func() bool {
+		m, err := c1.TerminalModes(ctx, sessID, blkID)
+		return err == nil && m != nil && m.BracketedPaste
+	})
+	rawSearch, err := c1.RawCall(ctx, "weft.terminal.search", sessID, map[string]any{
+		"block_id":       blkID,
+		"query":          `Needle_\d+`,
+		"regex":          true,
+		"case_sensitive": true,
+	})
+	if err != nil || !strings.Contains(string(rawSearch), "WEFT_SEARCH_Needle_42") {
+		t.Fatalf("weft.terminal.search regex failed: raw=%s err=%v", string(rawSearch), err)
+	}
+
+	// Test expanded weft do canonical action (`client.tab.new`).
+	if _, err := c1.ClientAction(ctx, sessID, "client.tab.new", map[string]any{"label": "Logs"}); err != nil {
+		t.Fatalf("client.tab.new via ClientAction: %v", err)
+	}
+	_ = c1.Close()
+	_ = srv1.Shutdown(ctx)
+
+	// Start srv2 against the same stateDir with RestoreSessions=true and verify sessions/tabs restored.
+	srv2, err := New(Options{
+		SocketPath:      sock,
+		StateDir:        stateDir,
+		ConfigPath:      filepath.Join(stateDir, "init.lua"),
+		RestoreSessions: true,
+	})
+	if err != nil {
+		t.Fatalf("New srv2: %v", err)
+	}
+	if err := srv2.Start(ctx); err != nil {
+		t.Fatalf("Start srv2: %v", err)
+	}
+	t.Cleanup(func() { _ = srv2.Shutdown(context.Background()) })
+
+	c2, err := client.Dial(ctx, "unix://"+sock, client.DialOptions{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("dial srv2: %v", err)
+	}
+	defer c2.Close()
+	views, err := c2.AttachAll(ctx)
+	if err != nil || len(views) != 1 || views[0].Label != "Work" || len(views[0].Windows) != 2 {
+		t.Fatalf("expected restored Work session with 2 windows, got %+v err=%v", views, err)
+	}
+}

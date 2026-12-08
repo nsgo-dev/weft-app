@@ -189,4 +189,30 @@ func TestInstallHooksIdempotent(t *testing.T) {
 	if _, err := os.Stat(geminiPath); !os.IsNotExist(err) {
 		t.Fatal("dry-run must not write file")
 	}
+
+	// InspectHooks & UninstallHooks preserve custom user hooks and settings.
+	if st := InspectHooks(KindClaude, InstallOptions{Path: claudePath}); !st.Installed || !st.ConfigExists {
+		t.Fatalf("expected claude hooks installed, got %+v", st)
+	}
+	if !strings.Contains(res1.Preview, "permission_prompt|elicitation_dialog") {
+		t.Fatalf("expected claude Notification matcher in hook config:\n%s", res1.Preview)
+	}
+	uRes, err := UninstallHooks(KindClaude, InstallOptions{Path: claudePath})
+	if err != nil || !uRes.Changed {
+		t.Fatalf("UninstallHooks claude: res=%+v err=%v", uRes, err)
+	}
+	if !strings.Contains(uRes.Preview, "echo hi") || strings.Contains(uRes.Preview, "weft status") {
+		t.Fatalf("uninstall should keep user hook and remove weft hooks:\n%s", uRes.Preview)
+	}
+	if st := InspectHooks(KindClaude, InstallOptions{Path: claudePath}); st.Installed {
+		t.Fatalf("expected claude hooks uninstalled, got %+v", st)
+	}
+
+	cuRes, err := UninstallHooks(KindCodex, InstallOptions{Path: codexPath})
+	if err != nil || !cuRes.Changed {
+		t.Fatalf("UninstallHooks codex: res=%+v err=%v", cuRes, err)
+	}
+	if !strings.Contains(cuRes.Preview, `model = "o3"`) || strings.Contains(cuRes.Preview, "notify") {
+		t.Fatalf("codex uninstall should preserve model setting and remove weft notify:\n%s", cuRes.Preview)
+	}
 }

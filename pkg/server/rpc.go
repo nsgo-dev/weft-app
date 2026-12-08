@@ -89,9 +89,9 @@ func (s *Server) dispatchRPC(ctx context.Context, cc *clientConn, msg *protocol.
 		s.mu.RUnlock()
 		return list, nil
 	case client.MethodSessionCreate:
-		return s.rpcSessionCreate(params)
+		return s.rpcSessionCreate(params, cc)
 	case client.MethodSessionDestroy:
-		if err := s.destroySession(sessID); err != nil {
+		if err := s.destroySession(sessID, clientIDOf(cc)); err != nil {
 			return nil, err
 		}
 		return map[string]any{"destroyed": sessID}, nil
@@ -203,6 +203,7 @@ func (s *Server) dispatchRPC(ctx context.Context, cc *clientConn, msg *protocol.
 		client.MethodTerminalProcess, "weft.terminal.process",
 		client.MethodTerminalProgramStatus, "weft.terminal.program_status",
 		client.MethodTerminalResumeRecords, "weft.terminal.program_resume_records",
+		"weft.terminal.search",
 		"weft.terminal.clipboard_read",
 		"weft.terminal.list_dir",
 		"weft.terminal.download_begin",
@@ -382,7 +383,7 @@ func (s *Server) rpcBootstrap(cc *clientConn, sessID string, params map[string]a
 			Command: stringSliceArg(params, "command"),
 			Dir:     stringArg(params, "dir"),
 			Env:     stringMapArg(params, "env"),
-		}, stringArg(params, "label"))
+		}, stringArg(params, "label"), clientIDOf(cc))
 		if err != nil {
 			return nil, err
 		}
@@ -414,7 +415,7 @@ func (s *Server) rpcBootstrap(cc *clientConn, sessID string, params map[string]a
 	}, nil
 }
 
-func (s *Server) rpcSessionCreate(params map[string]any) (*protocol.SessionView, error) {
+func (s *Server) rpcSessionCreate(params map[string]any, cc *clientConn) (*protocol.SessionView, error) {
 	return s.createSession(blockSpawnSpec{
 		Creator: stringArg(params, "creator"),
 		HostID:  stringArg(params, "host_id"),
@@ -423,7 +424,7 @@ func (s *Server) rpcSessionCreate(params map[string]any) (*protocol.SessionView,
 		Env:     stringMapArg(params, "env"),
 		Cols:    intArg(params, "cols"),
 		Rows:    intArg(params, "rows"),
-	}, stringArg(params, "label"))
+	}, stringArg(params, "label"), clientIDOf(cc))
 }
 
 func (s *Server) rpcSessionView(sessID string, cc *clientConn) (*protocol.SessionView, error) {
@@ -516,7 +517,7 @@ func (s *Server) rpcSessionRename(sessID, label string, cc *clientConn) (*protoc
 	v := s.sessionViewLocked(sess)
 	s.mu.Unlock()
 
-	s.publishEvent(protocol.Event{Type: "session.updated", SessionID: sess.id})
+	s.publishEvent(protocol.Event{Type: "session.updated", SessionID: sess.id, OriginClientID: clientIDOf(cc)})
 	return &v, nil
 }
 
@@ -677,10 +678,11 @@ func (s *Server) rpcWindowNew(sessID string, params map[string]any, cc *clientCo
 	s.mu.Unlock()
 
 	s.publishEvent(protocol.Event{
-		Type:      "window.created",
-		SessionID: sid,
-		WindowID:  winID,
-		BlockID:   blk.id,
+		Type:           "window.created",
+		SessionID:      sid,
+		WindowID:       winID,
+		BlockID:        blk.id,
+		OriginClientID: clientIDOf(cc),
 	})
 	return &wv, nil
 }
@@ -747,9 +749,10 @@ func (s *Server) rpcWindowClose(sessID, winID string, cc *clientConn) (any, erro
 	}
 
 	s.publishEvent(protocol.Event{
-		Type:      "window.closed",
-		SessionID: sid,
-		WindowID:  closedID,
+		Type:           "window.closed",
+		SessionID:      sid,
+		WindowID:       closedID,
+		OriginClientID: clientIDOf(cc),
 	})
 	return map[string]any{"closed": closedID}, nil
 }
@@ -774,7 +777,7 @@ func (s *Server) rpcWindowFocus(sessID, winID string, cc *clientConn) (*protocol
 	v := s.sessionViewLocked(sess)
 	s.mu.Unlock()
 
-	s.publishEvent(protocol.Event{Type: "window.focused", SessionID: sess.id, WindowID: w.id})
+	s.publishEvent(protocol.Event{Type: "window.focused", SessionID: sess.id, WindowID: w.id, OriginClientID: clientIDOf(cc)})
 	return &v, nil
 }
 
@@ -1009,10 +1012,11 @@ func (s *Server) rpcSplitNew(sessID string, params map[string]any, cc *clientCon
 	s.mu.Unlock()
 
 	s.publishEvent(protocol.Event{
-		Type:      "block.created",
-		SessionID: sid,
-		WindowID:  wid,
-		BlockID:   newBlk.id,
+		Type:           "block.created",
+		SessionID:      sid,
+		WindowID:       wid,
+		BlockID:        newBlk.id,
+		OriginClientID: clientIDOf(cc),
 	})
 	return &bv, nil
 }
@@ -1132,10 +1136,11 @@ func (s *Server) rpcBlockNew(sessID string, params map[string]any, cc *clientCon
 	s.mu.Unlock()
 
 	s.publishEvent(protocol.Event{
-		Type:      "block.created",
-		SessionID: sid,
-		WindowID:  wid,
-		BlockID:   blk.id,
+		Type:           "block.created",
+		SessionID:      sid,
+		WindowID:       wid,
+		BlockID:        blk.id,
+		OriginClientID: clientIDOf(cc),
 	})
 	return &bv, nil
 }
@@ -1189,10 +1194,11 @@ func (s *Server) rpcBlockClose(sessID, blockID string, cc *clientConn) (any, err
 	}
 
 	s.publishEvent(protocol.Event{
-		Type:      "block.closed",
-		SessionID: sid,
-		WindowID:  wid,
-		BlockID:   bid,
+		Type:           "block.closed",
+		SessionID:      sid,
+		WindowID:       wid,
+		BlockID:        bid,
+		OriginClientID: clientIDOf(cc),
 	})
 	return map[string]any{"closed": bid}, nil
 }
@@ -1225,10 +1231,11 @@ func (s *Server) rpcBlockFocus(sessID, blockID string, cc *clientConn) (*protoco
 	s.mu.Unlock()
 
 	s.publishEvent(protocol.Event{
-		Type:      "block.focused",
-		SessionID: sess.id,
-		WindowID:  w.id,
-		BlockID:   blk.id,
+		Type:           "block.focused",
+		SessionID:      sess.id,
+		WindowID:       w.id,
+		BlockID:        blk.id,
+		OriginClientID: clientIDOf(cc),
 	})
 	return &v, nil
 }
@@ -1885,15 +1892,21 @@ func (s *Server) handleClientAction(ctx context.Context, cc *clientConn, sessID,
 	}
 
 	switch action {
-	case "tab.create", "window.new":
+	case "session.new", "session.create":
+		return s.rpcSessionCreate(args, cc)
+	case "session.rename":
+		return s.rpcSessionRename(sessID, stringArg(args, "label", "name"), cc)
+	case "tab.create", "window.new", "client.tab.new":
 		return s.rpcWindowNew(sessID, args, cc)
-	case "tab.close", "window.close":
+	case "tab.close", "window.close", "client.tab.close":
 		return s.rpcWindowClose(sessID, stringArg(args, "window_id"), cc)
-	case "tab.next":
+	case "tab.next", "client.tab.next":
 		return s.rpcWindowFocusStep(sessID, +1, cc)
-	case "tab.prev":
+	case "tab.prev", "client.tab.prev":
 		return s.rpcWindowFocusStep(sessID, -1, cc)
-	case "tab.select":
+	case "tab.move", "window.move", "client.tab.move":
+		return s.rpcWindowMove(sessID, stringArg(args, "window_id"), intArg(args, "index"), cc)
+	case "tab.select", "client.tab.select":
 		idx := intArg(args, "index")
 		s.mu.RLock()
 		sess, err := s.resolveSessionLocked(sessID, cc)
@@ -1913,14 +1926,51 @@ func (s *Server) handleClientAction(ctx context.Context, cc *clientConn, sessID,
 		return s.rpcSplitNew(sessID, args, cc)
 	case "pane.close":
 		return s.rpcBlockClose(sessID, stringArg(args, "block_id"), cc)
-	case "pane.zoom":
+	case "pane.zoom", "toggle_zoom":
 		return s.rpcZoomBlock(sessID, stringArg(args, "block_id"), boolPtrArg(args, "force", "zoom"), cc)
 	case "pane.resize":
 		return s.rpcResizePane(sessID, args, cc)
 	case "pane.balance":
 		return s.rpcBalanceSplits(sessID, stringArg(args, "window_id"), cc)
-	case "pane.undo_close":
+	case "pane.undo_close", "undo_close":
 		return s.rpcUndoClose(sessID, cc)
+	case "pane.swap":
+		return s.rpcSwapBlocks(sessID, stringArg(args, "first_block_id", "block_a"), stringArg(args, "second_block_id", "block_b"), cc)
+	case "pane.swap_next":
+		s.mu.RLock()
+		sess, err := s.resolveSessionLocked(sessID, cc)
+		var firstID, secondID string
+		if err == nil {
+			if w, _ := s.findWindowLocked(sess, sess.activeWindowID); w != nil && w.layout != nil && w.layout.Tiled != nil && w.layout.Tiled.Tree != nil {
+				order := w.layout.Tiled.Tree.BlockOrder()
+				if len(order) >= 2 {
+					firstID = w.layout.FocusedBlockID
+					if firstID == "" {
+						firstID = order[0]
+					}
+					for i, id := range order {
+						if id == firstID {
+							secondID = order[(i+1)%len(order)]
+							break
+						}
+					}
+				}
+			}
+		}
+		s.mu.RUnlock()
+		if err != nil {
+			return nil, err
+		}
+		if firstID == "" || secondID == "" {
+			return map[string]any{"ok": false, "reason": "need at least 2 tiled panes"}, nil
+		}
+		return s.rpcSwapBlocks(sessID, firstID, secondID, cc)
+	case "pane.float":
+		return s.rpcFloatBlock(sessID, args, cc)
+	case "pane.clear", "weft.terminal.clear":
+		return s.invokeBlockMethod(ctx, cc, sessID, stringArg(args, "block_id"), "weft.terminal.clear", args)
+	case "pane.reset", "weft.terminal.reset":
+		return s.invokeBlockMethod(ctx, cc, sessID, stringArg(args, "block_id"), "weft.terminal.reset", args)
 	case "pane.focus":
 		dir := strings.ToLower(stringArg(args, "direction"))
 		switch dir {

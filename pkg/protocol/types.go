@@ -206,6 +206,7 @@ type HostConfig struct {
 	Name       string            `json:"name"`
 	Kind       string            `json:"kind,omitempty"`
 	Address    string            `json:"address,omitempty"`
+	Token      string            `json:"token,omitempty"`
 	User       string            `json:"user,omitempty"`
 	Port       int               `json:"port,omitempty"`
 	Identity   string            `json:"identity,omitempty"`
@@ -280,14 +281,15 @@ type ProcessInfo struct {
 
 // Event represents a sequenced pub/sub notification from the Weft server.
 type Event struct {
-	Seq       uint64          `json:"seq"`
-	Type      string          `json:"type"`
-	SessionID string          `json:"session_id,omitempty"`
-	WindowID  string          `json:"window_id,omitempty"`
-	BlockID   string          `json:"block_id,omitempty"`
-	ClientID  string          `json:"client_id,omitempty"`
-	Timestamp time.Time       `json:"timestamp"`
-	Data      json.RawMessage `json:"data,omitempty"`
+	Seq            uint64          `json:"seq"`
+	Type           string          `json:"type"`
+	SessionID      string          `json:"session_id,omitempty"`
+	WindowID       string          `json:"window_id,omitempty"`
+	BlockID        string          `json:"block_id,omitempty"`
+	ClientID       string          `json:"client_id,omitempty"`
+	OriginClientID string          `json:"origin_client_id,omitempty"`
+	Timestamp      time.Time       `json:"timestamp"`
+	Data           json.RawMessage `json:"data,omitempty"`
 }
 
 // MethodDoc describes an RPC method for `api list` and `api describe`.

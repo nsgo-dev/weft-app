@@ -253,7 +253,7 @@ func (s *runState) waitForBlockTarget(ctx context.Context, c *client.Client, evC
 			if ev.BlockID != "" && ev.BlockID != blkID {
 				continue
 			}
-			if len(statuses) > 0 && (ev.Type == "program.status" || ev.Type == "terminal.program_status" || ev.Type == "block.status") {
+			if len(statuses) > 0 && (ev.Type == "block.status_changed" || ev.Type == "program.status" || ev.Type == "terminal.program_status" || ev.Type == "block.status") {
 				var st protocol.ProgramStatus
 				if json.Unmarshal(ev.Data, &st) == nil && statuses[strings.ToLower(st.State)] {
 					return s.outputWaitResult(map[string]any{

@@ -11,11 +11,12 @@ Traditional terminal emulators couple the UI process to every PTY—closing the 
 
 Weft unifies both worlds in a single pure-Go architecture:
 
-- **Persistent Server Daemon (`weft server`)**: Owns every PTY, binary split tree, floating layer, scrollback buffer, and OSC state stream. Clients attach and detach without disturbing running processes.
-- **Native `libghostty-vt` Emulation via NSGo**: Full modern VT emulation (24-bit color, Kitty graphics & keyboard protocols, synchronized updates, hyperlinks, wide graphemes) with zero cgo across all targets.
-- **First-Class AI Agent Support**: Streaming parsers for **OSC 7501** program status (`idle`, `working`, `blocked`, `error`, `done`), **OSC 7577** resume records, and **OSC 9/777** notifications surface live agent state in the GUI sidebar and over `weft events`.
-- **Programmable Lua 5.1 Config**: Expressive chord keymaps (`ctrl+a>shift+\`), exclusive modal bindings (`repeat`), Ghostty color themes, and scripted JSON-RPC actions in `~/.config/weft/init.lua`.
-- **Multi-Transport Connectivity**: Attach over Unix domain sockets locally, or over TCP, WebSocket, and SSH remotely—with built-in port forwarding (`weft forward`) and file transfer (`weft cp`).
+- **Persistent Server Daemon (`weft server`)**: Owns every PTY, binary split tree, floating layer, scrollback buffer, and OSC/agent state stream. Multiple clients stay in sync simultaneously via live terminal mirroring.
+- **Native `libghostty-vt` Emulation via NSGo**: Modern VT emulation (24-bit color, Kitty graphics & keyboard protocols, synchronized updates, hyperlinks, wide graphemes) with zero cgo across all targets.
+- **8-Agent Live Status & One-Tap Approval**: Built-in zero-config detection (`pkg/agent`) for Claude Code, Codex, Gemini CLI, OpenCode, Aider, Goose, Amp, and Cursor Agent—plus native hooks, OSC 7501/7577 support, and one-tap **Approve (`y`)** / **Deny (`n`)** controls on both desktop and mobile.
+- **Built-In Terminal Productivity**: Terminal Inspector, Command Snippets (with tags and auto-run), Quick-Select, Broadcast Input, Read-Only Lock, Layout Presets, and Vim Copy Mode.
+- **Programmable Lua 5.1 Config**: Live settings (`weft.setting`), chord keymaps (`ctrl+a>|`), exclusive modal bindings (`repeat`), Ghostty themes, and custom JSON-RPC actions in `~/.config/weft/init.lua`.
+- **Multi-Transport Connectivity**: Local Unix domain sockets, TCP, WebSocket (`ws://` / `wss://` with QR pairing and per-device bearer tokens), and desktop OpenSSH stdio bridging (`ssh -T ... weft server stdio`)—with built-in port forwarding (`weft forward`) and file transfer (`weft cp`).
 
 ## Cross-Platform Support
 
@@ -23,30 +24,31 @@ Because the entire stack—server, client transports, layout engine, Lua VM, and
 
 | Platform | Binary / Client | Primary Transports |
 | --- | --- | --- |
-| **macOS** (Apple Silicon & Intel) | Native NSGo GUI + `weft` CLI & Server | Unix Socket, SSH, TCP, WebSocket |
-| **Linux** (amd64 & arm64) | Native NSGo GUI + Headless `weft server` | Unix Socket, SSH, TCP, WebSocket |
-| **Windows** (amd64 & arm64) | Native NSGo GUI + `weft` CLI & Server | Named Pipe / TCP, SSH, WebSocket |
-| **iOS** (iPhone & iPad) | Native NSGo Touch Client | SSH, WebSocket, TCP |
-| **Android** (arm64) | Native NSGo Touch Client | SSH, WebSocket, TCP |
-| **Web / WASM** | Browser NSGo Client | WebSocket |
+| **macOS** (Apple Silicon & Intel) | Native NSGo GUI + `weft` CLI & Server | Unix Socket, OpenSSH (`ssh://`), TCP, WebSocket |
+| **Linux** (amd64 & arm64) | Native NSGo GUI + Headless `weft server` | Unix Socket, OpenSSH (`ssh://`), TCP, WebSocket |
+| **Windows** (amd64 & arm64) | Native NSGo GUI + `weft` CLI & Server | Named Pipe / TCP, OpenSSH (`ssh://`), WebSocket |
+| **iOS** (iPhone & iPad) | Native NSGo Touch Client | WebSocket (`ws://` / `wss://` + QR pairing & token) |
+| **Android** (arm64) | Native NSGo Touch Client | WebSocket (`ws://` / `wss://` + QR pairing & token) |
+| **Web / WASM** | Browser NSGo Client | WebSocket (`ws://` / `wss://`) |
 
 :::tip[Single Server, Multiple Attached Screens]
-Multiple clients—such as your macOS desktop app, an iPad over SSH, and a headless CLI script—can attach to the same Weft session simultaneously. Every client receives synchronized terminal frames via `base/terminal.Mirror`.
+Multiple clients—such as your macOS desktop app, an iPhone or Android device paired over WebSocket, and a headless CLI script—can attach to the same Weft session simultaneously. Every client receives synchronized terminal frames via `base/terminal.Mirror`.
 :::
 
 ## Core Concepts
 
-Weft organizes your workspace into four clean primitives:
+Weft organizes your workspace into four primitives:
 
 1. **Session**: A named workspace container (for example, `api-refactor` or `prod-ops`) with its own working directory, environment, and window list.
 2. **Window (Tab)**: A tab inside a session holding a binary split tree of tiled blocks plus an optional layer of floating overlay blocks.
-3. **Block (Pane)**: An individual terminal surface backed by a PTY (or custom block creator) with a unique ID such as `blk_01j9`, its own `libghostty-vt` mirror state, CWD, title, and OSC 7501 status.
+3. **Block (Pane)**: An individual terminal surface backed by a PTY (or custom block creator) with a unique ID such as `blk_01j9`, its own `libghostty-vt` mirror state, CWD, title, and live program/agent status.
 4. **Client**: Any connected GUI instance, CLI invocation, or automation agent attached over the JSON-RPC control protocol and framed binary data stream.
 
 ## Next Steps
 
 - Follow the [Quick Start](quick-start/) guide to install Weft, launch the server, and open your first session.
+- Pair your phone in seconds with [Mobile & QR Pairing](mobile/).
 - Browse the [CLI Reference](cli/) for every subcommand and JSON automation flag.
-- Customize chord keymaps and themes in [Lua Configuration](config/).
-- Wire up Claude Code, Codex, or custom workflows in [AI Agent Integration](agents/).
+- Customize live settings, chord keymaps, and themes in [Lua Configuration](config/).
+- Set up 8-agent live detection and hooks in [AI Agent Integration](agents/).
 - Explore the internal protocol and mirroring design in [Architecture & Mirroring](architecture/).

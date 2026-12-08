@@ -11,6 +11,7 @@ import (
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/motion"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/theme"
+	"github.com/nsgo-dev/weft-app/pkg/agent"
 )
 
 // View renders the multi-category Weft Settings modal dialog.
@@ -23,6 +24,8 @@ func (v View) Render(cx *core.Scope) core.Node {
 	themeQuery := core.NewSignal(cx, "")
 	hostName := core.NewSignal(cx, "")
 	hostAddr := core.NewSignal(cx, "")
+	hostToken := core.NewSignal(cx, "")
+	agentRev := core.NewSignal(cx, 0)
 
 	cx.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways}, func() {
 		store.SettingsOpen.Set(false)
@@ -185,8 +188,10 @@ func (v View) Render(cx *core.Scope) core.Node {
 											return v.renderTerminal(cx)
 										case state.SettingsNotifications:
 											return v.renderNotifications(cx)
+										case state.SettingsAgents:
+											return v.renderAgents(cx, agentRev)
 										case state.SettingsHosts:
-											return v.renderHosts(cx, hostName, hostAddr)
+											return v.renderHosts(cx, hostName, hostAddr, hostToken)
 										case state.SettingsDevices:
 											return v.renderDevices(cx)
 										case state.SettingsKeybindings:
@@ -217,6 +222,7 @@ func (v View) renderNav(cx *core.Scope, isCompact func() bool) core.Node {
 		{state.SettingsThemes, lucide.Palette, func() string { return store.Strings().CatThemes }},
 		{state.SettingsTerminal, lucide.Terminal, func() string { return store.Strings().CatTerminal }},
 		{state.SettingsNotifications, lucide.Bell, func() string { return store.Strings().CatNotifications }},
+		{state.SettingsAgents, lucide.Bot, func() string { return store.Strings().CatAgents }},
 		{state.SettingsHosts, lucide.Server, func() string { return store.Strings().CatHosts }},
 		{state.SettingsDevices, lucide.Smartphone, func() string { return store.Strings().MobileTabDevices }},
 		{state.SettingsKeybindings, lucide.Keyboard, func() string { return store.Strings().CatKeybindings }},
@@ -373,9 +379,9 @@ func (v View) renderInterface(cx *core.Scope) core.Node {
 			toggleRow(store, tr.AutobalanceSplits, "setting-autobalance",
 				func() bool { return store.Settings.Get().AutobalanceSplits },
 				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.AutobalanceSplits = on }) }),
-			toggleRow(store, tr.CompactToolbar, "setting-compact-toolbar",
-				func() bool { return store.Settings.Get().CompactToolbar },
-				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.CompactToolbar = on }) }),
+			toggleRow(store, tr.TransparentBG, "setting-transparent",
+				func() bool { return store.Settings.Get().Transparent },
+				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.Transparent = on }) }),
 			toggleRow(store, tr.ShowStatusBar, "setting-status-bar",
 				func() bool { return store.Settings.Get().ShowStatusBar },
 				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.ShowStatusBar = on }) }),
@@ -573,6 +579,7 @@ func (v View) renderTerminal(cx *core.Scope) core.Node {
 				func(val string) { store.UpdateSettings(func(st *state.Settings) { st.CursorStyle = val }) },
 				[]segOpt{{"block", tr.CursorBlock}, {"bar", tr.CursorBar}, {"underline", tr.CursorUnderline}},
 			)),
+			// Note: live cursor-blink toggle on open terminals awaits https://github.com/nsgo-dev/nsgo/issues/3482
 			toggleRow(store, tr.CursorBlink, "setting-cursor-blink",
 				func() bool { return store.Settings.Get().CursorBlink },
 				func(on bool) { store.UpdateSettings(func(st *state.Settings) { st.CursorBlink = on }) }),
@@ -634,7 +641,136 @@ func (v View) renderNotifications(cx *core.Scope) core.Node {
 	}
 }
 
-func (v View) renderHosts(cx *core.Scope, nameSig, addrSig *core.Signal[string]) core.Node {
+func (v View) renderAgents(cx *core.Scope, rev *core.Signal[int]) core.Node {
+	store := v.Store
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		rev.Get()
+		p := store.Palette()
+		tr := store.Strings()
+		all := agent.All()
+
+		var rows []core.Node
+		rows = append(rows, core.View{
+			Style: core.Style{
+				Direction:      core.Row,
+				AlignItems:     core.AlignCenter,
+				JustifyContent: core.JustifySpaceBetween,
+				Margin:         core.Edges{Bottom: 4},
+			},
+			Children: []core.Node{
+				core.Text{
+					Content: "weft agent hooks install all",
+					Style:   core.Style{FontSize: 11, FontFamily: ui.Mono, Color: p.TextFaint},
+				},
+				ui.Button{
+					TestID:  "agents-install-all",
+					Text:    tr.InstallAllHooks,
+					Variant: ui.ButtonPrimary,
+					OnPress: func() {
+						for _, kind := range []agent.Kind{agent.KindClaude, agent.KindCodex, agent.KindGemini} {
+							_, _ = agent.InstallHooks(kind, agent.InstallOptions{})
+						}
+						rev.Update(func(n int) int { return n + 1 })
+						store.Notify(tr.HooksInstalled)
+					},
+				},
+			},
+		})
+
+		for _, info := range all {
+			info := info
+			st := agent.InspectHooks(info.Kind, agent.InstallOptions{})
+			badgeText := tr.ZeroConfigDetected
+			badgeCol := p.Accent
+			if info.SupportsHooks {
+				if st.Installed {
+					badgeText = tr.HooksInstalled
+					badgeCol = p.StatusDone
+				} else {
+					badgeText = tr.HooksNotInstalled
+					badgeCol = p.TextMuted
+				}
+			}
+
+			var actions []core.Node
+			actions = append(actions, core.View{
+				Style: core.Style{
+					Padding:      core.Symmetric(2, 8),
+					CornerRadius: 8,
+					Background:   theme.WithAlpha(badgeCol, 0.14),
+				},
+				Children: []core.Node{
+					core.Text{Content: badgeText, Style: core.Style{FontSize: 10.5, FontWeight: ui.Semibold, Color: badgeCol}},
+				},
+			})
+			if info.SupportsHooks {
+				if st.Installed {
+					actions = append(actions, ui.Button{
+						TestID:  "agent-uninstall-" + string(info.Kind),
+						Text:    tr.UninstallHooks,
+						Variant: ui.ButtonSecondary,
+						OnPress: func() {
+							if _, err := agent.UninstallHooks(info.Kind, agent.InstallOptions{}); err != nil {
+								store.Notify(err.Error())
+								return
+							}
+							rev.Update(func(n int) int { return n + 1 })
+							store.Notify(info.Name + ": " + tr.UninstallHooks)
+						},
+					})
+				} else {
+					actions = append(actions, ui.Button{
+						TestID:  "agent-install-" + string(info.Kind),
+						Text:    tr.InstallHooks,
+						Variant: ui.ButtonSecondary,
+						OnPress: func() {
+							if _, err := agent.InstallHooks(info.Kind, agent.InstallOptions{}); err != nil {
+								store.Notify(err.Error())
+								return
+							}
+							rev.Update(func(n int) int { return n + 1 })
+							store.Notify(info.Name + ": " + tr.HooksInstalled)
+						},
+					})
+				}
+			}
+
+			rows = append(rows, core.View{
+				TestID: "agent-row-" + string(info.Kind),
+				Style: core.Style{
+					Direction:      core.Row,
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifySpaceBetween,
+					Padding:        core.Symmetric(8, 12),
+					CornerRadius:   8,
+					Background:     p.SurfaceBG,
+					BorderWidth:    1,
+					BorderColor:    p.Hairline,
+				},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{Gap: 2, FlexGrow: 1, MinWidth: core.Pt(0)},
+						Children: []core.Node{
+							core.Text{Content: info.Name, Style: core.Style{FontSize: 12.5, FontWeight: ui.Medium, Color: p.Text}},
+							core.Text{Content: strings.Join(info.Commands, ", "), MaxLines: 1, Style: core.Style{FontSize: 11, FontFamily: ui.Mono, Color: p.TextFaint}},
+						},
+					},
+					core.View{
+						Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, FlexShrink: core.NoShrink},
+						Children: actions,
+					},
+				},
+			})
+		}
+
+		return core.View{
+			Style:    core.Style{Gap: 8},
+			Children: rows,
+		}
+	})
+}
+
+func (v View) renderHosts(cx *core.Scope, nameSig, addrSig, tokenSig *core.Signal[string]) core.Node {
 	store := v.Store
 	tr := store.Strings()
 	return core.View{
@@ -642,29 +778,42 @@ func (v View) renderHosts(cx *core.Scope, nameSig, addrSig *core.Signal[string])
 		Children: []core.Node{
 			// Add host form
 			core.View{
-				Style: core.Style{Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter},
+				Style: core.Style{Gap: 6},
 				Children: []core.Node{
-					ui.Input{
-						TestID:      "host-name-input",
-						Placeholder: tr.HostName,
-						Value:       nameSig.Get,
-						OnChange:    nameSig.Set,
-						Style:       core.Style{Width: core.Pt(120)},
-					},
-					ui.Input{
-						TestID:      "host-addr-input",
-						Placeholder: tr.HostAddress,
-						Value:       addrSig.Get,
-						OnChange:    addrSig.Set,
-						Style:       core.Style{FlexGrow: 1},
-					},
-					ui.Button{
-						TestID: "host-add-btn",
-						Text:   tr.AddHost,
-						OnPress: func() {
-							store.AddHost(nameSig.Get(), addrSig.Get())
-							nameSig.Set("")
-							addrSig.Set("")
+					core.View{
+						Style: core.Style{Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter},
+						Children: []core.Node{
+							ui.Input{
+								TestID:      "host-name-input",
+								Placeholder: tr.HostName,
+								Value:       nameSig.Get,
+								OnChange:    nameSig.Set,
+								Style:       core.Style{Width: core.Pt(110)},
+							},
+							ui.Input{
+								TestID:      "host-addr-input",
+								Placeholder: tr.HostAddress,
+								Value:       addrSig.Get,
+								OnChange:    addrSig.Set,
+								Style:       core.Style{FlexGrow: 1},
+							},
+							ui.Input{
+								TestID:      "host-token-input",
+								Placeholder: tr.TokenOptional,
+								Value:       tokenSig.Get,
+								OnChange:    tokenSig.Set,
+								Style:       core.Style{Width: core.Pt(130)},
+							},
+							ui.Button{
+								TestID: "host-add-btn",
+								Text:   tr.AddHost,
+								OnPress: func() {
+									store.AddHostWithToken(nameSig.Get(), addrSig.Get(), tokenSig.Get())
+									nameSig.Set("")
+									addrSig.Set("")
+									tokenSig.Set("")
+								},
+							},
 						},
 					},
 				},

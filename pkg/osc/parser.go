@@ -1,6 +1,7 @@
 package osc
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"math"
 	"net/url"
@@ -24,6 +25,7 @@ type Callbacks struct {
 	OnNotification func(protocol.TerminalNotification)
 	OnDir          func(dir string)
 	OnTitle        func(title string)
+	OnClipboard    func(text string)
 }
 
 type parseState uint8
@@ -182,6 +184,17 @@ func (p *Parser) dispatch(payload string) {
 		}
 	case "9":
 		p.handleOSC9(body)
+	case "52":
+		if p.cb.OnClipboard != nil {
+			if _, b64, ok := strings.Cut(body, ";"); ok {
+				b64 = strings.TrimSpace(b64)
+				if b64 != "" && b64 != "?" {
+					if decoded, err := base64.StdEncoding.DecodeString(b64); err == nil {
+						p.cb.OnClipboard(string(decoded))
+					}
+				}
+			}
+		}
 	case "777":
 		p.handleOSC777(body)
 	case "7501":

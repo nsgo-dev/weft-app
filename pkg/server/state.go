@@ -467,7 +467,14 @@ func (s *Server) spawnBlock(spec blockSpawnSpec) (*blockEntry, error) {
 
 // --- Session Creation / Destruction ---
 
-func (s *Server) createSession(spec blockSpawnSpec, sessionLabel string) (*protocol.SessionView, error) {
+func clientIDOf(cc *clientConn) string {
+	if cc == nil {
+		return ""
+	}
+	return cc.id
+}
+
+func (s *Server) createSession(spec blockSpawnSpec, sessionLabel, originClientID string) (*protocol.SessionView, error) {
 	sessID := protocol.NewSessionID()
 	winID := protocol.NewWindowID()
 	spec.SessionID = sessID
@@ -502,15 +509,16 @@ func (s *Server) createSession(spec blockSpawnSpec, sessionLabel string) (*proto
 	s.mu.Unlock()
 
 	s.publishEvent(protocol.Event{
-		Type:      "session.created",
-		SessionID: sessID,
-		WindowID:  winID,
-		BlockID:   blk.id,
+		Type:           "session.created",
+		SessionID:      sessID,
+		WindowID:       winID,
+		BlockID:        blk.id,
+		OriginClientID: originClientID,
 	})
 	return &view, nil
 }
 
-func (s *Server) destroySession(sessID string) error {
+func (s *Server) destroySession(sessID, originClientID string) error {
 	s.mu.Lock()
 	sess, ok := s.sessions[sessID]
 	if !ok {
@@ -545,8 +553,9 @@ func (s *Server) destroySession(sessID string) error {
 	}
 
 	s.publishEvent(protocol.Event{
-		Type:      "session.destroyed",
-		SessionID: sessID,
+		Type:           "session.destroyed",
+		SessionID:      sessID,
+		OriginClientID: originClientID,
 	})
 
 	if empty && exitEmpty {

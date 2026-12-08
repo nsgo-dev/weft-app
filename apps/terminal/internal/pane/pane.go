@@ -23,6 +23,7 @@ type View struct {
 	Store       *state.Store
 	BlockID     string
 	ShowHeader  bool
+	HideHeader  bool
 	IsFloating  bool
 	IsFocused   bool
 	IsZoomed    bool
@@ -168,7 +169,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 			// Optional compact pane header bar
 			core.Show{
 				When: func() bool {
-					if v.IsFloating {
+					if v.IsFloating || v.HideHeader {
 						return false
 					}
 					mode := store.Settings.Get().PaneHeaders
@@ -241,6 +242,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 							Font:                core.Font{Family: st.FontFamily, Size: core.Points(st.FontSize)},
 							Padding:             terminal.Padding{X: core.Points(st.PanePaddingX), Y: core.Points(st.PanePaddingY)},
 							PaddingColor:        padColor,
+							Transparent:         st.Transparent,
 							MinimumContrast:     st.MinimumContrast,
 							OptionAsMeta:        st.OptionAsMeta,
 							AllowClipboardRead:  st.AllowClipboardRead,
@@ -248,6 +250,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 							NoLinkHighlight:     st.NoLinkHighlight,
 							PassKeys:            store.PassKeys(),
 							RightClickAction:    rcAction,
+							KeyBarKeys:          []string{"escape", "tab", "ctrl", "alt", "ctrl+c", "left", "up", "down", "right", "|", "~", "/", "-"},
 							OnSizeChange: func(int, int) {
 								store.NotifyGridResize()
 							},
@@ -523,19 +526,58 @@ func (v View) renderHeader(cx *core.Scope, blk *state.BlockState, isFocused func
 						p := store.Palette()
 						sc := p.StatusColor(st.State)
 						label := statusLabel(store, st)
+						nodes := []core.Node{
+							core.Text{
+								Content: "·  " + label,
+								Style:   core.Style{FontSize: 10.5, FontWeight: ui.Medium, Color: sc},
+							},
+						}
+						if st.State == protocol.ProgramStateBlocked && !blk.ReadOnly {
+							tr := store.Strings()
+							nodes = append(nodes,
+								core.View{
+									TestID: "pane-approve-" + v.BlockID,
+									OnPress: func(core.PressEvent) {
+										store.SendQuickReply(v.BlockID, "y\r")
+									},
+									Style: core.Style{
+										Padding:      core.Symmetric(1, 6),
+										CornerRadius: 6,
+										Background:   theme.WithAlpha(p.StatusDone, 0.16),
+										Cursor:       core.CursorPointer,
+										Hover:        &core.Style{Background: theme.WithAlpha(p.StatusDone, 0.28)},
+									},
+									Children: []core.Node{
+										core.Text{Content: tr.Approve + " (y)", Style: core.Style{FontSize: 9.5, FontWeight: ui.Semibold, Color: p.StatusDone}},
+									},
+								},
+								core.View{
+									TestID: "pane-deny-" + v.BlockID,
+									OnPress: func(core.PressEvent) {
+										store.SendQuickReply(v.BlockID, "n\r")
+									},
+									Style: core.Style{
+										Padding:      core.Symmetric(1, 6),
+										CornerRadius: 6,
+										Background:   theme.WithAlpha(p.StatusError, 0.14),
+										Cursor:       core.CursorPointer,
+										Hover:        &core.Style{Background: theme.WithAlpha(p.StatusError, 0.26)},
+									},
+									Children: []core.Node{
+										core.Text{Content: tr.Deny + " (n)", Style: core.Style{FontSize: 9.5, FontWeight: ui.Semibold, Color: p.StatusError}},
+									},
+								},
+							)
+						}
 						return core.View{
 							TestID: "pane-status-" + st.State,
 							Style: core.Style{
 								Direction:  core.Row,
 								AlignItems: core.AlignCenter,
+								Gap:        6,
 								FlexShrink: core.NoShrink,
 							},
-							Children: []core.Node{
-								core.Text{
-									Content: "·  " + label,
-									Style:   core.Style{FontSize: 10.5, FontWeight: ui.Medium, Color: sc},
-								},
-							},
+							Children: nodes,
 						}
 					}),
 					// Read-Only Lock pill

@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/base/terminal"
@@ -16,6 +17,7 @@ import (
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/i18n"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/theme"
 	"github.com/nsgo-dev/weft-app/pkg/agent"
+	"github.com/nsgo-dev/weft-app/pkg/client"
 	"github.com/nsgo-dev/weft-app/pkg/config"
 	"github.com/nsgo-dev/weft-app/pkg/layout"
 	"github.com/nsgo-dev/weft-app/pkg/osc"
@@ -46,6 +48,7 @@ const (
 	SettingsThemes        SettingsCategory = "themes"
 	SettingsTerminal      SettingsCategory = "terminal"
 	SettingsNotifications SettingsCategory = "notifications"
+	SettingsAgents        SettingsCategory = "agents"
 	SettingsHosts         SettingsCategory = "hosts"
 	SettingsDevices       SettingsCategory = "devices"
 	SettingsKeybindings   SettingsCategory = "keybindings"
@@ -189,6 +192,15 @@ type Store struct {
 	paletteMemo       *core.Memo[theme.ChromePalette]
 	stringsMemo       *core.Memo[i18n.Strings]
 	pairCancel        context.CancelFunc
+	reconnectCancel   context.CancelFunc
+	lastRemoteAddr    string
+	lastRemoteToken   string
+	lastRemoteName    string
+	remoteSyncMu      sync.Mutex
+	remoteSyncPending bool
+	inFlightSyncs     atomic.Int32
+	syncEpoch         atomic.Uint64
+	closed            atomic.Bool
 
 	sessionSeq int
 	tabSeq     int
@@ -280,9 +292,29 @@ func NewStore(cx *core.Scope, opts Options) *Store {
 	s.initConfig()
 	s.initBackend()
 
-	// On phone/mobile viewports without an active remote server connection, land on Devices pairing hub.
+	// Route native OS notification clicks straight to the originating agent pane.
+	cx.OnNotificationPress(func(id string) {
+		if strings.HasPrefix(id, "weft-block:") {
+			blkID := strings.TrimPrefix(id, "weft-block:")
+			s.post(func() {
+				s.FocusBlock(blkID)
+				if !s.isDesktopEnv() {
+					s.MobileTab.Set("terminal")
+				}
+			})
+		}
+	})
+
+	// On phone/mobile viewports without an active remote server connection, land on Devices
+	// pairing hub; if a paired host is already saved (and not in demo/test mode), auto-reconnect.
 	if !s.isDesktopEnv() && !s.IsRemoteConnected() {
 		s.MobileTab.Set("devices")
+		if !s.opts.DemoMode && len(savedHosts) > 0 {
+			h := savedHosts[0]
+			go func() {
+				_ = s.ConnectRemote(h.Endpoint, h.Token, h.Name)
+			}()
+		}
 	}
 
 	cx.Cleanup(func() {
@@ -323,12 +355,14 @@ func (s *Store) applyConfigSnapshot(snap *config.Snapshot) {
 		s.matcher.Update(enriched)
 	}
 	st := core.Untracked(s.cx, s.Settings.Get)
+	st.ApplyLuaSettings(enriched.Settings)
 	st.ConfigPath = enriched.Path
 	st.ConfigGeneration = enriched.Generation
 	st.ConfigHash = enriched.Hash
 	st.KeyBindings = append([]config.Binding(nil), enriched.Bindings...)
 	s.Settings.Set(st)
 	s.KeymapRev.Update(func(v uint64) uint64 { return v + 1 })
+	s.bumpStatus()
 }
 
 func (s *Store) isAppleKeys() bool {
@@ -446,17 +480,87 @@ func (s *Store) useBackend(b Backend, hostID string) {
 	if old != nil {
 		_ = old.Close()
 	}
-	s.ConnectedHostID.Set(hostID)
+
+	// Treat the embedded desktop local Unix daemon as "local" in host selectors.
+	displayHostID := hostID
+	if s.opts.ServerAddr != "" && hostID == s.opts.ServerAddr && strings.HasPrefix(hostID, "unix://") {
+		displayHostID = "local"
+		s.ConnectedHostName.Set("Local")
+	}
+	s.ConnectedHostID.Set(displayHostID)
 	if b.Connected() {
 		s.ConnectionStatus.Set("connected")
 	} else {
 		s.ConnectionStatus.Set("disconnected")
 	}
+
+	if cb, ok := b.(*ClientBackend); ok {
+		cb.SetOnClientPerform(s.handleClientPerform)
+	}
 	if rs, ok := b.(RemoteSyncer); ok {
 		ch, unsub := rs.SubscribeEvents()
 		s.unsubEv = unsub
-		go s.consumeRemoteEvents(ch)
+		go s.consumeRemoteEvents(b, ch)
+		go s.loadRemoteHosts(rs)
 	}
+}
+
+func (s *Store) handleClientPerform(req client.ClientPerformRequest) (any, error) {
+	switch req.Action {
+	case "client.url.open":
+		u := strArg(req.Args, "url", "")
+		if u != "" {
+			s.post(func() { s.cx.OpenURL(u, nil) })
+		}
+		return map[string]any{"ok": true, "opened": u}, nil
+	case "client.file.open":
+		p := strArg(req.Args, "path", "")
+		if p != "" {
+			s.post(func() { s.cx.OpenFile(core.SharedFile{Path: p}, nil) })
+		}
+		return map[string]any{"ok": true, "opened": p}, nil
+	case "client.notify":
+		msg := strArg(req.Args, "message", "")
+		if msg != "" {
+			s.post(func() { s.Notify(msg) })
+		}
+		return map[string]any{"ok": true}, nil
+	default:
+		s.post(func() { s.Dispatch(req.Action, req.Args) })
+		return map[string]any{"ok": true, "dispatched": req.Action}, nil
+	}
+}
+
+func (s *Store) loadRemoteHosts(rs RemoteSyncer) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	remoteHosts, err := rs.SyncListHosts(ctx)
+	if err != nil || len(remoteHosts) == 0 {
+		return
+	}
+	s.post(func() {
+		seen := map[string]bool{}
+		merged := []protocol.HostConfig{
+			{HostID: "local", Name: "Local", Kind: "local", Address: "local"},
+		}
+		seen["local"] = true
+		for _, h := range remoteHosts {
+			if h.HostID == "" || seen[h.HostID] {
+				continue
+			}
+			seen[h.HostID] = true
+			merged = append(merged, h)
+		}
+		for _, h := range s.Hosts {
+			if h.HostID == "" || seen[h.HostID] {
+				continue
+			}
+			seen[h.HostID] = true
+			merged = append(merged, h)
+		}
+		s.Hosts = merged
+		s.bump()
+	})
 }
 
 func (s *Store) bootstrapFromRemote(rs RemoteSyncer) bool {
@@ -589,17 +693,298 @@ func nodeFromView(v *protocol.LayoutNodeView) *layout.Node {
 	}
 }
 
-func (s *Store) consumeRemoteEvents(ch <-chan protocol.Event) {
+func (s *Store) consumeRemoteEvents(owner Backend, ch <-chan protocol.Event) {
 	for ev := range ch {
 		ev := ev
 		s.post(func() {
 			s.handleRemoteEvent(ev)
 		})
 	}
+	// Event stream closed: if this backend is still active and store isn't shutting down,
+	// mark disconnected and kick off automatic exponential-backoff reconnect.
+	if s.closed.Load() {
+		return
+	}
+	s.post(func() {
+		s.mu.Lock()
+		stillActive := s.backend == owner
+		s.mu.Unlock()
+		if !stillActive || s.closed.Load() {
+			return
+		}
+		s.ConnectionStatus.Set("disconnected")
+		s.startAutoReconnect()
+	})
+}
+
+// goSync executes an async local-to-server structural RPC while holding an
+// in-flight barrier and advancing syncEpoch so no stale pre-mutation SyncAttachAll
+// snapshot can ever overwrite newer local state.
+func (s *Store) goSync(fn func()) {
+	s.syncEpoch.Add(1)
+	s.inFlightSyncs.Add(1)
+	go func() {
+		defer s.inFlightSyncs.Add(-1)
+		fn()
+	}()
+}
+
+func (s *Store) scheduleRemoteSync() {
+	s.remoteSyncMu.Lock()
+	if s.remoteSyncPending {
+		s.remoteSyncMu.Unlock()
+		return
+	}
+	s.remoteSyncPending = true
+	s.remoteSyncMu.Unlock()
+
+	time.AfterFunc(45*time.Millisecond, func() {
+		if s.inFlightSyncs.Load() > 0 {
+			s.remoteSyncMu.Lock()
+			s.remoteSyncPending = false
+			s.remoteSyncMu.Unlock()
+			s.scheduleRemoteSync()
+			return
+		}
+		s.remoteSyncMu.Lock()
+		s.remoteSyncPending = false
+		s.remoteSyncMu.Unlock()
+		if s.closed.Load() {
+			return
+		}
+		s.mu.Lock()
+		rs, ok := s.backend.(RemoteSyncer)
+		s.mu.Unlock()
+		if !ok {
+			return
+		}
+		epoch := s.syncEpoch.Load()
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		views, err := rs.SyncAttachAll(ctx)
+		cancel()
+		if err != nil {
+			return
+		}
+		// Discard snapshot if any local mutation started during AttachAll.
+		if s.inFlightSyncs.Load() > 0 || s.syncEpoch.Load() != epoch {
+			s.scheduleRemoteSync()
+			return
+		}
+		s.post(func() {
+			if s.closed.Load() || s.inFlightSyncs.Load() > 0 || s.syncEpoch.Load() != epoch {
+				return
+			}
+			s.reconcileRemoteViews(views)
+		})
+	})
+}
+
+// reconcileRemoteViews updates Sessions/Windows/Layouts to match the authoritative server
+// snapshot while reusing existing live BlockState terminals/MirrorConns in place.
+func (s *Store) reconcileRemoteViews(views []protocol.SessionView) {
+	if len(views) == 0 {
+		return
+	}
+	// Always refresh block metadata; only rebuild Session/Window layout when structure changed
+	// so self-originated GUI actions never trigger redundant layout/animation resets.
+	metaChanged := false
+	for _, sv := range views {
+		for _, wv := range sv.Windows {
+			for _, lv := range wv.Layers {
+				for _, bv := range lv.Blocks {
+					if blk := s.Blocks[bv.BlockID]; blk != nil {
+						if bv.Title != "" && blk.Title != bv.Title {
+							blk.Title = bv.Title
+							metaChanged = true
+						}
+						if bv.Pwd != "" && blk.Pwd != bv.Pwd {
+							blk.Pwd = bv.Pwd
+							metaChanged = true
+						}
+						if bv.Status != nil && (blk.Status.State != bv.Status.State || blk.Status.Message != bv.Status.Message || blk.Status.Label != bv.Status.Label) {
+							blk.Status = *bv.Status
+							metaChanged = true
+						}
+					}
+				}
+			}
+		}
+	}
+	if remoteLayoutMatches(s.Sessions, views) {
+		if metaChanged {
+			s.bumpStatus()
+		}
+		return
+	}
+
+	prevSessID := core.Untracked(s.cx, s.ActiveSessionID.Get)
+	prevSessions := make(map[string]*SessionState, len(s.Sessions))
+	prevWins := make(map[string]*WindowState)
+	for _, sess := range s.Sessions {
+		prevSessions[sess.SessionID] = sess
+		for _, w := range sess.Windows {
+			prevWins[w.WindowID] = w
+		}
+	}
+	seenBlocks := make(map[string]bool)
+	nextSessions := make([]*SessionState, 0, len(views))
+	hasPrevSess := false
+
+	for _, sv := range views {
+		fresh := s.sessionFromView(sv)
+		sess := prevSessions[sv.SessionID]
+		if sess == nil {
+			sess = fresh
+		} else {
+			sess.Label = fresh.Label
+			sess.ActiveWindowID = fresh.ActiveWindowID
+			mergedWins := make([]*WindowState, 0, len(fresh.Windows))
+			for wIdx, fw := range fresh.Windows {
+				if existingW := prevWins[fw.WindowID]; existingW != nil {
+					existingW.Label = fw.Label
+					existingW.Unread = fw.Unread
+					existingW.Muted = fw.Muted
+					if wIdx >= len(sv.Windows) || !windowLayoutMatches(existingW, sv.Windows[wIdx]) {
+						existingW.Layout = fw.Layout
+					}
+					mergedWins = append(mergedWins, existingW)
+				} else {
+					mergedWins = append(mergedWins, fw)
+				}
+			}
+			sess.Windows = mergedWins
+		}
+		if sess.SessionID == prevSessID {
+			hasPrevSess = true
+		}
+		for _, w := range sess.Windows {
+			if w.Layout == nil {
+				continue
+			}
+			for _, layer := range w.Layout.AllLayers() {
+				if layer.Tree != nil {
+					for _, bid := range layer.Tree.BlockOrder() {
+						seenBlocks[bid] = true
+					}
+				}
+			}
+		}
+		nextSessions = append(nextSessions, sess)
+	}
+
+	// Dispose blocks removed on the server.
+	for id, blk := range s.Blocks {
+		if !seenBlocks[id] {
+			if blk != nil && blk.Terminal != nil {
+				_ = blk.Terminal.Close()
+			}
+			delete(s.Blocks, id)
+		}
+	}
+
+	s.Sessions = nextSessions
+	if !hasPrevSess && len(s.Sessions) > 0 {
+		s.ActiveSessionID.Set(s.Sessions[0].SessionID)
+	}
+	s.bump()
+}
+
+func remoteLayoutMatches(cur []*SessionState, views []protocol.SessionView) bool {
+	if len(cur) != len(views) {
+		return false
+	}
+	for i, sv := range views {
+		sess := cur[i]
+		if sess == nil || sess.SessionID != sv.SessionID || sess.Label != sv.Label || len(sess.Windows) != len(sv.Windows) {
+			return false
+		}
+		if sv.ActiveWindowID != "" && sess.ActiveWindowID != sv.ActiveWindowID {
+			return false
+		}
+		for j, wv := range sv.Windows {
+			if !windowLayoutMatches(sess.Windows[j], wv) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func windowLayoutMatches(w *WindowState, wv protocol.WindowView) bool {
+	if w == nil || w.WindowID != wv.WindowID || w.Label != wv.Label || w.Layout == nil {
+		return false
+	}
+	if wv.FocusedBlockID != "" && w.Layout.FocusedBlockID != wv.FocusedBlockID {
+		return false
+	}
+	if w.Layout.ZoomedBlockID != wv.ZoomedBlockID {
+		return false
+	}
+	var tiledView *protocol.LayoutNodeView
+	floatCount := 0
+	for k := range wv.Layers {
+		if wv.Layers[k].Kind == protocol.LayerKindFloating {
+			floatCount++
+		} else {
+			tiledView = wv.Layers[k].Layout
+		}
+	}
+	if len(w.Layout.Floating) != floatCount {
+		return false
+	}
+	var curRoot *layout.Node
+	if w.Layout.Tiled != nil && w.Layout.Tiled.Tree != nil {
+		curRoot = w.Layout.Tiled.Tree.Root
+	}
+	return layoutNodeMatches(curRoot, tiledView)
+}
+
+func layoutNodeMatches(n *layout.Node, v *protocol.LayoutNodeView) bool {
+	if n == nil && v == nil {
+		return true
+	}
+	if n == nil || v == nil {
+		return false
+	}
+	if n.BlockID != v.BlockID || string(n.Axis) != v.Axis {
+		return false
+	}
+	diff := n.Ratio - v.Ratio
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff > 0.01 {
+		return false
+	}
+	return layoutNodeMatches(n.First, v.First) && layoutNodeMatches(n.Second, v.Second)
+}
+
+func (s *Store) remoteClientID() string {
+	s.mu.Lock()
+	rs, ok := s.backend.(RemoteSyncer)
+	s.mu.Unlock()
+	if !ok {
+		return ""
+	}
+	return rs.ClientID()
 }
 
 func (s *Store) handleRemoteEvent(ev protocol.Event) {
 	switch ev.Type {
+	case "session.created", "session.destroyed", "session.updated",
+		"window.created", "window.closed", "window.focused", "window.updated",
+		"block.created", "block.closed", "block.focused",
+		"layout.changed":
+		if ev.OriginClientID != "" && ev.OriginClientID == s.remoteClientID() {
+			return
+		}
+		s.scheduleRemoteSync()
+	case "config.reloaded":
+		if s.configMgr != nil {
+			if snap, err := s.configMgr.Reload(); err == nil && snap != nil {
+				s.applyConfigSnapshot(snap)
+			}
+		}
 	case "block.status_changed", "terminal.status", "block.status", "program.status":
 		if ev.BlockID == "" || len(ev.Data) == 0 {
 			return
@@ -611,7 +996,7 @@ func (s *Store) handleRemoteEvent(ev protocol.Event) {
 	case "block.title_changed", "terminal.title":
 		if blk := s.Blocks[ev.BlockID]; blk != nil {
 			var payload struct{ Title string `json:"title"` }
-			if err := json.Unmarshal(ev.Data, &payload); err == nil && payload.Title != "" {
+			if err := json.Unmarshal(ev.Data, &payload); err == nil && payload.Title != "" && blk.Title != payload.Title {
 				blk.Title = payload.Title
 				s.bumpStatus()
 			}
@@ -619,7 +1004,7 @@ func (s *Store) handleRemoteEvent(ev protocol.Event) {
 	case "block.pwd_changed", "terminal.pwd":
 		if blk := s.Blocks[ev.BlockID]; blk != nil {
 			var payload struct{ Pwd string `json:"pwd"` }
-			if err := json.Unmarshal(ev.Data, &payload); err == nil && payload.Pwd != "" {
+			if err := json.Unmarshal(ev.Data, &payload); err == nil && payload.Pwd != "" && blk.Pwd != payload.Pwd {
 				blk.Pwd = payload.Pwd
 				s.bumpStatus()
 			}
@@ -636,11 +1021,13 @@ func (s *Store) handleRemoteEvent(ev protocol.Event) {
 			} else if n.Title != "" {
 				msg = n.Title
 			}
-			if msg != "" {
+			if msg != "" && core.Untracked(s.cx, s.Settings.Get).ShowSystemNotifications {
 				s.Notify(msg)
+				s.showOSNotification(ev.BlockID, n.Title, n.Body)
 			}
 			if w := s.findWindowByBlock(ev.BlockID); w != nil && s.ActiveWindow() != w {
 				w.Unread = true
+				s.refreshBadge()
 				s.bump()
 			}
 		}
@@ -681,6 +1068,8 @@ func (s *Store) handleRemoteEvent(ev protocol.Event) {
 
 // Close releases all open terminals, config VM, and backend connections.
 func (s *Store) Close() {
+	s.closed.Store(true)
+	s.stopAutoReconnect()
 	s.CancelMobilePair()
 	if s.unsubEv != nil {
 		s.unsubEv()
@@ -995,24 +1384,85 @@ func (s *Store) UpdateBlockStatus(blockID string, st protocol.ProgramStatus) {
 	if blk == nil {
 		return
 	}
+	prevState := blk.Status.State
 	if st.UpdatedAt.IsZero() {
 		st.UpdatedAt = time.Now()
 	}
 	blk.Status = st
-	// Mark background tab unread when an agent transitions to blocked/error/done.
+	// Mark background tab unread and notify OS when an agent transitions to blocked/error/done.
 	if st.State == protocol.ProgramStateBlocked || st.State == protocol.ProgramStateError || st.State == protocol.ProgramStateDone {
 		activeWin := s.ActiveWindow()
+		inBackground := false
 		for _, sess := range s.Sessions {
 			for _, w := range sess.Windows {
 				if w.Layout != nil && w.Layout.FindLayer(blockID) != nil {
 					if !w.Muted && (activeWin == nil || activeWin.WindowID != w.WindowID) {
 						w.Unread = true
+						inBackground = true
 					}
 				}
 			}
 		}
+		if prevState != st.State && inBackground {
+			prefs := core.Untracked(s.cx, s.Settings.Get)
+			shouldNotify := prefs.ShowSystemNotifications &&
+				((st.State == protocol.ProgramStateBlocked && prefs.StatusBlocked) ||
+					(st.State == protocol.ProgramStateError && prefs.StatusError) ||
+					(st.State == protocol.ProgramStateDone && prefs.StatusDone))
+			if shouldNotify {
+				title := st.Label
+				if title == "" {
+					title = blk.Title
+				}
+				if title == "" {
+					title = "Weft"
+				}
+				body := st.Message
+				if body == "" {
+					switch st.State {
+					case protocol.ProgramStateBlocked:
+						body = s.Strings().StatusBlocked
+					case protocol.ProgramStateError:
+						body = s.Strings().StatusError
+					default:
+						body = s.Strings().StatusDone
+					}
+				}
+				s.showOSNotification(blockID, title, body)
+			}
+		}
 	}
+	s.refreshBadge()
 	s.bumpStatus()
+}
+
+func (s *Store) showOSNotification(blockID, title, body string) {
+	if s.cx == nil || s.opts.DemoMode {
+		return
+	}
+	if title == "" {
+		title = "Weft"
+	}
+	_ = s.cx.ShowNotification(core.Notification{
+		ID:    "weft-block:" + blockID,
+		Title: title,
+		Body:  body,
+	}, nil)
+}
+
+func (s *Store) refreshBadge() {
+	if s.cx == nil || s.opts.DemoMode {
+		return
+	}
+	count := 0
+	for _, sess := range s.Sessions {
+		for _, w := range sess.Windows {
+			if w.Unread && !w.Muted {
+				count++
+			}
+		}
+	}
+	s.cx.SetBadge(count)
 }
 
 // WindowStatus computes the highest-priority OSC 7501 status among all blocks in a window.
@@ -1199,6 +1649,7 @@ func (s *Store) SelectWindow(sessionID, windowID string) {
 			if w.WindowID == windowID {
 				sess.ActiveWindowID = windowID
 				w.Unread = false
+				s.refreshBadge()
 				s.ActiveSessionID.Set(sessionID)
 				if w.Layout != nil {
 					s.focusBlockRef(w.Layout.FocusedBlockID)
@@ -1369,9 +1820,9 @@ func (s *Store) CommitSplitRatio(windowID, path string, ratio float64) {
 			if w.WindowID == windowID && w.Layout != nil {
 				sid := sess.SessionID
 				bid := w.Layout.FocusedBlockID
-				go func() {
+				s.goSync(func() {
 					_ = rs.SyncSetSplitRatio(context.Background(), sid, windowID, bid, path, ratio)
-				}()
+				})
 				return
 			}
 		}
@@ -1413,8 +1864,14 @@ func (s *Store) ToggleSessionCollapsed(sessionID string) {
 
 // AddHost registers a remote host target.
 func (s *Store) AddHost(name, address string) {
+	s.AddHostWithToken(name, address, "")
+}
+
+// AddHostWithToken registers a remote host target with an optional bearer token.
+func (s *Store) AddHostWithToken(name, address, token string) {
 	name = strings.TrimSpace(name)
 	address = strings.TrimSpace(address)
+	token = strings.TrimSpace(token)
 	if address == "" {
 		return
 	}
@@ -1426,12 +1883,117 @@ func (s *Store) AddHost(name, address string) {
 		Name:    name,
 		Kind:    "remote",
 		Address: address,
+		Token:   token,
 	}
 	s.Hosts = append(s.Hosts, host)
 	s.bump()
 	if rs, ok := s.backend.(RemoteSyncer); ok {
 		go func() { _ = rs.SyncPutHost(context.Background(), host) }()
 	}
+}
+
+// SendQuickReply writes a quick approval/control reply (e.g. "y\r", "n\r", "\x1b", "\x03")
+// directly to the target pane (or active pane when blockID is empty) and informs the detector.
+func (s *Store) SendQuickReply(blockID, payload string) {
+	if blockID == "" {
+		if blk := s.ActiveBlock(); blk != nil {
+			blockID = blk.BlockID
+		}
+	}
+	blk := s.Blocks[blockID]
+	if blk == nil || blk.Terminal == nil || blk.ReadOnly {
+		return
+	}
+	blk.Terminal.Send([]byte(payload))
+	if blk.AgentDetector != nil {
+		blk.AgentDetector.FeedInput([]byte(payload))
+	}
+	s.FocusBlock(blockID)
+}
+
+func (s *Store) setLastRemoteTarget(addr, token, name string) {
+	s.mu.Lock()
+	s.lastRemoteAddr = strings.TrimSpace(addr)
+	s.lastRemoteToken = strings.TrimSpace(token)
+	s.lastRemoteName = strings.TrimSpace(name)
+	s.mu.Unlock()
+}
+
+func (s *Store) stopAutoReconnect() {
+	s.mu.Lock()
+	if s.reconnectCancel != nil {
+		s.reconnectCancel()
+		s.reconnectCancel = nil
+	}
+	s.mu.Unlock()
+}
+
+func (s *Store) startAutoReconnect() {
+	if s.opts.DemoMode || s.closed.Load() {
+		return
+	}
+	s.mu.Lock()
+	addr := s.lastRemoteAddr
+	token := s.lastRemoteToken
+	name := s.lastRemoteName
+	if addr == "" || strings.HasPrefix(addr, "unix://") {
+		s.mu.Unlock()
+		return
+	}
+	if s.reconnectCancel != nil {
+		s.reconnectCancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.reconnectCancel = cancel
+	s.mu.Unlock()
+
+	go func() {
+		delays := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second}
+		for attempt := 0; ; attempt++ {
+			wait := delays[min(attempt, len(delays)-1)]
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			if s.closed.Load() {
+				return
+			}
+			if err := s.ConnectRemote(addr, token, name); err == nil {
+				return
+			}
+		}
+	}()
+}
+
+// ReconnectNow immediately attempts to reconnect to the last remote host.
+func (s *Store) ReconnectNow() {
+	s.stopAutoReconnect()
+	s.mu.Lock()
+	addr := s.lastRemoteAddr
+	token := s.lastRemoteToken
+	name := s.lastRemoteName
+	s.mu.Unlock()
+	if addr == "" {
+		hosts := core.Untracked(s.cx, s.PairedHosts.Get)
+		if len(hosts) > 0 {
+			addr, token, name = hosts[0].Endpoint, hosts[0].Token, hosts[0].Name
+		}
+	}
+	if addr == "" {
+		return
+	}
+	go func() {
+		_ = s.ConnectRemote(addr, token, name)
+	}()
+}
+
+// HasLastRemote reports whether a remote host target is known for one-tap reconnection.
+func (s *Store) HasLastRemote() bool {
+	s.mu.Lock()
+	has := s.lastRemoteAddr != ""
+	s.mu.Unlock()
+	return has || len(core.Untracked(s.cx, s.PairedHosts.Get)) > 0
 }
 
 // RemoveHost removes a non-local host configuration.
@@ -1457,8 +2019,47 @@ func (s *Store) RemoveHost(hostID string) {
 
 // ConnectHost switches the active backend to the selected host (local or remote).
 func (s *Store) ConnectHost(hostID string) {
+	s.stopAutoReconnect()
 	if hostID == "local" {
+		s.setLastRemoteTarget("", "", "")
+		if s.opts.ServerAddr != "" {
+			s.ConnectionStatus.Set("connecting")
+			addr := s.opts.ServerAddr
+			token := s.opts.ServerToken
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				cb, err := DialClientBackend(ctx, addr, token)
+				cancel()
+				s.post(func() {
+					if err == nil {
+						s.useBackend(cb, addr)
+						s.ConnectedHostID.Set("local")
+						s.ConnectedHostName.Set("Local")
+						if !s.bootstrapFromRemote(cb) {
+							s.disposeAllBlocks()
+							s.Sessions = nil
+							s.CreateSession("Main")
+						}
+						s.Notify("Connected to Local")
+						s.bump()
+						return
+					}
+					s.disposeAllBlocks()
+					s.Sessions = nil
+					s.useBackend(NewLocalBackend(s.opts.DemoMode), "local")
+					s.ConnectedHostName.Set("Local")
+					s.CreateSession("Main")
+					s.Notify("Connected to Local")
+					s.bump()
+				})
+			}()
+			return
+		}
+		s.disposeAllBlocks()
+		s.Sessions = nil
 		s.useBackend(NewLocalBackend(s.opts.DemoMode), "local")
+		s.ConnectedHostName.Set("Local")
+		s.CreateSession("Main")
 		s.Notify("Connected to Local")
 		s.bump()
 		return
@@ -1475,10 +2076,11 @@ func (s *Store) ConnectHost(hostID string) {
 	}
 	s.ConnectionStatus.Set("connecting")
 	addr := target.Address
+	token := target.Token
 	name := target.Name
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		cb, err := DialClientBackend(ctx, addr, "")
+		cb, err := DialClientBackend(ctx, addr, token)
 		cancel()
 		s.post(func() {
 			if err != nil {
@@ -1486,7 +2088,9 @@ func (s *Store) ConnectHost(hostID string) {
 				s.Notify(fmt.Sprintf("Failed to connect to %s: %v", name, err))
 				return
 			}
+			s.setLastRemoteTarget(addr, token, name)
 			s.useBackend(cb, hostID)
+			s.ConnectedHostName.Set(name)
 			_ = s.bootstrapFromRemote(cb)
 			s.Notify("Connected to " + name)
 			s.bump()

@@ -4,9 +4,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
+
+// HookStatus describes the current installation state of Weft hooks for an agent.
+type HookStatus struct {
+	Agent         Kind   `json:"agent"`
+	Name          string `json:"name"`
+	SupportsHooks bool   `json:"supports_hooks"`
+	Path          string `json:"path,omitempty"`
+	ConfigExists  bool   `json:"config_exists"`
+	Installed     bool   `json:"installed"`
+	WeftInPath    bool   `json:"weft_in_path"`
+	WeftPath      string `json:"weft_path,omitempty"`
+	Note          string `json:"note,omitempty"`
+}
 
 // InstallOptions configures agent hook installation.
 type InstallOptions struct {
@@ -104,8 +118,8 @@ func InstallHooks(kind Kind, opts InstallOptions) (InstallResult, error) {
 }
 
 func claudeHookSpec(weftBin string) map[string][]any {
-	entry := func(cmd string) any {
-		return map[string]any{
+	entry := func(cmd string, matcher string) any {
+		m := map[string]any{
 			"hooks": []any{
 				map[string]any{
 					"type":    "command",
@@ -113,12 +127,16 @@ func claudeHookSpec(weftBin string) map[string][]any {
 				},
 			},
 		}
+		if matcher != "" {
+			m["matcher"] = matcher
+		}
+		return m
 	}
 	return map[string][]any{
-		"UserPromptSubmit": {entry(weftBin + " status working --agent claude")},
-		"PreToolUse":       {entry(weftBin + " status working --agent claude")},
-		"Notification":     {entry(weftBin + " status blocked --agent claude \"Approval needed\"")},
-		"Stop":             {entry(weftBin + " status done --agent claude")},
+		"UserPromptSubmit": {entry(weftBin+" status working --agent claude", "")},
+		"PreToolUse":       {entry(weftBin+" status working --agent claude", "")},
+		"Notification":     {entry(weftBin+" status blocked --agent claude \"Approval needed\"", "permission_prompt|elicitation_dialog")},
+		"Stop":             {entry(weftBin+" status done --agent claude", "")},
 	}
 }
 
@@ -288,4 +306,184 @@ func installCodexTOMLHook(info Info, cfgPath, weftBin string, dryRun bool) (Inst
 		return InstallResult{}, err
 	}
 	return res, nil
+}
+
+// InspectHooks reports whether Weft hooks are installed for kind and whether the
+// weft binary is reachable on PATH.
+func InspectHooks(kind Kind, opts InstallOptions) HookStatus {
+	info, ok := Lookup(string(kind))
+	if !ok {
+		return HookStatus{Agent: kind, Note: fmt.Sprintf("unknown agent %q", kind)}
+	}
+	weftBin := strings.TrimSpace(opts.WeftBin)
+	if weftBin == "" {
+		weftBin = "weft"
+	}
+	weftPath, lookErr := exec.LookPath(weftBin)
+	st := HookStatus{
+		Agent:         info.Kind,
+		Name:          info.Name,
+		SupportsHooks: info.SupportsHooks,
+		WeftInPath:    lookErr == nil,
+		WeftPath:      weftPath,
+	}
+	if !info.SupportsHooks {
+		st.Note = "Zero-config live detection built in"
+		return st
+	}
+	cfgPath := strings.TrimSpace(opts.Path)
+	if cfgPath == "" {
+		if p, err := DefaultConfigPath(info.Kind); err == nil {
+			cfgPath = p
+		}
+	}
+	st.Path = cfgPath
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return st
+	}
+	st.ConfigExists = true
+	switch info.Kind {
+	case KindClaude, KindGemini:
+		var doc map[string]any
+		if json.Unmarshal(raw, &doc) == nil {
+			if hooksMap, ok := doc["hooks"].(map[string]any); ok {
+				for _, listAny := range hooksMap {
+					if list, ok := listAny.([]any); ok {
+						for _, item := range list {
+							if isWeftHookCommand(extractHookCommand(item), string(info.Kind)) {
+								st.Installed = true
+								return st
+							}
+						}
+					}
+				}
+			}
+		}
+	case KindCodex:
+		for _, l := range strings.Split(string(raw), "\n") {
+			trim := strings.TrimSpace(l)
+			if strings.HasPrefix(trim, "notify") && strings.Contains(trim, "status") && strings.Contains(trim, "codex") {
+				st.Installed = true
+				return st
+			}
+		}
+	}
+	return st
+}
+
+// UninstallHooks removes only Weft-managed status hooks from the agent's config file,
+// preserving all other user settings and hooks untouched.
+func UninstallHooks(kind Kind, opts InstallOptions) (InstallResult, error) {
+	info, ok := Lookup(string(kind))
+	if !ok {
+		return InstallResult{}, fmt.Errorf("unknown agent %q", kind)
+	}
+	if !info.SupportsHooks {
+		return InstallResult{
+			Agent: info.Kind,
+			Name:  info.Name,
+			Note:  "Zero-config live detection has no hook file to remove.",
+		}, nil
+	}
+	cfgPath := strings.TrimSpace(opts.Path)
+	if cfgPath == "" {
+		var err error
+		cfgPath, err = DefaultConfigPath(info.Kind)
+		if err != nil {
+			return InstallResult{}, err
+		}
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return InstallResult{Agent: info.Kind, Name: info.Name, Path: cfgPath, Changed: false, DryRun: opts.DryRun, Note: "Config file not found."}, nil
+		}
+		return InstallResult{}, err
+	}
+
+	switch info.Kind {
+	case KindClaude, KindGemini:
+		doc := map[string]any{}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			return InstallResult{}, fmt.Errorf("parse %s: %w", cfgPath, err)
+		}
+		hooksMap, _ := doc["hooks"].(map[string]any)
+		changed := false
+		for eventName, listAny := range hooksMap {
+			list, ok := listAny.([]any)
+			if !ok {
+				continue
+			}
+			kept := make([]any, 0, len(list))
+			for _, item := range list {
+				if isWeftHookCommand(extractHookCommand(item), string(info.Kind)) {
+					changed = true
+					continue
+				}
+				kept = append(kept, item)
+			}
+			if len(kept) == 0 {
+				delete(hooksMap, eventName)
+			} else {
+				hooksMap[eventName] = kept
+			}
+		}
+		if len(hooksMap) == 0 {
+			delete(doc, "hooks")
+		}
+		encoded, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			return InstallResult{}, err
+		}
+		encoded = append(encoded, '\n')
+		res := InstallResult{Agent: info.Kind, Name: info.Name, Path: cfgPath, Changed: changed, DryRun: opts.DryRun, Preview: string(encoded)}
+		if !changed || opts.DryRun {
+			return res, nil
+		}
+		if err := os.WriteFile(cfgPath, encoded, 0o644); err != nil {
+			return InstallResult{}, err
+		}
+		return res, nil
+
+	case KindCodex:
+		lines := strings.Split(string(raw), "\n")
+		kept := make([]string, 0, len(lines))
+		changed := false
+		for i := 0; i < len(lines); i++ {
+			trim := strings.TrimSpace(lines[i])
+			if trim == "# Weft agent status hook" && i+1 < len(lines) {
+				nextTrim := strings.TrimSpace(lines[i+1])
+				if strings.HasPrefix(nextTrim, "notify") && strings.Contains(nextTrim, "status") && strings.Contains(nextTrim, "codex") {
+					changed = true
+					i++
+					continue
+				}
+			}
+			if strings.HasPrefix(trim, "notify") && strings.Contains(trim, "status") && strings.Contains(trim, "codex") {
+				changed = true
+				continue
+			}
+			kept = append(kept, lines[i])
+		}
+		out := strings.TrimRight(strings.Join(kept, "\n"), "\n") + "\n"
+		if strings.TrimSpace(out) == "" {
+			out = ""
+		}
+		res := InstallResult{Agent: info.Kind, Name: info.Name, Path: cfgPath, Changed: changed, DryRun: opts.DryRun, Preview: out}
+		if !changed || opts.DryRun {
+			return res, nil
+		}
+		if err := os.WriteFile(cfgPath, []byte(out), 0o644); err != nil {
+			return InstallResult{}, err
+		}
+		return res, nil
+	default:
+		return InstallResult{}, fmt.Errorf("hook uninstall unsupported for %q", info.Kind)
+	}
+}
+
+func isWeftHookCommand(cmd, agentKey string) bool {
+	low := strings.ToLower(strings.TrimSpace(cmd))
+	return strings.Contains(low, "status ") && strings.Contains(low, "--agent "+strings.ToLower(agentKey))
 }

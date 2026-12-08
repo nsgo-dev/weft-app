@@ -358,6 +358,10 @@ func (s *runState) cmdConfig(ctx context.Context, args []string) error {
 	}
 
 	switch sub {
+	case "init":
+		return s.cmdConfigInit(rest)
+	case "get":
+		return s.cmdConfigGet(rest)
 	case "check", "validate":
 		return s.cmdConfigCheck(rest)
 	case "reload":
@@ -365,8 +369,121 @@ func (s *runState) cmdConfig(ctx context.Context, args []string) error {
 	case "path":
 		return s.cmdConfigPath(rest)
 	default:
-		return errUsage("unknown config subcommand %q (expected check, reload, path)", sub)
+		return errUsage("unknown config subcommand %q (expected init, get, check, reload, path)", sub)
 	}
+}
+
+const starterInitLua = `-- Weft Lua configuration (~/.config/weft/init.lua)
+-- Validate with: weft config check
+-- Reload live:   weft config reload
+
+-- Appearance & terminal settings
+weft.setting("color_scheme", "dark")
+weft.setting("dark_theme", "GitHub Dark Default")
+weft.setting("light_theme", "GitHub Light Default")
+weft.setting("font_size", 13)
+weft.setting("cursor_style", "bar")
+weft.setting("cursor_blink", true)
+weft.setting("pane_headers", "auto")
+weft.setting("scrollback_mb", 10)
+
+-- Example custom keybindings
+-- weft.bind("ctrl+a>|", "pane.split", { direction = "right" })
+-- weft.bind("ctrl+a>-", "pane.split", { direction = "below" })
+-- weft.bind("ctrl+a>z", "pane.zoom")
+
+-- Example custom Lua action (appears in Command Palette)
+-- weft.action({
+--   name = "workspace.dev",
+--   description = "Open side-by-side editor and test runner split",
+--   run = function(ctx)
+--     weft.client.queue("pane.split", { direction = "right" })
+--   end,
+-- })
+`
+
+func (s *runState) cmdConfigInit(args []string) error {
+	var force bool
+	parsed, err := s.parseCommandFlags(args, []flagDef{
+		{name: "force", short: "f", kind: flagBool, onBool: func(v bool) { force = v }},
+	})
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("config", nil)
+		return nil
+	}
+	if len(parsed.positionals) > 1 {
+		return errUsage("config init accepts at most one PATH argument")
+	}
+	path := s.defaultConfigPath()
+	if len(parsed.positionals) == 1 {
+		path = parsed.positionals[0]
+	}
+	if _, err := os.Stat(path); err == nil && !force {
+		return fmt.Errorf("config already exists at %s (pass --force to overwrite)", path)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, []byte(starterInitLua), 0o644); err != nil {
+		return err
+	}
+	if s.global.JSON {
+		return s.writeJSON(map[string]any{"path": path, "created": true})
+	}
+	fmt.Fprintf(s.stdout, "created starter config at %s\n", path)
+	return nil
+}
+
+func (s *runState) cmdConfigGet(args []string) error {
+	var cfgPath string
+	parsed, err := s.parseCommandFlags(args, []flagDef{
+		{name: "config", kind: flagString, onString: func(v string) { cfgPath = v }},
+	})
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("config", nil)
+		return nil
+	}
+	if cfgPath == "" {
+		cfgPath = s.defaultConfigPath()
+	}
+	snap, err := config.Check(cfgPath)
+	if err != nil {
+		return err
+	}
+	if len(parsed.positionals) == 1 {
+		key := parsed.positionals[0]
+		val, ok := snap.Settings[key]
+		if !ok {
+			return fmt.Errorf("setting %q is not set in %s", key, snap.Path)
+		}
+		if s.global.JSON {
+			return s.writeJSON(map[string]any{"key": key, "value": val})
+		}
+		fmt.Fprintln(s.stdout, val)
+		return nil
+	}
+	if s.global.JSON {
+		return s.writeJSON(snap.Settings)
+	}
+	if len(snap.Settings) == 0 {
+		fmt.Fprintf(s.stdout, "No settings configured in %s.\n", snap.Path)
+		return nil
+	}
+	keys := make([]string, 0, len(snap.Settings))
+	for k := range snap.Settings {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		fmt.Fprintf(s.stdout, "%s = %v\n", k, snap.Settings[k])
+	}
+	return nil
 }
 
 func (s *runState) cmdConfigPath(args []string) error {
@@ -1076,6 +1193,8 @@ _weft() {
         'client:Manage connected clients'
         'events:Stream live server events'
         'wait:Wait until target ends/exits'
+        'status:Report explicit agent or program status'
+        'agent:Inspect coding agents or manage hooks'
         'api:Inspect and invoke RPC methods'
         'actions:List available actions'
         'server:Manage Weft server daemon'
@@ -1121,7 +1240,8 @@ _weft() {
                 api) _values 'subcommand' list ls describe call ;;
                 server) _values 'subcommand' run start status logs stop stdio pair ;;
                 pair) _values 'subcommand' open status confirm reject close ls list remove rm ;;
-                config) _values 'subcommand' check validate reload path ;;
+                agent) _values 'subcommand' list ls status hooks ;;
+                config) _values 'subcommand' init get check validate reload path ;;
                 hosts) _values 'subcommand' ls list add remove ;;
                 terminfo) _values 'subcommand' show install ;;
                 completion) _values 'shell' bash zsh fish ;;
@@ -1163,7 +1283,8 @@ func generateFishCompletion() string {
 		"api":        {"list", "ls", "describe", "call"},
 		"server":     {"run", "start", "status", "logs", "stop", "stdio", "pair"},
 		"pair":       {"open", "status", "confirm", "reject", "close", "ls", "list", "remove", "rm"},
-		"config":     {"check", "validate", "reload", "path"},
+		"agent":      {"list", "ls", "status", "hooks"},
+		"config":     {"init", "get", "check", "validate", "reload", "path"},
 		"hosts":      {"ls", "list", "add", "remove"},
 		"terminfo":   {"show", "install"},
 		"completion": {"bash", "zsh", "fish"},
@@ -1225,8 +1346,14 @@ Use the ` + "`weft`" + ` CLI to manage persistent Weft sessions, tabs (windows),
 - ` + "`weft forward -L 8080:127.0.0.1:8080`" + ` — tunnel TCP/Unix ports
 - ` + "`weft api list --json`" + ` / ` + "`weft api describe METHOD`" + ` / ` + "`weft api call METHOD k=v`" + `
 
+### AI Coding Agents & Pairing
+- ` + "`weft status <working|blocked|done|error|idle> [MSG] [--agent NAME] [--progress N]`" + ` — report live agent/program status
+- ` + "`weft agent list --json`" + ` / ` + "`weft agent status --json`" + ` — inspect supported and active coding agents
+- ` + "`weft agent hooks <print|install|uninstall|status|doctor> <claude|codex|gemini|all>`" + ` — manage native agent hooks
+- ` + "`weft pair open|status|confirm|reject|close|ls|remove`" + ` — pair mobile and remote Weft clients via QR code
+
 ### Configuration & Daemon
-- ` + "`weft config check --json`" + ` / ` + "`weft config reload`" + `
+- ` + "`weft config init`" + ` / ` + "`weft config get [KEY]`" + ` / ` + "`weft config check --json`" + ` / ` + "`weft config reload`" + `
 - ` + "`weft keymap --json`" + `
 - ` + "`weft server status --json`" + ` / ` + "`weft server logs -n 100`" + `
 `

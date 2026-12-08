@@ -838,8 +838,8 @@ func registerWeftAPI(L *lua.LState, c *evalCollector, rt *luaRuntime) {
 		return 0
 	}))
 
-	// weft.setting(key, value)
-	L.SetField(weftTbl, "setting", L.NewFunction(func(L *lua.LState) int {
+	// weft.setting(key, value) and alias weft.set(key, value)
+	setFn := L.NewFunction(func(L *lua.LState) int {
 		key := strings.TrimSpace(L.CheckString(1))
 		if key == "" {
 			L.ArgError(1, "setting key must not be empty")
@@ -848,7 +848,9 @@ func registerWeftAPI(L *lua.LState, c *evalCollector, rt *luaRuntime) {
 		val := luaToGo(L.Get(2), map[*lua.LTable]bool{})
 		c.settings[key] = val
 		return 0
-	}))
+	})
+	L.SetField(weftTbl, "setting", setFn)
+	L.SetField(weftTbl, "set", setFn)
 
 	// weft.call(method, paramsTable?)
 	L.SetField(weftTbl, "call", L.NewFunction(func(L *lua.LState) int {

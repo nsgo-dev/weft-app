@@ -314,6 +314,8 @@ func (s *Store) ConnectRemote(endpoint, token, hostName string) error {
 	}
 
 	s.post(func() {
+		s.stopAutoReconnect()
+		s.setLastRemoteTarget(endpoint, token, hostName)
 		s.useBackend(cb, endpoint)
 		s.ConnectedHostName.Set(hostName)
 		s.ConnectionStatus.Set("connected")
@@ -336,6 +338,8 @@ func (s *Store) ConnectRemote(endpoint, token, hostName string) error {
 // DisconnectRemote disconnects from the active remote Weft server and switches cleanly
 // back to the local/demo backend.
 func (s *Store) DisconnectRemote() {
+	s.stopAutoReconnect()
+	s.setLastRemoteTarget("", "", "")
 	s.CancelMobilePair()
 	s.disposeAllBlocks()
 	s.Sessions = nil

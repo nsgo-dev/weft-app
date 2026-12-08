@@ -3,7 +3,7 @@ title: 快速开始
 description: 安装 Weft、启动持久化服务端守护进程、运行原生跨平台 GUI 应用并创建你的第一个复用会话。
 ---
 
-几分钟内即可在 macOS、Linux、Windows 或 Web/WASM 上运行 Weft。
+几分钟内即可在 macOS、Linux、Windows、iOS、Android 或 Web/WASM 上运行 Weft。
 
 ## 环境要求
 
@@ -47,18 +47,18 @@ weft server status
 在开发或运行测试时，请使用 `--socket /path/to/weft.sock` 或设置 `WEFT_SOCKET` 环境变量，避免与个人日常会话冲突。
 :::
 
-### 开启 TCP 或 WebSocket（远程与浏览器访问）
+### 开启 WebSocket 或通过 SSH 远程接入
 
-如需从远程桌面、移动设备或 Web/WASM 客户端直接接入：
+如需从移动端（iOS / Android）或 Web/WASM 客户端接入（桌面端 GUI 默认在 **`7502`** 端口启动内置 WebSocket 监听）：
 
 ```bash
-# 前台运行无头服务端，同时监听 Unix Socket 与 WebSocket
+# 前台运行无头服务端，同时监听 Unix Socket 与 WebSocket（默认端口 7502）
 weft server run \
   --socket ~/.local/share/weft/server.sock \
-  --ws 127.0.0.1:7500
+  --ws 0.0.0.0:7502
 ```
 
-若通过 SSH 访问远程主机，则无需额外暴露端口——直接使用 `weft --server ssh://user@hostname`（或设置 `WEFT_SERVER=ssh://user@hostname`）即可自动建立隧道并接入。
+在桌面端访问远程 Linux/macOS 主机时无需暴露额外端口——`weft --server ssh://user@hostname`（或设置 `WEFT_SERVER=ssh://user@hostname`）会调用本机 OpenSSH 客户端通过 `ssh -T user@hostname weft server stdio` 桥接流量。
 
 ## 创建第一个会话
 
@@ -71,13 +71,13 @@ weft new --name dev --cwd .
 # 向右分屏创建一个新窗格
 weft split --split=right
 
-# 列出所有会话、窗口与窗格
+# 列出所有会话
 weft ls
 ```
 
 ## 启动原生 GUI 客户端
 
-从 `apps/terminal` 启动 NSGo 原生应用，它会自动发现并附着到正在运行的 `weft server`：
+从 `apps/terminal` 启动 NSGo 原生应用。桌面端会自动启动或附着到本地 Weft 服务端，并在 `7502` 端口开放移动端扫码配对：
 
 ### macOS、Linux 与 Windows
 
@@ -107,25 +107,30 @@ go tool nsgo build --target ios ./apps/terminal
 go tool nsgo build --target android ./apps/terminal
 ```
 
-## Shell 补全与 Terminfo
+在桌面端打开 **设置 → 设备（Settings → Devices）**（或点击工具栏 **配对** 按钮），或运行 `weft pair open` 即可扫码接入手机，详见[移动端与扫码配对](mobile/)。
 
-安装 `weft` terminfo 定义并开启 Shell 自动补全，以获得完整的颜色与键盘协议体验：
+## Shell 补全与 Agent Hook
+
+安装 terminfo、启用 Shell 自动补全，并按需安装 Claude Code / Codex / Gemini CLI 原生状态 Hook：
 
 ```bash
-# 安装 weft terminfo
+# 安装 terminfo
 weft terminfo install
 
 # 启用 Shell 补全（支持 bash / zsh / fish）
 source <(weft completion zsh)
+
+# 可选：一键安装 AI 编程 Agent 原生状态 Hook
+weft agent hooks install all
 ```
 
 ## 初始化 Lua 配置
 
-生成 `~/.config/weft/init.lua`（或通过 `WEFT_CONFIG` 指定路径）配置配色主题、字体与和弦快捷键，并执行校验：
+生成 `~/.config/weft/init.lua`（或通过 `WEFT_CONFIG` 指定路径）配置 Ghostty 配色主题、字体与和弦快捷键，并执行校验：
 
 ```bash
 weft config init
-weft config validate
+weft config check
 ```
 
-更多键位编排、独占模式与 RPC 脚本文档请参见[Lua 配置与快捷键](config/)。
+更多关于 `weft.setting`、`weft.bind`、`weft.mode` 与 `weft.action` 的说明请参见[Lua 配置与快捷键](config/)。

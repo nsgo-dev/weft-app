@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -164,6 +165,11 @@ func NewTerminalBlock(opts TerminalBlockOptions) (*TerminalBlock, error) {
 		OnTitle: func(title string) {
 			b.handleOSCTitle(title)
 			b.detector.FeedTitle(title)
+		},
+		OnClipboard: func(text string) {
+			b.mu.Lock()
+			b.clipboard = text
+			b.mu.Unlock()
 		},
 	})
 
@@ -496,6 +502,7 @@ func (b *TerminalBlock) Clear() bool {
 		return false
 	}
 	ok := b.term.ClearScreen()
+	b.term.ClearScrollback()
 	b.signalWakers()
 	return ok
 }
@@ -504,8 +511,8 @@ func (b *TerminalBlock) Reset() {
 	if b.term == nil {
 		return
 	}
-	// RIS (Full Reset) resets the VT emulator state immediately.
-	b.term.Feed([]byte("\x1bc"))
+	b.term.Reset()
+	b.term.ClearScrollback()
 	b.signalWakers()
 }
 
@@ -846,10 +853,80 @@ func (b *TerminalBlock) HandleMethod(ctx context.Context, srv *Server, clientID,
 		return protocol.ResizePayload{Cols: c, Rows: r}, nil
 
 	case "modes":
-		return protocol.TerminalModes{
+		out := protocol.TerminalModes{
 			AutoWrap:      true,
 			CursorVisible: true,
-		}, nil
+		}
+		if b.term != nil {
+			m := b.term.Modes()
+			out.AltScreen = m.AltScreen
+			out.BracketedPaste = m.BracketedPaste
+			out.ApplicationCursor = m.ApplicationCursor
+			out.ApplicationKeypad = m.ApplicationKeypad
+			out.FocusReporting = m.FocusEvents
+			if m.MouseTracking {
+				out.MouseTracking = 1
+				out.MouseSGR = true
+			}
+			out.SynchronizedOutput = m.SynchronizedOutput
+			out.KittyKeyboardFlags = m.KittyKeyboardFlags
+		}
+		return out, nil
+
+	case "search":
+		query := stringArg(params, "query", "text")
+		if query == "" {
+			return map[string]any{"matches": []map[string]any{}, "total": 0}, nil
+		}
+		useRegex := boolArg(params, "regex")
+		caseSensitive := boolArg(params, "case_sensitive")
+		limit := intArg(params, "limit")
+		if limit <= 0 || limit > 500 {
+			limit = 100
+		}
+		var re *regexp.Regexp
+		if useRegex {
+			pattern := query
+			if !caseSensitive {
+				pattern = "(?i)" + pattern
+			}
+			var err error
+			re, err = regexp.Compile(pattern)
+			if err != nil {
+				return nil, protocol.NewRPCError(protocol.ErrCodeInvalidArgument, fmt.Sprintf("invalid search regex: %v", err), nil)
+			}
+		}
+		text := ""
+		if b.term != nil {
+			text = b.term.Text()
+		}
+		needle := query
+		if !caseSensitive {
+			needle = strings.ToLower(needle)
+		}
+		lines := strings.Split(text, "\n")
+		matches := make([]map[string]any, 0)
+		total := 0
+		for i, line := range lines {
+			matched := false
+			if re != nil {
+				matched = re.MatchString(line)
+			} else if caseSensitive {
+				matched = strings.Contains(line, needle)
+			} else {
+				matched = strings.Contains(strings.ToLower(line), needle)
+			}
+			if matched {
+				total++
+				if len(matches) < limit {
+					matches = append(matches, map[string]any{
+						"line": i + 1,
+						"text": strings.TrimRight(line, "\r "),
+					})
+				}
+			}
+		}
+		return map[string]any{"matches": matches, "total": total}, nil
 
 	case "pwd":
 		return map[string]any{"pwd": b.Pwd()}, nil

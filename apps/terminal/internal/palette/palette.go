@@ -194,6 +194,9 @@ func (v View) Render(cx *core.Scope) core.Node {
 			{tr.MenuFontInc, "client.font.increase", "mod+=", nil},
 			{tr.MenuFontDec, "client.font.decrease", "mod+-", nil},
 			{tr.MenuFontReset, "client.font.reset", "mod+0", nil},
+			{"Previous Command Prompt", "client.prompt.previous", "mod+up", nil},
+			{"Next Command Prompt", "client.prompt.next", "mod+down", nil},
+			{"AI Coding Agents & Hooks…", "client.settings.agents", "", nil},
 		}
 		for i, a := range actions {
 			if q == "" && i >= maxPaletteEmptyActions {
@@ -245,6 +248,31 @@ func (v View) Render(cx *core.Scope) core.Node {
 				IconKind: iconSnippet,
 				Run:      func() { store.RunSnippet(sn, false) },
 			})
+		}
+
+		// User-defined Lua actions from init.lua
+		if mgr := store.ConfigManager(); mgr != nil {
+			if snap := mgr.Snapshot(); snap != nil && len(snap.Actions) > 0 {
+				names := make([]string, 0, len(snap.Actions))
+				for name, spec := range snap.Actions {
+					if spec.HasRunner {
+						names = append(names, name)
+					}
+				}
+				sort.Strings(names)
+				for _, name := range names {
+					name := name
+					spec := snap.Actions[name]
+					add(entry{
+						ID:       "lua-" + name,
+						Group:    "Lua",
+						Title:    name,
+						Subtitle: spec.Description,
+						IconKind: iconAction,
+						Run:      func() { store.Dispatch(name, nil) },
+					})
+				}
+			}
 		}
 
 		// Ghostty Themes (curated popular themes when empty query; ranked full search when typing)
@@ -715,9 +743,9 @@ func (v View) Render(cx *core.Scope) core.Node {
 							core.View{
 								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12},
 								Children: []core.Node{
-									keyHintChip(store, "↑↓", "Navigate"),
-									keyHintChip(store, "↵", "Select"),
-									keyHintChip(store, "Esc", "Close"),
+									keyHintChip(store, "↑↓", store.Strings().Navigate),
+									keyHintChip(store, "↵", store.Strings().Select),
+									keyHintChip(store, "Esc", store.Strings().Close),
 								},
 							},
 							ui.Textf(func() string {

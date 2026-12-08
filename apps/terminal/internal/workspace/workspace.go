@@ -927,8 +927,9 @@ func renderFloatingLayer(cx *core.Scope, store *state.Store, fl *layout.Layer, f
 	isFocused := blockID == focusedID
 
 	dragging := core.NewSignal(cx, false)
+	resizing := core.NewSignal(cx, false)
 	var startPage core.Point
-	var startX, startY float64
+	var startX, startY, startW, startH float64
 
 	return core.View{
 		TestID: "floating-layer-" + fl.LayerID,
@@ -936,18 +937,21 @@ func renderFloatingLayer(cx *core.Scope, store *state.Store, fl *layout.Layer, f
 			store.RaiseFloating(fl.LayerID)
 		},
 		OnMouseMove: func(ev core.MouseEvent) {
-			if !dragging.Get() {
+			sz := wsSize.Get()
+			if sz.Width <= 20 || sz.Height <= 20 {
 				return
 			}
-			sz := wsSize.Get()
-			if sz.Width > 20 && sz.Height > 20 {
-				dx := float64(ev.PagePosition.X-startPage.X) / float64(sz.Width)
-				dy := float64(ev.PagePosition.Y-startPage.Y) / float64(sz.Height)
+			dx := float64(ev.PagePosition.X-startPage.X) / float64(sz.Width)
+			dy := float64(ev.PagePosition.Y-startPage.Y) / float64(sz.Height)
+			if dragging.Get() {
 				store.MoveFloating(fl.LayerID, startX+dx, startY+dy)
+			} else if resizing.Get() {
+				store.ResizeFloating(fl.LayerID, startW+dx, startH+dy)
 			}
 		},
 		OnPressUp: func(core.PressEvent) {
 			dragging.Set(false)
+			resizing.Set(false)
 		},
 		StyleFunc: func() core.Style {
 			p := store.Palette()
@@ -1025,6 +1029,28 @@ func renderFloatingLayer(cx *core.Scope, store *state.Store, fl *layout.Layer, f
 				BlockID:    blockID,
 				IsFloating: true,
 				IsFocused:  isFocused,
+			},
+			// Bottom-right corner resize handle
+			core.View{
+				TestID: "float-resize-" + fl.LayerID,
+				OnPressDown: func(ev core.PressEvent) {
+					store.RaiseFloating(fl.LayerID)
+					resizing.Set(true)
+					startPage = ev.PagePosition
+					startW, startH = fl.Bounds[2], fl.Bounds[3]
+				},
+				OnPressUp: func(core.PressEvent) {
+					resizing.Set(false)
+				},
+				Style: core.Style{
+					Position: core.Absolute,
+					Right:    core.Pt(0),
+					Bottom:   core.Pt(0),
+					Width:    core.Pt(14),
+					Height:   core.Pt(14),
+					ZIndex:   5,
+					Cursor:   core.CursorGrab,
+				},
 			},
 		},
 	}
