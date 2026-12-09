@@ -3,10 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -733,5 +736,124 @@ func TestServerModesSearchClipboardAndSessionRestore(t *testing.T) {
 	views, err := c2.AttachAll(ctx)
 	if err != nil || len(views) != 1 || views[0].Label != "Work" || len(views[0].Windows) != 2 {
 		t.Fatalf("expected restored Work session with 2 windows, got %+v err=%v", views, err)
+	}
+}
+
+func TestServerPortHelperProcess(t *testing.T) {
+	if os.Getenv("WEFT_SERVER_PORT_HELPER") != "1" {
+		return
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "listen failed: %v\n", err)
+		os.Exit(2)
+	}
+	defer ln.Close()
+	fmt.Printf("\x1b]7502;pid=%d\x07HELPER_PORT=%d\n", os.Getpid(), ln.Addr().(*net.TCPAddr).Port)
+	time.Sleep(30 * time.Second)
+	os.Exit(0)
+}
+
+func TestServerPortsScopedToTerminalBlockTree(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("POSIX process-tree port scoping test")
+	}
+
+	// Unrelated listener in the test process must NEVER appear in server.ports or terminal.ports.
+	unrelatedLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("unrelated listen: %v", err)
+	}
+	defer unrelatedLn.Close()
+	unrelatedPort := unrelatedLn.Addr().(*net.TCPAddr).Port
+
+	srv := startTestServer(t, Options{
+		TCPAddr: "127.0.0.1:0",
+		WSAddr:  "127.0.0.1:0",
+	})
+	_, tcpPortStr, _ := net.SplitHostPort(srv.TCPAddr())
+	serverTCPPort, _ := strconv.Atoi(tcpPortStr)
+	_, wsPortStr, _ := net.SplitHostPort(srv.WSAddr())
+	serverWSPort, _ := strconv.Atoi(wsPortStr)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	c, err := client.Dial(ctx, "unix://"+srv.SocketPath(), client.DialOptions{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("dial server: %v", err)
+	}
+	defer c.Close()
+
+	// Block 1 runs our Go test helper binary which opens an ephemeral TCP listener.
+	boot, err := c.Bootstrap(ctx, client.BootstrapParams{
+		CreateIfMissing: true,
+		Label:           "PortsWork",
+		Command:         []string{os.Args[0], "-test.run=^TestServerPortHelperProcess$"},
+		Env:             map[string]string{"WEFT_SERVER_PORT_HELPER": "1"},
+	})
+	if err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	sessID := boot.Session.SessionID
+	blk1 := boot.Session.Windows[0].FocusedBlockID
+
+	// Block 2 runs an idle shell with no listening ports.
+	win2, err := c.NewWindow(ctx, sessID, client.NewWindowParams{
+		Label:   "IdleTab",
+		Command: []string{"/bin/sh", "-c", "sleep 30"},
+	})
+	if err != nil {
+		t.Fatalf("NewWindow: %v", err)
+	}
+	blk2 := win2.FocusedBlockID
+
+	var helperPort int
+	waitUntil(t, 6*time.Second, "helper block prints its ephemeral port", func() bool {
+		out, err := c.TerminalFormat(ctx, sessID, blk1, client.TerminalFormatParams{Format: "plain"})
+		if err != nil || out == nil {
+			return false
+		}
+		for _, line := range strings.Split(out.Content, "\n") {
+			if idx := strings.Index(line, "HELPER_PORT="); idx >= 0 {
+				rest := strings.TrimSpace(line[idx+len("HELPER_PORT="):])
+				if sp := strings.IndexAny(rest, " \t\r\n"); sp >= 0 {
+					rest = rest[:sp]
+				}
+				if p, perr := strconv.Atoi(rest); perr == nil && p > 0 {
+					helperPort = p
+					return true
+				}
+			}
+		}
+		return false
+	})
+
+	// 1. server.ports returns ONLY helperPort attributed to blk1, never server TCP/WS or unrelatedPort.
+	waitUntil(t, 5*time.Second, "server.ports discovers helperPort scoped to blk1", func() bool {
+		ports, err := c.ServerPorts(ctx, "")
+		if err != nil {
+			return false
+		}
+		for _, pt := range ports {
+			if pt.Port == unrelatedPort || pt.Port == serverTCPPort || pt.Port == serverWSPort {
+				t.Fatalf("non-terminal port %d leaked into server.ports: %+v", pt.Port, ports)
+			}
+			if pt.Port == helperPort && pt.BlockID == blk1 {
+				return len(ports) == 1
+			}
+		}
+		return false
+	})
+
+	// 2. terminal.ports on blk1 returns ONLY helperPort.
+	blk1Ports, err := c.TerminalPorts(ctx, sessID, blk1)
+	if err != nil || len(blk1Ports) != 1 || blk1Ports[0].Port != helperPort || blk1Ports[0].BlockID != blk1 {
+		t.Fatalf("expected blk1 terminal.ports=[%d], got %+v err=%v", helperPort, blk1Ports, err)
+	}
+
+	// 3. terminal.ports on idle blk2 returns empty (never leaks blk1 or host ports).
+	blk2Ports, err := c.TerminalPorts(ctx, sessID, blk2)
+	if err != nil || len(blk2Ports) != 0 {
+		t.Fatalf("expected idle blk2 terminal.ports to be empty, got %+v err=%v", blk2Ports, err)
 	}
 }

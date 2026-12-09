@@ -36,6 +36,7 @@ type Callbacks struct {
 	OnDir           func(dir string)
 	OnTitle         func(title string)
 	OnClipboard     func(text string)
+	OnShellPID      func(pid int)
 }
 
 type parseState uint8
@@ -219,8 +220,29 @@ func (p *Parser) dispatch(payload string) {
 		p.handleOSC777(body)
 	case "7501":
 		p.handleOSC7501(body)
+	case "7502":
+		p.handleOSC7502(body)
 	case "7577":
 		p.handleOSC7577(body)
+	}
+}
+
+// handleOSC7502 parses Weft shell metadata reports such as "pid=12345".
+func (p *Parser) handleOSC7502(body string) {
+	if p.cb.OnShellPID == nil {
+		return
+	}
+	for _, part := range strings.Split(body, ";") {
+		part = strings.TrimSpace(part)
+		k, v, ok := strings.Cut(part, "=")
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(k), "pid") {
+			if pid, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && pid > 0 {
+				p.cb.OnShellPID(pid)
+			}
+		}
 	}
 }
 

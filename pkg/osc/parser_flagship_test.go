@@ -49,3 +49,20 @@ func TestOSC26TerminalAgentProtocol(t *testing.T) {
 		t.Fatalf("unexpected second OSC 26 event: %+v", events[1])
 	}
 }
+
+func TestOSC7502ShellPID(t *testing.T) {
+	var pids []int
+	p := NewParser(Callbacks{
+		OnShellPID: func(pid int) {
+			pids = append(pids, pid)
+		},
+	})
+	p.Feed([]byte("\x1b]7502;pid=4242\x07"))
+	p.Feed([]byte("\x1b]7502;pid=0\x07"))
+	p.Feed([]byte("\x1b]7502;pid=-5\x07"))
+	p.Feed([]byte("\x1b]7502;pid=bad\x07"))
+	p.Feed([]byte("\x1b]7502;foo=1;pid=9876\x1b\\"))
+	if len(pids) != 2 || pids[0] != 4242 || pids[1] != 9876 {
+		t.Fatalf("expected [4242 9876], got %v", pids)
+	}
+}

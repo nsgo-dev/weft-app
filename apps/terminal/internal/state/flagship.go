@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -254,23 +255,127 @@ func (s *Store) MoveSession(fromIdx, toIdx int) {
 	s.bump()
 }
 
-// RefreshContextAsync refreshes Git branch/dirty status for the active pane and local
-// listening ports in the background without blocking the UI thread.
+// RefreshContextAsync refreshes Git branch/dirty status for the active pane and
+// listening ports owned by terminal blocks on the connected Weft host.
 func (s *Store) RefreshContextAsync() {
-	if s.opts.DemoMode || runtime.GOOS == "ios" || runtime.GOOS == "android" || runtime.GOOS == "js" {
+	if s.opts.DemoMode {
 		return
 	}
-	if blk := s.ActiveBlock(); blk != nil && blk.Pwd != "" && blk.Pwd != "~" {
-		s.refreshBlockGitAsync(blk.BlockID, blk.Pwd)
+	s.mu.Lock()
+	backend := s.backend
+	s.mu.Unlock()
+
+	if runtime.GOOS != "ios" && runtime.GOOS != "android" && runtime.GOOS != "js" {
+		if blk := s.ActiveBlock(); blk != nil && blk.Pwd != "" && blk.Pwd != "~" {
+			s.refreshBlockGitAsync(blk.BlockID, blk.Pwd)
+		}
 	}
-	go func() {
-		ports := sysinfo.ListeningPorts()
-		s.post(func() {
-			if !s.closed.Load() {
-				s.ListeningPorts.Set(ports)
+
+	if rs, ok := backend.(RemoteSyncer); ok {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			ports, err := rs.SyncServerPorts(ctx, "")
+			if err != nil {
+				return
 			}
-		})
-	}()
+			s.post(func() {
+				if s.closed.Load() {
+					return
+				}
+				s.mu.Lock()
+				same := s.backend == backend
+				s.mu.Unlock()
+				if same {
+					s.ListeningPorts.Set(ports)
+				}
+			})
+		}()
+		return
+	}
+
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" || runtime.GOOS == "js" {
+		return
+	}
+
+	// Standalone local backend: scope port discovery strictly to live local Weft PTY trees.
+	s.post(func() {
+		if s.closed.Load() {
+			return
+		}
+		rootToBlock := make(map[int]string, len(s.Blocks))
+		unresolved := make(map[string]bool)
+		for id, blk := range s.Blocks {
+			if blk == nil || blk.Exited || (blk.Flavor != "" && blk.Flavor != "terminal") {
+				continue
+			}
+			if blk.ShellPID > 0 {
+				rootToBlock[blk.ShellPID] = id
+			} else {
+				unresolved[id] = true
+			}
+		}
+		go func() {
+			if len(unresolved) > 0 {
+				if byBlock := sysinfo.BlockPIDsFromEnv(os.Getpid()); len(byBlock) > 0 {
+					var discovered map[string]int
+					for id := range unresolved {
+						if pid := byBlock[id]; pid > 0 {
+							rootToBlock[pid] = id
+							if discovered == nil {
+								discovered = make(map[string]int)
+							}
+							discovered[id] = pid
+						}
+					}
+					if len(discovered) > 0 {
+						s.post(func() {
+							for id, pid := range discovered {
+								if b := s.Blocks[id]; b != nil && b.ShellPID == 0 {
+									b.ShellPID = pid
+								}
+							}
+						})
+					}
+				}
+			}
+			ports := sysinfo.ListeningPortsForTrees(rootToBlock, 0)
+			s.post(func() {
+				if s.closed.Load() {
+					return
+				}
+				s.mu.Lock()
+				same := s.backend == backend
+				s.mu.Unlock()
+				if same {
+					s.ListeningPorts.Set(ports)
+				}
+			})
+		}()
+	})
+}
+
+// PortBrowserTarget returns the display title and URL for opening a host-discovered
+// listening port in the built-in Browser split pane.
+func (s *Store) PortBrowserTarget(port int) (title, targetURL string) {
+	host := "127.0.0.1"
+	displayHost := "localhost"
+	s.mu.Lock()
+	b := s.backend
+	s.mu.Unlock()
+	if b != nil {
+		addr := strings.TrimSpace(b.Address())
+		if strings.HasPrefix(addr, "tcp://") || strings.HasPrefix(addr, "ws://") || strings.HasPrefix(addr, "wss://") {
+			if u, err := url.Parse(addr); err == nil {
+				h := strings.TrimSpace(u.Hostname())
+				if h != "" && h != "127.0.0.1" && h != "localhost" && h != "::1" && h != "0.0.0.0" && h != "::" {
+					host = h
+					displayHost = h
+				}
+			}
+		}
+	}
+	return fmt.Sprintf("%s:%d", displayHost, port), fmt.Sprintf("http://%s:%d", host, port)
 }
 
 func (s *Store) refreshBlockGitAsync(blockID, dir string) {

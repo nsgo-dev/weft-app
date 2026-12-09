@@ -20,6 +20,7 @@ import (
 const (
 	MethodWhoAmI        = "whoami"
 	MethodServerStatus  = "server.status"
+	MethodServerPorts   = "server.ports"
 	MethodServerVersion = "server.version"
 	MethodServerStop    = "server.stop"
 	MethodConfigReload  = "config.reload"
@@ -1057,6 +1058,10 @@ func (c *Client) TerminalPwd(ctx context.Context, sessionID, blockID string) (st
 
 func (c *Client) TerminalTitle(ctx context.Context, sessionID, blockID string) (string, error) {
 	return callStringField(c, ctx, MethodTerminalTitle, sessionID, map[string]any{"block_id": blockID}, "title")
+}
+
+func (c *Client) ServerPorts(ctx context.Context, sessionID string) ([]protocol.PortInfo, error) {
+	return callSlice[protocol.PortInfo](c, ctx, MethodServerPorts, sessionID, nil, "ports")
 }
 
 func (c *Client) TerminalPorts(ctx context.Context, sessionID, blockID string) ([]protocol.PortInfo, error) {

@@ -147,7 +147,7 @@ func ensureLocalServer(sockPath, wsAddr, token string) bool {
 			Token:           token,
 			StateDir:        stateDir,
 			RestoreSessions: true,
-			Version:         "0.1.0",
+			Version:         "0.1.1",
 		})
 		if err != nil {
 			return false

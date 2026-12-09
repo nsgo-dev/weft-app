@@ -75,6 +75,7 @@ type BlockState struct {
 	DiffSource     string
 	Title          string
 	Pwd            string
+	ShellPID       int
 	GitBranch      string
 	GitDirty       bool
 	Unread         bool
@@ -509,6 +510,7 @@ func (s *Store) useBackend(b Backend, hostID string) {
 		s.ConnectedHostName.Set("Local")
 	}
 	s.ConnectedHostID.Set(displayHostID)
+	s.ListeningPorts.Set(nil)
 	if b.Connected() {
 		s.ConnectionStatus.Set("connected")
 	} else {
@@ -1360,6 +1362,16 @@ func (s *Store) createBlockWithID(blockID, label string) *BlockState {
 				if b := s.Blocks[blockID]; b != nil && title != "" && b.Title != title {
 					b.Title = title
 					s.bumpStatus()
+				}
+			})
+		},
+		OnShellPID: func(pid int) {
+			if pid <= 0 {
+				return
+			}
+			s.post(func() {
+				if b := s.Blocks[blockID]; b != nil && b.ShellPID == 0 {
+					b.ShellPID = pid
 				}
 			})
 		},

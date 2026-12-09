@@ -291,6 +291,7 @@ type PortInfo struct {
 	Address  string `json:"address,omitempty"`
 	PID      int    `json:"pid,omitempty"`
 	Process  string `json:"process,omitempty"`
+	BlockID  string `json:"block_id,omitempty"`
 }
 
 // ProcessInfo describes a process running inside a block.

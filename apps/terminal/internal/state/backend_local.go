@@ -85,6 +85,7 @@ func (b *LocalBackend) OpenBlockTerminal(_ context.Context, blockID string, sett
 	if b.useDemo() {
 		wrapDemo()
 	} else {
+		opts.Env = append(opts.Env, "WEFT_BLOCK="+blockID)
 		cmd, env := shellint.Inject(opts.Command, opts.Env)
 		opts.Command = cmd
 		opts.Env = env

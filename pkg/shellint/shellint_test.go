@@ -28,6 +28,10 @@ func TestInjectZshBashFishAndOptOut(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(zdot, ".zshrc")); err != nil {
 		t.Fatalf("expected .zshrc materialized: %v", err)
 	}
+	zshrcRaw, err := os.ReadFile(filepath.Join(zdot, ".zshrc"))
+	if err != nil || !strings.Contains(string(zshrcRaw), "7502;pid=") {
+		t.Fatalf("expected OSC 7502 shell PID report in .zshrc, err=%v", err)
+	}
 
 	// Bash injects --rcfile without touching non-interactive commands.
 	bCmd, _ := Inject([]string{"/bin/bash"}, nil)

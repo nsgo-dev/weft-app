@@ -237,6 +237,7 @@ unset _weft_user_zdotdir
 if [[ -z "${_WEFT_ZSH_INTEGRATED:-}" ]]; then
   _WEFT_ZSH_INTEGRATED=1
   _weft_cmd_started=0
+  printf '\033]7502;pid=%s\007' "$$"
 
   _weft_urlencode_pwd() {
     local str="$PWD"
@@ -295,6 +296,7 @@ fi
 if [[ -z "${_WEFT_BASH_INTEGRATED:-}" ]]; then
   _WEFT_BASH_INTEGRATED=1
   _weft_in_cmd=0
+  printf '\033]7502;pid=%s\007' "$$"
 
   _weft_bash_debug() {
     [[ -n "${COMP_LINE:-}" ]] && return
@@ -333,6 +335,7 @@ fi
 const fishInitScript = `# Weft fish shell integration — OSC 133 semantic prompts + OSC 7 CWD.
 if status is-interactive; and not set -q _WEFT_FISH_INTEGRATED
   set -g _WEFT_FISH_INTEGRATED 1
+  printf '\033]7502;pid=%s\007' "$fish_pid"
 
   function _weft_fish_preexec --on-event fish_preexec
     set -l cmd (string replace -a \n ' ' -- "$argv[1]")

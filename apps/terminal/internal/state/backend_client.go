@@ -314,6 +314,10 @@ func (b *ClientBackend) SyncRawCall(ctx context.Context, method, sessionID strin
 	return out, nil
 }
 
+func (b *ClientBackend) SyncServerPorts(ctx context.Context, sessionID string) ([]protocol.PortInfo, error) {
+	return b.cli.ServerPorts(ctx, sessionID)
+}
+
 func (b *ClientBackend) SyncListHosts(ctx context.Context) ([]protocol.HostConfig, error) {
 	return b.cli.ListHosts(ctx)
 }

@@ -693,7 +693,8 @@ func (v View) renderSessionTree(cx *core.Scope, lastTapID *string, lastTapAt *ti
 			chips = append(chips, core.View{
 				TestID: fmt.Sprintf("sidebar-port-%d", portNum),
 				OnPress: func(core.PressEvent) {
-					store.OpenSpecialPane("browser", fmt.Sprintf("localhost:%d", portNum), fmt.Sprintf("http://127.0.0.1:%d", portNum), "")
+					title, targetURL := store.PortBrowserTarget(portNum)
+					store.OpenSpecialPane("browser", title, targetURL, "")
 				},
 				Style: core.Style{
 					Padding:      core.Symmetric(2, 7),

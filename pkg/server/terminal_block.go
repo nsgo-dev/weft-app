@@ -81,6 +81,7 @@ type TerminalBlock struct {
 	term *terminal.Terminal
 
 	mu                  sync.RWMutex
+	shellPID            int
 	title               string
 	pwd                 string
 	cols                int
@@ -195,6 +196,7 @@ func NewTerminalBlock(opts TerminalBlockOptions) (*TerminalBlock, error) {
 			b.clipboard = text
 			b.mu.Unlock()
 		},
+		OnShellPID: b.handleShellPID,
 	})
 
 	// If the block was launched directly with a coding agent command, bind it immediately.
@@ -267,6 +269,60 @@ func (b *TerminalBlock) emit(typ string, payload any) {
 		BlockID:   b.id,
 		Data:      raw,
 	})
+}
+
+func (b *TerminalBlock) handleShellPID(pid int) {
+	if pid <= 0 {
+		return
+	}
+	b.mu.Lock()
+	// Keep the root PTY shell PID so nested subshells do not mask sibling jobs.
+	if b.shellPID == 0 {
+		b.shellPID = pid
+	}
+	b.mu.Unlock()
+}
+
+// ShellPID returns the cached root child PID of this terminal block, or 0 if not yet known.
+func (b *TerminalBlock) ShellPID() int {
+	b.mu.RLock()
+	pid := b.shellPID
+	b.mu.RUnlock()
+	return pid
+}
+
+// ResolveShellPID returns the block's root PTY child PID, falling back to WEFT_BLOCK
+// environment inspection on direct children of the server when OSC 7502 has not fired
+// (e.g. direct non-shell commands). Workaround until NSGo exposes base/terminal.Terminal.Pid():
+// https://github.com/nsgo-dev/nsgo/issues/3559
+func (b *TerminalBlock) ResolveShellPID() int {
+	b.mu.RLock()
+	pid := b.shellPID
+	exited := b.exited || b.closed
+	b.mu.RUnlock()
+	if pid > 0 || exited {
+		return pid
+	}
+	if byBlock := sysinfo.BlockPIDsFromEnv(os.Getpid()); len(byBlock) > 0 {
+		if found := byBlock[b.id]; found > 0 {
+			b.handleShellPID(found)
+			return found
+		}
+	}
+	return 0
+}
+
+// ListeningPorts returns TCP listening ports owned strictly by this block's process tree.
+func (b *TerminalBlock) ListeningPorts() []protocol.PortInfo {
+	pid := b.ResolveShellPID()
+	if pid <= 0 {
+		return []protocol.PortInfo{}
+	}
+	ports := sysinfo.ListeningPortsForTrees(map[int]string{pid: b.id}, 0)
+	if ports == nil {
+		return []protocol.PortInfo{}
+	}
+	return ports
 }
 
 func (b *TerminalBlock) handleOSCStatus(st protocol.ProgramStatus) {
@@ -1212,36 +1268,37 @@ func (b *TerminalBlock) HandleMethod(ctx context.Context, srv *Server, clientID,
 		return map[string]any{"title": b.Title()}, nil
 
 	case "process":
-		var procs []protocol.ProcessInfo
-		cmd := b.Command()
-		name := "shell"
-		cmdLine := ""
-		if len(cmd) > 0 {
-			name = filepath.Base(cmd[0])
-			cmdLine = strings.Join(cmd, " ")
+		pid := b.ResolveShellPID()
+		procs := sysinfo.ProcessesForRoot(pid)
+		if len(procs) == 0 {
+			cmd := b.Command()
+			name := "shell"
+			cmdLine := ""
+			if len(cmd) > 0 {
+				name = filepath.Base(cmd[0])
+				cmdLine = strings.Join(cmd, " ")
+			}
+			state := "running"
+			b.mu.RLock()
+			if b.exited {
+				state = "exited"
+			}
+			b.mu.RUnlock()
+			procs = append(procs, protocol.ProcessInfo{
+				PID:     pid,
+				Name:    name,
+				Command: cmdLine,
+				Args:    cmd,
+				Cwd:     b.Pwd(),
+				State:   state,
+			})
+		} else {
+			procs[0].Cwd = b.Pwd()
 		}
-		state := "running"
-		b.mu.RLock()
-		if b.exited {
-			state = "exited"
-		}
-		b.mu.RUnlock()
-		procs = append(procs, protocol.ProcessInfo{
-			PID:     os.Getpid(),
-			Name:    name,
-			Command: cmdLine,
-			Args:    cmd,
-			Cwd:     b.Pwd(),
-			State:   state,
-		})
 		return map[string]any{"processes": procs}, nil
 
 	case "ports":
-		ports := sysinfo.ListeningPorts()
-		if ports == nil {
-			ports = []protocol.PortInfo{}
-		}
-		return map[string]any{"ports": ports}, nil
+		return map[string]any{"ports": b.ListeningPorts()}, nil
 
 	case "exec":
 		command := stringArg(params, "command", "cmd")

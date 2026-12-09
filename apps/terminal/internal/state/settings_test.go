@@ -39,3 +39,33 @@ func TestPersistedSettingsRoundTrip(t *testing.T) {
 		t.Fatalf("expected safe defaults, got font=%.1f sb=%d w=%.1f", safe.FontSize, safe.ScrollbackMB, safeW)
 	}
 }
+
+type stubAddrBackend struct {
+	LocalBackend
+	addr string
+}
+
+func (b *stubAddrBackend) Address() string { return b.addr }
+
+func TestPortBrowserTarget(t *testing.T) {
+	cases := []struct {
+		addr      string
+		port      int
+		wantTitle string
+		wantURL   string
+	}{
+		{"local", 3000, "localhost:3000", "http://127.0.0.1:3000"},
+		{"unix:///tmp/weft.sock", 5173, "localhost:5173", "http://127.0.0.1:5173"},
+		{"ssh://devbox", 8080, "localhost:8080", "http://127.0.0.1:8080"},
+		{"ws://127.0.0.1:7502", 4321, "localhost:4321", "http://127.0.0.1:4321"},
+		{"ws://192.168.1.50:7502", 3000, "192.168.1.50:3000", "http://192.168.1.50:3000"},
+		{"tcp://build.internal:7502", 8000, "build.internal:8000", "http://build.internal:8000"},
+	}
+	for _, tc := range cases {
+		s := &Store{backend: &stubAddrBackend{addr: tc.addr}}
+		gotTitle, gotURL := s.PortBrowserTarget(tc.port)
+		if gotTitle != tc.wantTitle || gotURL != tc.wantURL {
+			t.Errorf("PortBrowserTarget(%q, %d) = (%q, %q), want (%q, %q)", tc.addr, tc.port, gotTitle, gotURL, tc.wantTitle, tc.wantURL)
+		}
+	}
+}

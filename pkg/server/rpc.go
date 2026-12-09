@@ -15,6 +15,7 @@ import (
 	"github.com/nsgo-dev/weft-app/pkg/config"
 	"github.com/nsgo-dev/weft-app/pkg/layout"
 	"github.com/nsgo-dev/weft-app/pkg/protocol"
+	"github.com/nsgo-dev/weft-app/pkg/sysinfo"
 )
 
 func (s *Server) dispatchRPC(ctx context.Context, cc *clientConn, msg *protocol.Message) (any, error) {
@@ -53,6 +54,8 @@ func (s *Server) dispatchRPC(ctx context.Context, cc *clientConn, msg *protocol.
 		return s.rpcWhoAmI(cc), nil
 	case client.MethodServerStatus:
 		return s.Status(), nil
+	case client.MethodServerPorts:
+		return map[string]any{"ports": s.rpcServerPorts(sessID)}, nil
 	case client.MethodServerVersion:
 		return s.serverVersion(), nil
 	case client.MethodServerStop:
@@ -566,6 +569,53 @@ func (s *Server) rpcSessionMove(sessID string, index int, cc *clientConn) (*prot
 	v := s.sessionViewLocked(sess)
 	s.mu.Unlock()
 	return &v, nil
+}
+
+func (s *Server) rpcServerPorts(sessID string) []protocol.PortInfo {
+	s.mu.RLock()
+	var blocks []*TerminalBlock
+	for _, b := range s.blocks {
+		if sessID != "" && b.sessionID != sessID {
+			continue
+		}
+		if tb, ok := b.runtime.(*TerminalBlock); ok && tb != nil {
+			blocks = append(blocks, tb)
+		}
+	}
+	s.mu.RUnlock()
+
+	if len(blocks) == 0 {
+		return []protocol.PortInfo{}
+	}
+
+	rootToBlock := make(map[int]string, len(blocks))
+	var unresolved []*TerminalBlock
+	for _, tb := range blocks {
+		if pid := tb.ShellPID(); pid > 0 {
+			rootToBlock[pid] = tb.id
+		} else {
+			unresolved = append(unresolved, tb)
+		}
+	}
+	// Resolve any direct-command blocks that did not emit OSC 7502 in a single pass.
+	// Workaround until NSGo exposes base/terminal.Terminal.Pid():
+	// https://github.com/nsgo-dev/nsgo/issues/3559
+	if len(unresolved) > 0 {
+		if byBlock := sysinfo.BlockPIDsFromEnv(os.Getpid()); len(byBlock) > 0 {
+			for _, tb := range unresolved {
+				if pid := byBlock[tb.id]; pid > 0 {
+					tb.handleShellPID(pid)
+					rootToBlock[pid] = tb.id
+				}
+			}
+		}
+	}
+
+	ports := sysinfo.ListeningPortsForTrees(rootToBlock, 0)
+	if ports == nil {
+		return []protocol.PortInfo{}
+	}
+	return ports
 }
 
 func (s *Server) rpcListBlocks(sessID string, cc *clientConn) ([]protocol.BlockView, error) {
@@ -2498,6 +2548,7 @@ func (s *Server) methodDocs() []protocol.MethodDoc {
 		{Name: client.MethodTerminalPwd, Category: "terminal", Summary: "Query terminal working directory"},
 		{Name: client.MethodTerminalTitle, Category: "terminal", Summary: "Query terminal title"},
 		{Name: client.MethodTerminalPorts, Category: "terminal", Summary: "List listening ports for a terminal block"},
+		{Name: client.MethodServerPorts, Category: "server", Summary: "List listening ports owned by terminal blocks on this server host"},
 		{Name: client.MethodTerminalProcess, Category: "terminal", Summary: "Inspect processes in a terminal block"},
 		{Name: client.MethodTerminalProgramStatus, Category: "terminal", Summary: "Query OSC 7501 program status"},
 		{Name: client.MethodTerminalResumeRecords, Category: "terminal", Summary: "Query OSC 7577 resume records"},

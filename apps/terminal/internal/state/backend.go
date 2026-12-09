@@ -98,6 +98,7 @@ type RemoteSyncer interface {
 	SyncMinimizeLayer(ctx context.Context, sessionID, layerID string, minimized bool) error
 	SyncAttachAll(ctx context.Context) ([]protocol.SessionView, error)
 	SyncRawCall(ctx context.Context, method, sessionID string, params map[string]any) (any, error)
+	SyncServerPorts(ctx context.Context, sessionID string) ([]protocol.PortInfo, error)
 	SyncListHosts(ctx context.Context) ([]protocol.HostConfig, error)
 	SyncPutHost(ctx context.Context, host protocol.HostConfig) error
 	SyncRemoveHost(ctx context.Context, hostID string) error
