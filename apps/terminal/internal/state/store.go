@@ -601,6 +601,9 @@ func (s *Store) bootstrapFromRemote(rs RemoteSyncer) bool {
 		return false
 	}
 	s.applyRemoteViews(views)
+	if sess := s.ActiveSession(); sess != nil && len(sess.Windows) == 0 {
+		s.Dispatch("client.tab.new", nil)
+	}
 	return true
 }
 

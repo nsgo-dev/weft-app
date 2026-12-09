@@ -857,3 +857,47 @@ func TestServerPortsScopedToTerminalBlockTree(t *testing.T) {
 		t.Fatalf("expected idle blk2 terminal.ports to be empty, got %+v err=%v", blk2Ports, err)
 	}
 }
+
+func TestBlockClosePrunesEmptyWindow(t *testing.T) {
+	srv := startTestServer(t, Options{})
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	c, err := client.Dial(ctx, "unix://"+srv.SocketPath(), client.DialOptions{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("dial server: %v", err)
+	}
+	defer c.Close()
+
+	boot, err := c.Bootstrap(ctx, client.BootstrapParams{
+		CreateIfMissing: true,
+		Label:           "Main",
+		Command:         []string{"/bin/sh", "-c", "sleep 30"},
+	})
+	if err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	sessID := boot.Session.SessionID
+	win1ID := boot.Session.Windows[0].WindowID
+
+	win2, err := c.NewWindow(ctx, sessID, client.NewWindowParams{
+		Label:   "Temp",
+		Command: []string{"/bin/sh", "-c", "sleep 30"},
+	})
+	if err != nil {
+		t.Fatalf("NewWindow: %v", err)
+	}
+	blk2 := win2.FocusedBlockID
+
+	// Closing the sole block in win2 must also prune win2 and restore focus to win1.
+	if err := c.CloseBlock(ctx, sessID, blk2); err != nil {
+		t.Fatalf("CloseBlock: %v", err)
+	}
+	sv, err := c.ViewSession(ctx, sessID)
+	if err != nil {
+		t.Fatalf("ViewSession: %v", err)
+	}
+	if len(sv.Windows) != 1 || sv.Windows[0].WindowID != win1ID || sv.ActiveWindowID != win1ID {
+		t.Fatalf("expected empty win2 pruned and focus returned to win1 (%s), got %+v", win1ID, sv)
+	}
+}

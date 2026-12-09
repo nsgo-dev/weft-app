@@ -340,9 +340,34 @@ func (v View) Render(cx *core.Scope) core.Node {
 									Bottom:         core.Pt(0),
 									AlignItems:     core.AlignCenter,
 									JustifyContent: core.JustifyCenter,
+									Gap:            12,
 								},
 								Children: []core.Node{
 									ui.Text(store.Strings().NoPanes, 13, ui.Regular, func() core.Color { return store.Palette().TextMuted }),
+									core.View{
+										TestID: "workspace-empty-new-tab",
+										OnPress: func(core.PressEvent) {
+											store.Dispatch("client.tab.new", nil)
+										},
+										StyleFunc: func() core.Style {
+											p := store.Palette()
+											return core.Style{
+												Direction:    core.Row,
+												AlignItems:   core.AlignCenter,
+												Gap:          6,
+												Padding:      core.Symmetric(6, 12),
+												CornerRadius: 7,
+												Background:   p.SurfaceBG,
+												BorderWidth:  1,
+												BorderColor:  p.Hairline,
+												Cursor:       core.CursorPointer,
+												Hover:        &core.Style{Background: p.HoverBG, BorderColor: p.Accent},
+											}
+										},
+										Children: []core.Node{
+											ui.Text("+ "+store.Strings().NewTab, 12, ui.Medium, func() core.Color { return store.Palette().Text }),
+										},
+									},
 								},
 							}
 						},

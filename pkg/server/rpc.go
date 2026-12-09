@@ -1230,18 +1230,6 @@ func (s *Server) rpcBlockClose(sessID, blockID string, cc *clientConn) (any, err
 		return nil, err
 	}
 
-	s.pushUndoLocked(sess, closedEntry{
-		wasWindow:  false,
-		windowID:   w.id,
-		blockLabel: blk.label,
-		creator:    blk.creatorName,
-		flavor:     blk.flavor,
-		hostID:     blk.hostID,
-		command:    blk.command,
-		dir:        blk.dir,
-		env:        blk.env,
-	})
-
 	layer := w.layout.FindLayer(blk.id)
 	if layer != nil && layer.Tree != nil {
 		nextFocus, empty, _ := layer.Tree.Remove(blk.id)
@@ -1260,6 +1248,42 @@ func (s *Server) rpcBlockClose(sessID, blockID string, cc *clientConn) (any, err
 		}
 	}
 	delete(s.blocks, blk.id)
+
+	// Never leave an empty 0-block zombie window behind after closing its last block.
+	windowPruned := firstBlockInWindow(w) == ""
+	undoEntry := closedEntry{
+		wasWindow:  windowPruned,
+		windowID:   w.id,
+		blockLabel: blk.label,
+		creator:    blk.creatorName,
+		flavor:     blk.flavor,
+		hostID:     blk.hostID,
+		command:    blk.command,
+		dir:        blk.dir,
+		env:        blk.env,
+	}
+	if windowPruned {
+		undoEntry.windowLabel = w.label
+		for idx, cand := range sess.windows {
+			if cand.id == w.id {
+				sess.windows = append(sess.windows[:idx], sess.windows[idx+1:]...)
+				if sess.activeWindowID == w.id {
+					if len(sess.windows) > 0 {
+						nextIdx := idx
+						if nextIdx >= len(sess.windows) {
+							nextIdx = len(sess.windows) - 1
+						}
+						sess.activeWindowID = sess.windows[nextIdx].id
+					} else {
+						sess.activeWindowID = ""
+					}
+				}
+				break
+			}
+		}
+	}
+	s.pushUndoLocked(sess, undoEntry)
+
 	s.touchSessionLocked(sess)
 	sid := sess.id
 	wid := w.id
@@ -1277,7 +1301,15 @@ func (s *Server) rpcBlockClose(sessID, blockID string, cc *clientConn) (any, err
 		BlockID:        bid,
 		OriginClientID: clientIDOf(cc),
 	})
-	return map[string]any{"closed": bid}, nil
+	if windowPruned {
+		s.publishEvent(protocol.Event{
+			Type:           "window.closed",
+			SessionID:      sid,
+			WindowID:       wid,
+			OriginClientID: clientIDOf(cc),
+		})
+	}
+	return map[string]any{"closed": bid, "window_closed": windowPruned}, nil
 }
 
 func firstBlockInWindow(w *windowState) string {
