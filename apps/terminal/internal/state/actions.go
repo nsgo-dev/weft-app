@@ -153,7 +153,7 @@ func (s *Store) Dispatch(action string, args map[string]any) {
 			s.bump()
 		}
 
-	case "client.tab.rename":
+	case "client.tab.rename", "tab.rename":
 		id := strArg(args, "window_id", "")
 		if id == "" {
 			if w := s.ActiveWindow(); w != nil {
@@ -163,6 +163,21 @@ func (s *Store) Dispatch(action string, args map[string]any) {
 		if lbl := strings.TrimSpace(strArg(args, "label", "")); lbl != "" {
 			s.renameTab(id, lbl)
 		} else if id != "" {
+			// Ensure the sidebar and owning session are visible so inline rename input mounts & focuses.
+			for _, sess := range s.Sessions {
+				for _, w := range sess.Windows {
+					if w.WindowID == id {
+						if s.CollapsedSessions[sess.SessionID] {
+							delete(s.CollapsedSessions, sess.SessionID)
+							s.bump()
+						}
+						break
+					}
+				}
+			}
+			s.SidebarTab.Set(SidebarSessions)
+			s.SidebarOpen.Set(true)
+			s.RenamingSessionID.Set("")
 			s.RenamingWindowID.Set(id)
 		}
 

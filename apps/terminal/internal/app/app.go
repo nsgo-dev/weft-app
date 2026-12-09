@@ -564,6 +564,7 @@ func installMenuBar(cx *core.Scope, store *state.Store) {
 			Items: []desktop.MenuItem{
 				{Label: tr.NewSession, OnSelect: func() { store.Dispatch("session.new", nil) }},
 				{Label: tr.NewTab, Shortcut: "mod+t", OnSelect: func() { store.Dispatch("client.tab.new", nil) }},
+				{Label: tr.Rename, Shortcut: "mod+r", OnSelect: func() { store.Dispatch("client.tab.rename", nil) }},
 				{Label: tr.MenuNewWindow, Shortcut: "mod+n", OnSelect: func() { store.Dispatch("client.window.new", nil) }},
 				{Separator: true},
 				{Label: tr.MenuUndoClose, Shortcut: "shift+mod+t", OnSelect: func() { store.Dispatch("session.undo_close", nil) }},

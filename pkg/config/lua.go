@@ -267,6 +267,7 @@ func DefaultBindingsWith(apple bool) []Binding {
 	}
 	specs := []defSpec{
 		{key: "mod+t", action: "tab.create"},
+		{key: "mod+r", action: "tab.rename"},
 		{key: "mod+w", action: "pane.close"},
 		{key: "shift+mod+w", action: "tab.close"},
 		{key: "mod+d", action: "pane.split", args: map[string]any{"direction": "right"}},

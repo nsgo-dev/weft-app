@@ -103,7 +103,10 @@ func (v View) Render(cx *core.Scope) core.Node {
 				Children: []core.Node{
 					core.Dynamic(func(cx *core.Scope) core.Node {
 						store.Rev.Get()
-						store.StatusRev.Get()
+						renaming := store.RenamingWindowID.Get() != "" || store.RenamingSessionID.Get() != ""
+						if !renaming {
+							store.StatusRev.Get()
+						}
 						if store.SidebarTab.Get() == state.SidebarActivity {
 							return v.renderActivityList(cx)
 						}
@@ -432,7 +435,7 @@ func (v View) renderSessionTree(cx *core.Scope, lastTapID *string, lastTapAt *ti
 					})
 				}
 				desktop.PopupMenu(cx, []desktop.MenuItem{
-					{Label: tr.Rename, OnSelect: func() {
+					{Label: tr.Rename, Shortcut: "mod+r", OnSelect: func() {
 						store.SelectWindow(sess.SessionID, w.WindowID)
 						store.RenamingWindowID.Set(w.WindowID)
 					}},

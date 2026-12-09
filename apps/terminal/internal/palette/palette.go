@@ -198,7 +198,7 @@ func (v View) Render(cx *core.Scope) core.Node {
 			{tr.ExportTranscript, "pane.scrollback.export", "", nil},
 			{tr.ShowStatusBar, "client.statusbar.toggle", "", nil},
 			{tr.DuplicateTab, "client.tab.duplicate", "", nil},
-			{tr.Rename, "client.tab.rename", "", nil},
+			{tr.Rename, "client.tab.rename", "mod+r", nil},
 			{tr.Activity, "client.sidebar.activity.toggle", "", nil},
 			{tr.PairMobileDevice + "…", "client.pair_device", "", nil},
 			{tr.ReloadConfig, "client.config.reload", "", nil},

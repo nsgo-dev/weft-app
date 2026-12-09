@@ -1141,6 +1141,37 @@ func TestMobilePromptQueueComposer(t *testing.T) {
 	})
 }
 
+func TestCmdRInlineTabRename(t *testing.T) {
+	a, store := startDesktopTestApp(t)
+	a.Find("id:weft-root")
+
+	// 1. Cmd+R opens inline rename input on the active tab and submits on Enter.
+	a.Key("cmd+r")
+	a.Find("id:tab-rename-input")
+	a.Clear("id:tab-rename-input")
+	a.Type("id:tab-rename-input", "Backend API\n")
+	a.WaitUntil(2*time.Second, func() bool {
+		w := store.ActiveWindow()
+		return w != nil && w.Label == "Backend API" && store.RenamingWindowID.Get() == ""
+	})
+
+	// 2. Cmd+R while sidebar is collapsed automatically opens the sidebar and shows tab-rename-input.
+	scopeRun(a, store, func() {
+		store.SidebarOpen.Set(false)
+	})
+	a.Advance(300 * time.Millisecond)
+	a.Key("cmd+r")
+	a.Advance(300 * time.Millisecond)
+	a.Find("id:tab-rename-input")
+	if !store.SidebarOpen.Get() {
+		t.Fatalf("expected Cmd+R to open sidebar for inline tab rename")
+	}
+	a.Key("escape")
+	a.WaitUntil(2*time.Second, func() bool {
+		return store.RenamingWindowID.Get() == ""
+	})
+}
+
 // ScopeRun helper posts fn onto the store's engine loop and waits briefly so tests
 // remain safe on both headless and native target runners.
 func scopeRun(a *nsgotest.App, store *state.Store, fn func()) {
