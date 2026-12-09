@@ -681,6 +681,9 @@ func (s *Store) windowFromView(wv protocol.WindowView) *WindowState {
 				if bv.Status != nil {
 					blk.Status = *bv.Status
 				}
+				if bv.QueuedPrompts > 0 {
+					s.refreshBlockPromptQueueAsync("", bv.BlockID)
+				}
 			}
 		}
 		l := &layout.Layer{
@@ -825,6 +828,10 @@ func (s *Store) scheduleRemoteSync() {
 // snapshot while reusing existing live BlockState terminals/MirrorConns in place.
 func (s *Store) reconcileRemoteViews(views []protocol.SessionView) {
 	if len(views) == 0 {
+		// All sessions were destroyed remotely; replace orphaned UI state with a fresh session.
+		s.disposeAllBlocks()
+		s.Sessions = nil
+		s.CreateSession("Main")
 		return
 	}
 	// Always refresh block metadata; only rebuild Session/Window layout when structure changed
@@ -852,9 +859,20 @@ func (s *Store) reconcileRemoteViews(views []protocol.SessionView) {
 							blk.URL = bv.URL
 							metaChanged = true
 						}
+						if bv.FilePath != "" && blk.FilePath != bv.FilePath {
+							blk.FilePath = bv.FilePath
+							metaChanged = true
+						}
+						if bv.DiffSource != "" && blk.DiffSource != bv.DiffSource {
+							blk.DiffSource = bv.DiffSource
+							metaChanged = true
+						}
 						if bv.Status != nil && (blk.Status.State != bv.Status.State || blk.Status.Message != bv.Status.Message || blk.Status.Label != bv.Status.Label) {
 							blk.Status = *bv.Status
 							metaChanged = true
+						}
+						if bv.QueuedPrompts != len(blk.QueuedPrompts) {
+							s.refreshBlockPromptQueueAsync(sv.SessionID, bv.BlockID)
 						}
 					}
 				}
@@ -1043,6 +1061,10 @@ func (s *Store) handleRemoteEvent(ev protocol.Event) {
 		var st protocol.ProgramStatus
 		if err := json.Unmarshal(ev.Data, &st); err == nil {
 			s.UpdateBlockStatus(ev.BlockID, st)
+		}
+	case "block.queue_changed":
+		if ev.BlockID != "" {
+			s.refreshBlockPromptQueueAsync(ev.SessionID, ev.BlockID)
 		}
 	case "agent.message":
 		if len(ev.Data) == 0 {

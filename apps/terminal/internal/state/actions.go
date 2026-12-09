@@ -141,6 +141,11 @@ func (s *Store) Dispatch(action string, args map[string]any) {
 		delta := intArg(args, "delta", 0)
 		s.moveActiveTab(delta)
 
+	case "tab.move":
+		winID := strArg(args, "window_id", "")
+		toIdx := intArg(args, "index", -1)
+		s.moveTabToIndex(winID, toIdx)
+
 	case "client.tab.mute":
 		if w := s.findWindowArg(args); w != nil {
 			w.Muted = !w.Muted
@@ -294,6 +299,22 @@ func (s *Store) Dispatch(action string, args map[string]any) {
 		s.exitCopyMode()
 
 	// --- Find ---
+	case "client.find.toggle":
+		if blk := s.ActiveBlock(); blk != nil {
+			if blk.FindOpen {
+				blk.FindOpen = false
+				blk.FindQuery = ""
+				if blk.Terminal != nil {
+					blk.Terminal.EndSearch()
+				}
+				s.bump()
+				s.focusBlockRef(blk.BlockID)
+			} else {
+				blk.FindOpen = true
+				s.bump()
+			}
+		}
+
 	case "client.find.open", "pane.find":
 		if blk := s.ActiveBlock(); blk != nil {
 			blk.FindOpen = true
@@ -601,6 +622,9 @@ func (s *Store) closeSession(sessionID string) {
 	s.Sessions = append(s.Sessions[:idx], s.Sessions[idx+1:]...)
 	if len(s.Sessions) == 0 {
 		s.CreateSession("Main")
+		if rs, ok := s.backend.(RemoteSyncer); ok {
+			s.goSync(func() { _ = rs.SyncDestroySession(context.Background(), sessionID) })
+		}
 		return
 	}
 	if s.ActiveSessionID.Get() == sessionID {
@@ -617,6 +641,13 @@ func (s *Store) newTab(label string) {
 	sess := s.ActiveSession()
 	if sess == nil {
 		s.CreateSession("Main")
+		return
+	}
+	s.newTabInSession(sess, label)
+}
+
+func (s *Store) newTabInSession(sess *SessionState, label string) {
+	if sess == nil {
 		return
 	}
 	s.tabSeq++
@@ -636,7 +667,7 @@ func (s *Store) newTab(label string) {
 		win := s.windowFromView(*wv)
 		sess.Windows = append(sess.Windows, win)
 		sess.ActiveWindowID = win.WindowID
-		if win.Layout != nil {
+		if s.ActiveSessionID.Get() == sess.SessionID && win.Layout != nil {
 			s.recordFocus(win.Layout.FocusedBlockID)
 			s.focusBlockRef(win.Layout.FocusedBlockID)
 		}
@@ -651,7 +682,9 @@ func (s *Store) newTab(label string) {
 	}
 	sess.Windows = append(sess.Windows, win)
 	sess.ActiveWindowID = win.WindowID
-	s.recordFocus(blk.BlockID)
+	if s.ActiveSessionID.Get() == sess.SessionID {
+		s.recordFocus(blk.BlockID)
+	}
 	s.bump()
 }
 
@@ -684,6 +717,8 @@ func (s *Store) closeTabInSession(sess *SessionState, windowID string) {
 	if len(sess.Windows) == 0 {
 		if s.ActiveSessionID.Get() == sess.SessionID {
 			s.newTab("")
+		} else {
+			s.newTabInSession(sess, "")
 		}
 		if rs, ok := s.backend.(RemoteSyncer); ok {
 			sid := sess.SessionID
@@ -774,6 +809,39 @@ func (s *Store) moveActiveTab(delta int) {
 	if rs, ok := s.backend.(RemoteSyncer); ok {
 		sid := sess.SessionID
 		go func() { _ = rs.SyncMoveWindow(context.Background(), sid, movedID, target) }()
+	}
+}
+
+func (s *Store) moveTabToIndex(windowID string, target int) {
+	if windowID == "" || target < 0 {
+		return
+	}
+	for _, sess := range s.Sessions {
+		idx := -1
+		for i, w := range sess.Windows {
+			if w.WindowID == windowID {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			continue
+		}
+		if target >= len(sess.Windows) {
+			target = len(sess.Windows) - 1
+		}
+		if target == idx {
+			return
+		}
+		moved := sess.Windows[idx]
+		without := append(sess.Windows[:idx], sess.Windows[idx+1:]...)
+		sess.Windows = append(without[:target], append([]*WindowState{moved}, without[target:]...)...)
+		s.bump()
+		if rs, ok := s.backend.(RemoteSyncer); ok {
+			sid := sess.SessionID
+			s.goSync(func() { _ = rs.SyncMoveWindow(context.Background(), sid, windowID, target) })
+		}
+		return
 	}
 }
 
@@ -1206,6 +1274,7 @@ func (s *Store) CloseFloatingLayer(layerID string) {
 	for _, id := range removed {
 		s.disposeBlock(id)
 	}
+	s.focusBlockRef(win.Layout.FocusedBlockID)
 	s.bump()
 	if rs, ok := s.backend.(RemoteSyncer); ok {
 		if sess := s.ActiveSession(); sess != nil {

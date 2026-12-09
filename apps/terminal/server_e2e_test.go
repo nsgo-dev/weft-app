@@ -17,6 +17,7 @@ import (
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/app"
 	"github.com/nsgo-dev/weft-app/apps/terminal/internal/state"
 	"github.com/nsgo-dev/weft-app/pkg/client"
+	"github.com/nsgo-dev/weft-app/pkg/protocol"
 	"github.com/nsgo-dev/weft-app/pkg/server"
 )
 
@@ -466,4 +467,192 @@ func TestLocalServerCrashAutoRecoveryAndDesktopBanner(t *testing.T) {
 		t.Fatalf("recovered block %s should be live, not exited/disconnected", blk.BlockID)
 	default:
 	}
+}
+
+func TestClientBackendSpecialPanesRecipesPromptQueuePortsAndTabMove(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	dir, err := os.MkdirTemp("", "weft-full-")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s.sock")
+
+	srv, err := server.New(server.Options{
+		SocketPath: sock,
+		StateDir:   dir,
+		ConfigPath: filepath.Join(dir, "init.lua"),
+	})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := srv.Start(ctx); err != nil {
+		t.Fatalf("srv.Start: %v", err)
+	}
+	t.Cleanup(func() {
+		shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = srv.Shutdown(shutCtx)
+		shutCancel()
+	})
+
+	cli, err := client.Dial(ctx, "unix://"+sock, client.DialOptions{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("client.Dial: %v", err)
+	}
+	t.Cleanup(func() { _ = cli.Close() })
+
+	var store *state.Store
+	apple := true
+	a := nsgotest.Start(
+		t,
+		app.NewRoot(state.Options{
+			ServerAddr: "unix://" + sock,
+			AppleKeys:  &apple,
+		}, func(s *state.Store) {
+			store = s
+		}),
+		nsgotest.Idiom(core.IdiomDesktop),
+		nsgotest.Size(1280, 800),
+		nsgotest.Locale("zh-CN"),
+	)
+	a.Find("id:terminal-active")
+	mainBlkID := store.ActiveBlock().BlockID
+
+	// 1. OpenSpecialPane("browser", ...) creates an authoritative server block that survives remote sync.
+	var browserBlk *state.BlockState
+	scopeRun(a, store, func() {
+		browserBlk = store.OpenSpecialPane("browser", "localhost:5173", "http://127.0.0.1:5173", "")
+	})
+	if browserBlk == nil {
+		t.Fatalf("OpenSpecialPane returned nil")
+	}
+	a.Find("id:pane-browser-" + browserBlk.BlockID)
+	// Confirm the browser block exists on the server and survives reconciliation.
+	a.WaitUntil(3*time.Second, func() bool {
+		views, err := cli.AttachAll(ctx)
+		if err != nil || len(views) == 0 {
+			return false
+		}
+		for _, w := range views[0].Windows {
+			for _, l := range w.Layers {
+				for _, b := range l.Blocks {
+					if b.BlockID == browserBlk.BlockID && b.Flavor == "browser" {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	})
+
+	// 2. ClientBackend Prompt Queue syncs server queued prompts back into GUI store!
+	scopeRun(a, store, func() {
+		store.FocusBlock(mainBlkID)
+	})
+	_, err = cli.RawCall(ctx, "block.event", store.ActiveSessionID.Get(), map[string]any{
+		"block_id": mainBlkID,
+		"event":    "osc",
+		"data":     map[string]any{"data": "\x1b]7501;working;Compiling\x07"},
+	})
+	if err != nil {
+		t.Fatalf("set working status: %v", err)
+	}
+	a.WaitUntil(3*time.Second, func() bool {
+		return store.Blocks[mainBlkID].Status.State == protocol.ProgramStateWorking
+	})
+	scopeRun(a, store, func() {
+		_ = store.QueuePrompt(mainBlkID, "run unit tests", false)
+	})
+	a.WaitUntil(3*time.Second, func() bool {
+		b := store.Blocks[mainBlkID]
+		return b != nil && len(b.QueuedPrompts) == 1 && b.QueuedPrompts[0].Text == "run unit tests"
+	})
+
+	// 3. Inspector ports card & Sidebar per-tab port badge render strictly for owning block.
+	scopeRun(a, store, func() {
+		store.ListeningPorts.Set([]protocol.PortInfo{
+			{Port: 5173, Protocol: "tcp", Address: "127.0.0.1", PID: 999, Process: "vite", BlockID: mainBlkID},
+		})
+		store.InspectorOpen.Set(true)
+	})
+	a.Find("id:inspector-ports-card")
+	a.Find("id:inspector-port-5173")
+	a.Find("id:sidebar-tab-port-5173")
+	scopeRun(a, store, func() {
+		store.InspectorOpen.Set(false)
+	})
+
+	// 4. client.find.toggle opens and closes Find bar; tab.move reorders tabs cleanly.
+	scopeRun(a, store, func() {
+		store.Dispatch("client.find.toggle", nil)
+	})
+	a.Find("id:find-input")
+	scopeRun(a, store, func() {
+		store.Dispatch("client.find.toggle", nil)
+	})
+	if store.Blocks[mainBlkID].FindOpen {
+		t.Fatalf("expected second client.find.toggle to close Find")
+	}
+
+	// Create second tab and move it to index 0 via tab.move.
+	scopeRun(a, store, func() {
+		store.Dispatch("client.tab.new", map[string]any{"label": "Second"})
+	})
+	sess := store.ActiveSession()
+	if len(sess.Windows) < 2 {
+		t.Fatalf("expected 2 windows, got %d", len(sess.Windows))
+	}
+	secondWinID := sess.Windows[1].WindowID
+	scopeRun(a, store, func() {
+		store.Dispatch("tab.move", map[string]any{"window_id": secondWinID, "index": 0})
+	})
+	if store.ActiveSession().Windows[0].WindowID != secondWinID {
+		t.Fatalf("expected tab.move to place %s at index 0, got %s", secondWinID, store.ActiveSession().Windows[0].WindowID)
+	}
+
+	// 5. OpenRecipe("agent-dev") creates real server-backed terminal splits (no Terminal == nil panes).
+	scopeRun(a, store, func() {
+		store.OpenRecipe("agent-dev")
+	})
+	a.WaitUntil(5*time.Second, func() bool {
+		s := store.ActiveSession()
+		if s == nil || len(s.Windows) < 3 {
+			return false
+		}
+		lastWin := s.Windows[len(s.Windows)-1]
+		if lastWin.Layout == nil || lastWin.Layout.Tiled == nil || lastWin.Layout.Tiled.Tree == nil {
+			return false
+		}
+		ids := lastWin.Layout.Tiled.Tree.BlockOrder()
+		if len(ids) < 2 {
+			return false
+		}
+		for _, id := range ids {
+			b := store.Blocks[id]
+			if b == nil || (b.Flavor == "terminal" && b.Terminal == nil) {
+				return false
+			}
+		}
+		return true
+	})
+
+	// 6. Closing the sole session destroys the old session on the server (no ghost session leak).
+	oldSessID := store.ActiveSessionID.Get()
+	scopeRun(a, store, func() {
+		store.Dispatch("session.close", map[string]any{"session_id": oldSessID})
+	})
+	a.WaitUntil(4*time.Second, func() bool {
+		views, err := cli.AttachAll(ctx)
+		if err != nil {
+			return false
+		}
+		for _, v := range views {
+			if v.SessionID == oldSessID {
+				return false
+			}
+		}
+		return len(views) >= 1
+	})
 }

@@ -461,7 +461,7 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 								Active:         motion.PressScale(),
 							},
 							Children: []core.Node{
-								core.Text{Content: "Queue", MaxLines: 1, Style: core.Style{FontSize: 11.5, FontWeight: ui.Semibold, Color: fg}},
+								core.Text{Content: tr.QueueAction, MaxLines: 1, Style: core.Style{FontSize: 11.5, FontWeight: ui.Semibold, Color: fg}},
 							},
 						}
 					}
@@ -586,9 +586,10 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 								TestID: "mobile-tools-strip",
 								Style:  core.Style{Direction: core.Row, AlignItems: core.AlignCenter},
 								Children: []core.Node{
-									toolChip("mobile-tool-unread", "Next Unread", false, func() { store.Dispatch("client.unread.next", nil); toolsOpen.Set(false) }),
-									toolChip("mobile-tool-diff", "Git Diff", false, func() { store.Dispatch("client.diff.open", nil); toolsOpen.Set(false) }),
-									toolChip("mobile-tool-browser", "Browser", false, func() { store.Dispatch("client.browser.open", nil); toolsOpen.Set(false) }),
+									toolChip("mobile-tool-unread", tr.NextUnread, false, func() { store.Dispatch("client.unread.next", nil); toolsOpen.Set(false) }),
+									toolChip("mobile-tool-queue", tr.PromptQueue, queueOpen.Get(), func() { queueOpen.Update(func(v bool) bool { return !v }); toolsOpen.Set(false) }),
+									toolChip("mobile-tool-diff", tr.GitDiff, false, func() { store.Dispatch("client.diff.open", nil); toolsOpen.Set(false) }),
+									toolChip("mobile-tool-browser", tr.Browser, false, func() { store.Dispatch("client.browser.open", nil); toolsOpen.Set(false) }),
 									toolChip("mobile-tool-split-right", tr.SplitRight, false, func() { store.Dispatch("pane.split", map[string]any{"direction": "right"}) }),
 									toolChip("mobile-tool-split-down", tr.SplitDown, false, func() { store.Dispatch("pane.split", map[string]any{"direction": "down"}) }),
 									toolChip("mobile-tool-close-pane", tr.Close, false, func() { store.Dispatch("pane.close", nil) }),
@@ -715,7 +716,7 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 								TestID:      "mobile-queue-input",
 								Value:       queueDraft.Get,
 								AutoFocus:   true,
-								Placeholder: "Queue follow-up prompt...",
+								Placeholder: store.Strings().QueuePlaceholder,
 								OnChange:    func(s string) { queueDraft.Set(s) },
 								OnSubmit:    submitQueue,
 								StyleFunc: func() core.Style {
@@ -757,7 +758,7 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 									}
 								},
 								Children: []core.Node{
-									ui.Text("Queue", 12.5, ui.Semibold, func() core.Color { return store.Palette().OnAccent }),
+									ui.Textf(func() string { return store.Strings().QueueAction }, 12.5, ui.Semibold, func() core.Color { return store.Palette().OnAccent }),
 								},
 							},
 						},
@@ -769,10 +770,29 @@ func (v View) renderTerminalTab(cx *core.Scope) core.Node {
 				bid := activeBlockID.Get()
 				if bid == "" || store.Blocks[bid] == nil {
 					p := store.Palette()
+					tr := store.Strings()
 					return core.View{
-						Style: core.Style{FlexGrow: 1, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+						Style: core.Style{FlexGrow: 1, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Gap: 12},
 						Children: []core.Node{
-							core.Text{Content: store.Strings().NoPanes, Style: core.Style{FontSize: 14, Color: p.TextMuted}},
+							core.Text{Content: tr.NoPanes, Style: core.Style{FontSize: 14, Color: p.TextMuted}},
+							core.View{
+								TestID: "mobile-empty-new-tab",
+								OnPress: func(core.PressEvent) {
+									cx.PlayHaptic(core.HapticLight)
+									store.Dispatch("client.tab.new", nil)
+								},
+								Style: core.Style{
+									Padding:      core.Symmetric(8, 16),
+									CornerRadius: 10,
+									Background:   p.SurfaceBG,
+									BorderWidth:  1,
+									BorderColor:  p.Hairline,
+									Cursor:       core.CursorPointer,
+								},
+								Children: []core.Node{
+									core.Text{Content: "+ " + tr.NewTab, Style: core.Style{FontSize: 13, FontWeight: ui.Medium, Color: p.Text}},
+								},
+							},
 						},
 					}
 				}
@@ -1175,10 +1195,25 @@ func (v View) renderSessionsTab(cx *core.Scope) core.Node {
 				core.Scroll{
 					Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Padding: core.Edges{Top: 4, Left: 16, Right: 16, Bottom: 24}},
 					Children: []core.Node{
-						core.View{
-							Style:    core.Style{Gap: 20},
-							Children: sections,
-						},
+						func() core.Node {
+							if len(sections) == 0 {
+								return core.View{
+									TestID: "mobile-sessions-empty",
+									Style: core.Style{
+										Padding:        core.Symmetric(40, 20),
+										AlignItems:     core.AlignCenter,
+										JustifyContent: core.JustifyCenter,
+									},
+									Children: []core.Node{
+										core.Text{Content: tr.NoActivity, Style: core.Style{FontSize: 13.5, Color: p.TextMuted}},
+									},
+								}
+							}
+							return core.View{
+								Style:    core.Style{Gap: 20},
+								Children: sections,
+							}
+						}(),
 					},
 				},
 			},

@@ -557,7 +557,7 @@ func (v View) renderHeader(cx *core.Scope, blk *state.BlockState, isFocused func
 								},
 								Children: []core.Node{
 									core.Text{
-										Content: fmt.Sprintf("Queued: %d", len(blk.QueuedPrompts)),
+										Content: fmt.Sprintf("%s: %d", store.Strings().QueuedPrefix, len(blk.QueuedPrompts)),
 										Style:   core.Style{FontSize: 10, FontWeight: ui.Semibold, Color: p.Accent},
 									},
 								},

@@ -824,6 +824,14 @@ func (s *runState) dispatch(ctx context.Context, cmd string, args []string) erro
 		return s.cmdSendKey(ctx, args)
 	case "capture":
 		return s.cmdCapture(ctx, args)
+	case "ports":
+		return s.cmdPorts(ctx, args)
+	case "process", "ps":
+		return s.cmdProcess(ctx, args)
+	case "queue":
+		return s.cmdQueue(ctx, args)
+	case "close":
+		return s.cmdBlockClose(ctx, args)
 	case "kill":
 		return s.cmdKill(ctx, args)
 	case "open":
@@ -918,11 +926,22 @@ Common Commands:
   new [NAME] [-- CMD...]        Create a new session
   ls, list                      List sessions
   run [--wait] -- CMD...        Run a command in a new window/block
+  exec [--timeout-sec N] -- CMD Run a command inside an existing shell pane
+  pane <run|exec|ls|split|...>  Shorthand aliases for pane operations
   split [--split=DIR] [-- CMD]  Split the focused or target block
+  browser [URL]                 Open a built-in WebView browser split pane
+  diff [--staged|--branch]      Open a live Git Diff split pane
+  view, markdown <FILE>         Open a read-only file or Markdown split pane
+  recipe <list|save|open|del>   Manage reusable multi-pane workspace recipes
+  import <app> [--apply]        Import Ghostty/Kitty/Alacritty config to Lua
   do ACTION [k=v...] | --lua    Perform a server, client, or Lua action
-  send [--newline] TEXT...      Send text or pasted input to a terminal block
+  send [--newline|--submit] TXT Send text or queue a follow-up prompt
   send-key KEY...               Send named keys (ctrl+c, enter, up, ...)
   capture [--lines N]           Capture terminal screen or scrollback
+  ports [-b BLOCK]              List TCP listening ports owned by Weft panes
+  process, ps [-b BLOCK]        Inspect running process tree in a terminal block
+  queue <list|clear|add>        Inspect or manage a pane's FIFO prompt queue
+  close [BLOCK]                 Close a pane/block (alias of 'block close')
   kill SESSION...               Destroy one or more sessions
   open TARGET...                Open a URL or file on a client
   cp [-r] SRC DST               Copy files to/from a remote Weft server
@@ -998,6 +1017,59 @@ List active Weft sessions (alias: list).
 	"list": `Usage: weft list [flags]
 
 List active Weft sessions (alias: ls).
+`,
+	"exec": `Usage: weft exec [-b BLOCK] [--timeout-sec N] [--json] -- <command...>
+
+Run a command synchronously inside an existing interactive shell pane and return its output and exact exit code.
+`,
+	"pane": `Usage: weft pane <run|exec|list|capture|split|close> [args...]
+
+Concise aliases for operating on terminal panes.
+`,
+	"ports": `Usage: weft ports [-b BLOCK] [-s SESSION] [--json]
+
+List TCP listening ports owned by terminal block process trees on the connected Weft host.
+Pass -b BLOCK (or a positional BLOCK target) to inspect only a single block.
+`,
+	"process": `Usage: weft process [-b BLOCK] [--json]
+
+Inspect the live process tree running inside a terminal block (alias: ps).
+`,
+	"ps": `Usage: weft ps [-b BLOCK] [--json]
+
+Alias of 'weft process'. Inspect the live process tree running inside a terminal block.
+`,
+	"queue": `Usage: weft queue <list|clear|add> [-b BLOCK] [TEXT...] [--now] [--json]
+
+List, clear, or enqueue follow-up prompts on a terminal pane's FIFO prompt queue.
+`,
+	"close": `Usage: weft close [BLOCK]
+
+Close a block/pane (alias of 'weft block close'). Automatically prunes the owning window when its last block closes.
+`,
+	"browser": `Usage: weft browser [open] [URL] [--split right|down]
+
+Open a built-in WebView browser split pane beside the active pane.
+`,
+	"diff": `Usage: weft diff [DIR] [--staged|--branch] [--dir DIR] [--split right|down]
+
+Open a live Git Diff viewer split pane beside the active pane.
+`,
+	"view": `Usage: weft view [open] <FILE> [--split right|down]
+
+Open a built-in read-only file viewer split pane (auto-detects Markdown).
+`,
+	"markdown": `Usage: weft markdown [open] <FILE> [--split right|down]
+
+Open a built-in Markdown preview split pane.
+`,
+	"recipe": `Usage: weft recipe <list|save|open|delete> [args...]
+
+Manage reusable multi-pane workspace layout recipes.
+`,
+	"import": `Usage: weft import <ghostty|kitty|alacritty> [--path FILE] [--apply] [--json]
+
+Convert an external terminal configuration into Weft Lua settings.
 `,
 	"run": `Usage: weft run [--wait] [--dir DIR] [--label NAME] -- COMMAND...
 

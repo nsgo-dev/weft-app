@@ -424,10 +424,18 @@ func (v View) renderSessionTree(cx *core.Scope, lastTapID *string, lastTapAt *ti
 						store.Dispatch("client.tab.color", map[string]any{"window_id": w.WindowID, "color": ""})
 					}},
 				}
-				for _, cname := range []string{"blue", "purple", "green", "amber", "rose", "cyan"} {
-					cname := cname
+				colorLabels := []struct{ key, label string }{
+					{"blue", tr.ColorBlue},
+					{"purple", tr.ColorPurple},
+					{"green", tr.ColorGreen},
+					{"amber", tr.ColorAmber},
+					{"rose", tr.ColorRose},
+					{"cyan", tr.ColorCyan},
+				}
+				for _, c := range colorLabels {
+					cname := c.key
 					tagItems = append(tagItems, desktop.MenuItem{
-						Label:   strings.ToUpper(cname[:1]) + cname[1:],
+						Label:   c.label,
 						Checked: w.ColorTag == cname,
 						OnSelect: func() {
 							store.Dispatch("client.tab.color", map[string]any{"window_id": w.WindowID, "color": cname})
@@ -588,7 +596,7 @@ func (v View) renderSessionTree(cx *core.Scope, lastTapID *string, lastTapAt *ti
 								Style:    core.Style{FontSize: 12.5, FontWeight: fw, Color: col},
 							},
 						}
-						// Show compact Git branch + dirty indicator when active pane is inside a Git repo.
+						// Show compact Git branch + dirty indicator and owning listening port pill.
 						if w.Layout != nil {
 							if fblk := store.Blocks[w.Layout.FocusedBlockID]; fblk != nil && fblk.GitBranch != "" {
 								br := fblk.GitBranch
@@ -600,6 +608,19 @@ func (v View) renderSessionTree(cx *core.Scope, lastTapID *string, lastTapAt *ti
 									MaxLines: 1,
 									Style:    core.Style{FontSize: 10, FontFamily: "monospace", Color: p.TextFaint},
 								})
+							}
+							if ports := store.ListeningPorts.Get(); len(ports) > 0 {
+								for _, pt := range ports {
+									if pt.BlockID != "" && w.Layout.FindLayer(pt.BlockID) != nil {
+										row = append(row, core.Text{
+											TestID:   fmt.Sprintf("sidebar-tab-port-%d", pt.Port),
+											Content:  fmt.Sprintf(":%d", pt.Port),
+											MaxLines: 1,
+											Style:    core.Style{FontSize: 10, FontFamily: "monospace", FontWeight: ui.Medium, Color: p.Accent},
+										})
+										break
+									}
+								}
 							}
 						}
 						return row
@@ -714,7 +735,7 @@ func (v View) renderSessionTree(cx *core.Scope, lastTapID *string, lastTapAt *ti
 			TestID: "sidebar-listening-ports",
 			Style:  core.Style{Margin: core.Edges{Top: 12}, Padding: core.Edges{Left: 4, Right: 4}, Gap: 6},
 			Children: []core.Node{
-				core.Text{Content: "PORTS", Style: core.Style{FontSize: 9.5, FontWeight: ui.Semibold, Color: p.TextFaint, LetterSpacing: 0.6}},
+				core.Text{Content: store.Strings().Ports, Style: core.Style{FontSize: 9.5, FontWeight: ui.Semibold, Color: p.TextFaint, LetterSpacing: 0.6}},
 				core.View{
 					Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 4},
 					Children: chips,

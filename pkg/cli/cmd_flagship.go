@@ -87,6 +87,10 @@ func (s *runState) cmdPane(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if sub == "" || s.global.Help {
+		s.printCommandHelp("pane", nil)
+		return nil
+	}
 	switch sub {
 	case "run", "exec":
 		return s.cmdExec(ctx, rest)
@@ -292,6 +296,10 @@ func (s *runState) cmdConfigDoctor(ctx context.Context, args []string) error {
 	if _, err := s.parseCommandFlags(args, nil); err != nil {
 		return err
 	}
+	if s.global.Help {
+		fmt.Fprintln(s.stdout, "Usage: weft config doctor [--json]")
+		return nil
+	}
 	cfgPath := config.DefaultConfigPath()
 	report := map[string]any{
 		"config_path": cfgPath,
@@ -363,6 +371,10 @@ func (s *runState) cmdServerInstall(ctx context.Context, args []string) error {
 	})
 	if err != nil {
 		return err
+	}
+	if s.global.Help {
+		fmt.Fprintln(s.stdout, "Usage: weft server install <ssh://user@host> [--label NAME] [--binary PATH] [--dry-run]")
+		return nil
 	}
 	if len(parsed.positionals) < 1 {
 		return errUsage("server install requires an SSH target (e.g. 'weft server install ssh://user@host')")
@@ -448,6 +460,10 @@ func (s *runState) cmdBrowser(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if s.global.Help {
+		s.printCommandHelp("browser", nil)
+		return nil
+	}
 	pos := parsed.positionals
 	if len(pos) > 0 && (pos[0] == "open" || pos[0] == "open-split" || pos[0] == "goto") {
 		if pos[0] == "open-split" && splitDir == "" {
@@ -465,7 +481,7 @@ func (s *runState) cmdBrowser(ctx context.Context, args []string) error {
 	return s.spawnSpecialPane(ctx, "browser", "Browser", splitDir, "", map[string]any{"url": url})
 }
 
-// cmdDiff opens a built-in Git Diff viewer split pane (`weft diff [--staged|--branch]`).
+// cmdDiff opens a built-in Git Diff viewer split pane (`weft diff [DIR] [--staged|--branch]`).
 func (s *runState) cmdDiff(ctx context.Context, args []string) error {
 	var (
 		staged   bool
@@ -473,7 +489,7 @@ func (s *runState) cmdDiff(ctx context.Context, args []string) error {
 		splitDir string
 		dir      string
 	)
-	_, err := s.parseCommandFlags(args, []flagDef{
+	parsed, err := s.parseCommandFlags(args, []flagDef{
 		{name: "staged", kind: flagBool, onBool: func(v bool) { staged = v }},
 		{name: "branch", kind: flagBool, onBool: func(v bool) { branch = v }},
 		{name: "split", kind: flagString, onString: func(v string) { splitDir = v }},
@@ -482,6 +498,13 @@ func (s *runState) cmdDiff(ctx context.Context, args []string) error {
 	})
 	if err != nil {
 		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("diff", nil)
+		return nil
+	}
+	if dir == "" && len(parsed.positionals) > 0 {
+		dir = parsed.positionals[0]
 	}
 	src := "unstaged"
 	if staged {
@@ -506,6 +529,14 @@ func (s *runState) cmdView(ctx context.Context, flavor string, args []string) er
 	})
 	if err != nil {
 		return err
+	}
+	if s.global.Help {
+		if flavor == "markdown" {
+			s.printCommandHelp("markdown", nil)
+		} else {
+			s.printCommandHelp("view", nil)
+		}
+		return nil
 	}
 	pos := parsed.positionals
 	if len(pos) > 0 && pos[0] == "open" {
@@ -569,11 +600,20 @@ func (s *runState) cmdAgentMessage(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(parsed.positionals) < 2 {
-		return errUsage("agent message requires <target-block> <message...>")
+	if s.global.Help {
+		fmt.Fprintln(s.stdout, "Usage: weft agent message [-b TARGET] [--from NAME] [--reply-to ID] [--submit] [TARGET] <message...>")
+		return nil
 	}
-	target := parsed.positionals[0]
-	text := strings.Join(parsed.positionals[1:], " ")
+	var target, text string
+	if s.global.Block != "" && len(parsed.positionals) >= 1 {
+		target = s.global.Block
+		text = strings.Join(parsed.positionals, " ")
+	} else if len(parsed.positionals) >= 2 {
+		target = parsed.positionals[0]
+		text = strings.Join(parsed.positionals[1:], " ")
+	} else {
+		return errUsage("agent message requires <target-block> <message...> (or -b TARGET <message...>)")
+	}
 
 	c, err := s.dial(ctx)
 	if err != nil {
@@ -612,6 +652,10 @@ func (s *runState) cmdAgentInbox(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if s.global.Help {
+		fmt.Fprintln(s.stdout, "Usage: weft agent inbox [-b BLOCK] [--unread] [--mark-read] [--json]")
+		return nil
+	}
 	if blockID == "" {
 		blockID = s.global.Block
 	}
@@ -645,4 +689,211 @@ func (s *runState) cmdAgentInbox(ctx context.Context, args []string) error {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%v\t%s\n", m.ID, m.From, m.TargetID, m.Read, m.Text)
 	}
 	return tw.Flush()
+}
+
+// cmdPorts lists TCP listening ports owned by Weft terminal blocks on the connected host,
+// or scoped to a single block when -b / positional target is provided.
+func (s *runState) cmdPorts(ctx context.Context, args []string) error {
+	parsed, err := s.parseCommandFlags(args, nil)
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("ports", nil)
+		return nil
+	}
+	c, err := s.dial(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+
+	var ports []protocol.PortInfo
+	targetArg := ""
+	if len(parsed.positionals) > 0 {
+		targetArg = parsed.positionals[0]
+	}
+	if targetArg != "" || s.global.Block != "" {
+		resolved, err := s.resolveBlock(ctx, c, targetArg)
+		if err != nil {
+			return err
+		}
+		ports, err = c.TerminalPorts(ctx, resolved.SessionID, resolved.Block.BlockID)
+		if err != nil {
+			return err
+		}
+	} else {
+		sessID := ""
+		if s.global.Session != "" {
+			sessID, err = s.resolveSessionID(ctx, c, s.global.Session)
+			if err != nil {
+				return err
+			}
+		}
+		ports, err = c.ServerPorts(ctx, sessID)
+		if err != nil {
+			return err
+		}
+	}
+	if s.global.JSON {
+		if ports == nil {
+			ports = []protocol.PortInfo{}
+		}
+		return s.writeJSON(ports)
+	}
+	if len(ports) == 0 {
+		fmt.Fprintln(s.stdout, "No listening ports owned by Weft terminal panes.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(s.stdout, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "PORT\tPROTO\tADDRESS\tPID\tPROCESS\tBLOCK")
+	for _, pt := range ports {
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%d\t%s\t%s\n", pt.Port, pt.Protocol, pt.Address, pt.PID, pt.Process, pt.BlockID)
+	}
+	return tw.Flush()
+}
+
+// cmdProcess lists running processes in a terminal block's PTY process tree.
+func (s *runState) cmdProcess(ctx context.Context, args []string) error {
+	parsed, err := s.parseCommandFlags(args, nil)
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("process", nil)
+		return nil
+	}
+	c, err := s.dial(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+
+	targetArg := ""
+	if len(parsed.positionals) > 0 {
+		targetArg = parsed.positionals[0]
+	}
+	resolved, err := s.resolveBlock(ctx, c, targetArg)
+	if err != nil {
+		return err
+	}
+	procs, err := c.TerminalProcess(ctx, resolved.SessionID, resolved.Block.BlockID)
+	if err != nil {
+		return err
+	}
+	if s.global.JSON {
+		if procs == nil {
+			procs = []protocol.ProcessInfo{}
+		}
+		return s.writeJSON(procs)
+	}
+	if len(procs) == 0 {
+		fmt.Fprintln(s.stdout, "No running processes found in block.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(s.stdout, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "PID\tPPID\tSTATE\tNAME\tCWD")
+	for _, p := range procs {
+		fmt.Fprintf(tw, "%d\t%d\t%s\t%s\t%s\n", p.PID, p.PPID, p.State, p.Name, p.Cwd)
+	}
+	return tw.Flush()
+}
+
+// cmdQueue inspects or manages a terminal pane's FIFO prompt queue (`list`, `clear`, `add`).
+func (s *runState) cmdQueue(ctx context.Context, args []string) error {
+	sub, rest, err := s.extractLeadingCommand(args)
+	if err != nil {
+		return err
+	}
+	if sub == "" || s.global.Help {
+		s.printCommandHelp("queue", nil)
+		return nil
+	}
+	var submitNow bool
+	var source string
+	parsed, err := s.parseCommandFlags(rest, []flagDef{
+		{name: "now", kind: flagBool, onBool: func(v bool) { submitNow = v }},
+		{name: "submit-now", kind: flagBool, onBool: func(v bool) { submitNow = v }},
+		{name: "source", kind: flagString, onString: func(v string) { source = v }},
+	})
+	if err != nil {
+		return err
+	}
+	if s.global.Help {
+		s.printCommandHelp("queue", nil)
+		return nil
+	}
+	c, err := s.dial(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+
+	resolved, err := s.resolveBlock(ctx, c, "")
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "ls", "list":
+		raw, err := c.RawCall(ctx, "weft.terminal.queue_list", resolved.SessionID, map[string]any{"block_id": resolved.Block.BlockID})
+		if err != nil {
+			return err
+		}
+		if s.global.JSON {
+			return s.writeJSON(json.RawMessage(raw))
+		}
+		var res struct {
+			Prompts []protocol.QueuedPrompt `json:"prompts"`
+		}
+		_ = json.Unmarshal(raw, &res)
+		if len(res.Prompts) == 0 {
+			fmt.Fprintln(s.stdout, "Prompt queue is empty.")
+			return nil
+		}
+		tw := tabwriter.NewWriter(s.stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "ID\tSOURCE\tTEXT")
+		for _, qp := range res.Prompts {
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", qp.ID, qp.Source, qp.Text)
+		}
+		return tw.Flush()
+	case "clear":
+		raw, err := c.RawCall(ctx, "weft.terminal.queue_clear", resolved.SessionID, map[string]any{"block_id": resolved.Block.BlockID})
+		if err != nil {
+			return err
+		}
+		if s.global.JSON {
+			return s.writeJSON(json.RawMessage(raw))
+		}
+		fmt.Fprintln(s.stdout, "Cleared prompt queue.")
+		return nil
+	case "add", "push":
+		text := strings.TrimSpace(strings.Join(parsed.positionals, " "))
+		if text == "" {
+			return errUsage("queue add requires prompt text")
+		}
+		if source == "" {
+			source = "cli"
+		}
+		raw, err := c.RawCall(ctx, "weft.terminal.queue_prompt", resolved.SessionID, map[string]any{
+			"block_id": resolved.Block.BlockID,
+			"text":     text,
+			"source":   source,
+			"now":      submitNow,
+		})
+		if err != nil {
+			return err
+		}
+		if s.global.JSON {
+			return s.writeJSON(json.RawMessage(raw))
+		}
+		var res struct {
+			Status string `json:"status"`
+			Queued int    `json:"queued"`
+		}
+		_ = json.Unmarshal(raw, &res)
+		fmt.Fprintf(s.stdout, "Prompt %s (queued=%d)\n", res.Status, res.Queued)
+		return nil
+	default:
+		return errUsage("unknown queue subcommand %q (want: list, clear, add)", sub)
+	}
 }

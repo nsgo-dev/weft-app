@@ -325,10 +325,17 @@ func (v View) Render(cx *core.Scope) core.Node {
 					Overflow:   core.Hidden,
 				},
 				Children: []core.Node{
-					// Empty fallback when no panes exist
+					// Empty fallback when no panes exist (neither tiled nor floating)
 					core.Show{
 						When: func() bool {
-							return len(tiledBlockIDs()) == 0
+							store.Rev.Get()
+							if len(tiledBlockIDs()) > 0 {
+								return false
+							}
+							if w := store.ActiveWindow(); w != nil && w.Layout != nil && len(w.Layout.Floating) > 0 {
+								return false
+							}
+							return true
 						},
 						Then: func(cx *core.Scope) core.Node {
 							return core.View{

@@ -208,14 +208,14 @@ func (v View) Render(cx *core.Scope) core.Node {
 			{tr.MenuFontInc, "client.font.increase", "mod+=", nil},
 			{tr.MenuFontDec, "client.font.decrease", "mod+-", nil},
 			{tr.MenuFontReset, "client.font.reset", "mod+0", nil},
-			{"Previous Command Prompt", "client.prompt.previous", "mod+up", nil},
-			{"Next Command Prompt", "client.prompt.next", "mod+down", nil},
-			{"Jump to Next Unread Agent", "client.unread.next", "shift+mod+u", nil},
-			{"Open Built-in Browser Split", "client.browser.open", "", map[string]any{"url": "http://127.0.0.1:3000"}},
-			{"Open Live Git Diff Split", "client.diff.open", "", map[string]any{"source": "unstaged"}},
-			{"Save Current Layout as Recipe", "client.recipe.save", "", nil},
-			{"Toggle Quick Terminal", "client.quick_terminal.toggle", "alt+grave", nil},
-			{"AI Coding Agents & Hooks…", "client.settings.agents", "", nil},
+			{tr.MenuPrevPrompt, "client.prompt.previous", "mod+up", nil},
+			{tr.MenuNextPrompt, "client.prompt.next", "mod+down", nil},
+			{tr.JumpNextUnread, "client.unread.next", "shift+mod+u", nil},
+			{tr.OpenBrowserSplit, "client.browser.open", "", map[string]any{"url": "http://127.0.0.1:3000"}},
+			{tr.OpenDiffSplit, "client.diff.open", "", map[string]any{"source": "unstaged"}},
+			{tr.SaveRecipe, "client.recipe.save", "", nil},
+			{tr.ToggleQuickTerminal, "client.quick_terminal.toggle", "alt+grave", nil},
+			{tr.AgentsAndHooks, "client.settings.agents", "", nil},
 		}
 		for i, a := range actions {
 			if q == "" && i >= maxPaletteEmptyActions {
@@ -257,8 +257,8 @@ func (v View) Render(cx *core.Scope) core.Node {
 			r := r
 			add(entry{
 				ID:       "recipe-" + r.Name,
-				Group:    "Recipes",
-				Title:    "Recipe: " + r.Name,
+				Group:    tr.Recipes,
+				Title:    r.Name,
 				Subtitle: r.Description,
 				IconKind: iconLayout,
 				Run:      func() { store.OpenRecipe(r.Name) },

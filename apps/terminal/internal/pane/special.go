@@ -37,6 +37,34 @@ func (v View) renderSpecialPane(cx *core.Scope, blk *state.BlockState) core.Node
 	}
 }
 
+func specialPaneStyle(store *state.Store, blockID string) core.Style {
+	store.Rev.Get()
+	p := store.Palette()
+	st := store.Settings.Get()
+	focused := false
+	multi := false
+	if w := store.ActiveWindow(); w != nil && w.Layout != nil {
+		focused = w.Layout.FocusedBlockID == blockID
+		if w.Layout.Tiled != nil && w.Layout.Tiled.Tree != nil {
+			multi = len(w.Layout.Tiled.Tree.BlockOrder()) > 1
+		}
+	}
+	var borders core.Edges
+	var borderColors core.EdgeColors
+	if focused && st.ActivePaneBorder && multi {
+		borders = core.Edges{Top: 1.5}
+		borderColors = core.EdgeColors{Top: theme.WithAlpha(p.Accent, 0.72)}
+	}
+	return core.Style{
+		FlexGrow:     1,
+		FlexShrink:   core.Shrink(1),
+		MinWidth:     core.Pt(0),
+		MinHeight:    core.Pt(0),
+		Borders:      borders,
+		BorderColors: borderColors,
+	}
+}
+
 func (v View) renderBrowserPane(cx *core.Scope, blk *state.BlockState) core.Node {
 	store := v.Store
 	initURL := blk.URL
@@ -59,8 +87,32 @@ func (v View) renderBrowserPane(cx *core.Scope, blk *state.BlockState) core.Node
 		blk.Title = u
 		currentURL.Set(u)
 		urlDraft.Set(u)
+		if cx.Env().HasWebView() {
+			webRef.Load(core.WebSource{Src: u})
+		}
 		store.BumpStatus()
+		if store.HasRemoteServer() {
+			bid := v.BlockID
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				_, _ = store.CallServerRPC(ctx, "weft.browser.navigate", map[string]any{"block_id": bid, "url": u})
+				cancel()
+			}()
+		}
 	}
+
+	// React to server-pushed URL updates (e.g. from `weft browser` or another client).
+	cx.Effect(func() {
+		store.StatusRev.Get()
+		if blk.URL != "" && blk.URL != currentURL.Get() {
+			u := blk.URL
+			currentURL.Set(u)
+			urlDraft.Set(u)
+			if cx.Env().HasWebView() {
+				webRef.Load(core.WebSource{Src: u})
+			}
+		}
+	})
 
 	toolBtn := func(testID string, icon func() *core.SVG, onPress func()) core.Node {
 		return core.View{
@@ -89,7 +141,12 @@ func (v View) renderBrowserPane(cx *core.Scope, blk *state.BlockState) core.Node
 
 	return core.View{
 		TestID: "pane-browser-" + v.BlockID,
-		Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), MinHeight: core.Pt(0)},
+		OnPressDown: func(core.PressEvent) {
+			store.FocusBlock(v.BlockID)
+		},
+		StyleFunc: func() core.Style {
+			return specialPaneStyle(store, v.BlockID)
+		},
 		Children: []core.Node{
 			// Browser navigation toolbar
 			core.View{
@@ -142,41 +199,43 @@ func (v View) renderBrowserPane(cx *core.Scope, blk *state.BlockState) core.Node
 					}),
 				},
 			},
-			// Native WebView surface (falls back cleanly when headless/no WebView)
-			core.Dynamic(func(cx *core.Scope) core.Node {
-				u := currentURL.Get()
+			// Native WebView surface mounted once (uses webRef.Load on URL changes so Back/Forward history persists).
+			func() core.Node {
 				if !cx.Env().HasWebView() {
-					p := store.Palette()
-					return core.View{
-						TestID: "browser-fallback-" + v.BlockID,
-						Style: core.Style{
-							FlexGrow:       1,
-							AlignItems:     core.AlignCenter,
-							JustifyContent: core.JustifyCenter,
-							Gap:            8,
-							Padding:        core.All(24),
-							Background:     p.TermBG,
-						},
-						Children: []core.Node{
-							ui.Icon(lucide.Globe, 28, ui.Fixed(p.Accent)),
-							core.Text{Content: u, Style: core.Style{FontSize: 13, FontWeight: ui.Semibold, Color: p.Text}},
-							core.Text{Content: "Built-in WebView pane active (native rendering on desktop/mobile)", Style: core.Style{FontSize: 11.5, Color: p.TextMuted}},
-						},
-					}
+					return core.Dynamic(func(cx *core.Scope) core.Node {
+						u := currentURL.Get()
+						p := store.Palette()
+						return core.View{
+							TestID: "browser-fallback-" + v.BlockID,
+							Style: core.Style{
+								FlexGrow:       1,
+								AlignItems:     core.AlignCenter,
+								JustifyContent: core.JustifyCenter,
+								Gap:            8,
+								Padding:        core.All(24),
+								Background:     p.TermBG,
+							},
+							Children: []core.Node{
+								ui.Icon(lucide.Globe, 28, ui.Fixed(p.Accent)),
+								core.Text{Content: u, Style: core.Style{FontSize: 13, FontWeight: ui.Semibold, Color: p.Text}},
+							},
+						}
+					})
 				}
 				return core.WebView{
 					TestID: "browser-webview-" + v.BlockID,
 					Ref:    webRef,
-					Source: core.WebSource{Src: u},
+					Source: core.WebSource{Src: initURL},
 					OnNavigationStateChange: func(nav core.WebNavigation) {
 						if nav.URL != "" {
 							blk.URL = nav.URL
+							currentURL.Set(nav.URL)
 							urlDraft.Set(nav.URL)
 						}
 					},
 					Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), MinHeight: core.Pt(0)},
 				}
-			}),
+			}(),
 		},
 	}
 }
@@ -197,9 +256,26 @@ func (v View) renderDiffPane(cx *core.Scope, blk *state.BlockState) core.Node {
 		blk.DiffSource = src
 		loading.Set(true)
 		dir := blk.Pwd
+		bid := v.BlockID
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
+			if store.HasRemoteServer() {
+				if res, err := store.CallServerRPC(ctx, "weft.diff.read", map[string]any{"block_id": bid, "source": src}); err == nil {
+					if m, ok := res.(map[string]any); ok {
+						if txt, ok := m["diff"].(string); ok {
+							if len(txt) > 128*1024 {
+								txt = txt[:128*1024] + "\n... (truncated)"
+							}
+							cx.Post(func() {
+								diffText.Set(txt)
+								loading.Set(false)
+							})
+							return
+						}
+					}
+				}
+			}
 			args := []string{"--no-pager", "diff"}
 			switch src {
 			case "staged":
@@ -270,7 +346,12 @@ func (v View) renderDiffPane(cx *core.Scope, blk *state.BlockState) core.Node {
 
 	return core.View{
 		TestID: "pane-diff-" + v.BlockID,
-		Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), MinHeight: core.Pt(0)},
+		OnPressDown: func(core.PressEvent) {
+			store.FocusBlock(v.BlockID)
+		},
+		StyleFunc: func() core.Style {
+			return specialPaneStyle(store, v.BlockID)
+		},
 		Children: []core.Node{
 			core.View{
 				StyleFunc: func() core.Style {
@@ -292,9 +373,9 @@ func (v View) renderDiffPane(cx *core.Scope, blk *state.BlockState) core.Node {
 						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4},
 						Children: []core.Node{
 							ui.Icon(lucide.GitCompare, 13.5, func() core.Color { return store.Palette().Accent }),
-							modePill("unstaged", "Unstaged"),
-							modePill("staged", "Staged"),
-							modePill("branch", "Last Commit"),
+							modePill("unstaged", store.Strings().Unstaged),
+							modePill("staged", store.Strings().Staged),
+							modePill("branch", store.Strings().LastCommit),
 						},
 					},
 					core.View{
@@ -390,6 +471,37 @@ func (v View) renderDocumentPane(cx *core.Scope, blk *state.BlockState) core.Nod
 	isMD := blk.Flavor == "markdown"
 
 	reload := func() {
+		bid := v.BlockID
+		method := "weft.file.read"
+		if isMD {
+			method = "weft.markdown.read"
+		}
+		if store.HasRemoteServer() {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				res, err := store.CallServerRPC(ctx, method, map[string]any{"block_id": bid})
+				cancel()
+				if err == nil {
+					if m, ok := res.(map[string]any); ok {
+						if txt, ok := m["content"].(string); ok {
+							if len(txt) > 256*1024 {
+								txt = txt[:256*1024]
+							}
+							cx.Post(func() { content.Set(txt) })
+							return
+						}
+					}
+				}
+				if blk.FilePath == "" {
+					cx.Post(func() { content.Set("(no file path specified)") })
+					return
+				}
+				if err != nil {
+					cx.Post(func() { content.Set("Error reading file: " + err.Error()) })
+				}
+			}()
+			return
+		}
 		if blk.FilePath == "" {
 			content.Set("(no file path specified)")
 			return
@@ -408,7 +520,12 @@ func (v View) renderDocumentPane(cx *core.Scope, blk *state.BlockState) core.Nod
 
 	return core.View{
 		TestID: "pane-" + blk.Flavor + "-" + v.BlockID,
-		Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), MinHeight: core.Pt(0)},
+		OnPressDown: func(core.PressEvent) {
+			store.FocusBlock(v.BlockID)
+		},
+		StyleFunc: func() core.Style {
+			return specialPaneStyle(store, v.BlockID)
+		},
 		Children: []core.Node{
 			core.View{
 				StyleFunc: func() core.Style {

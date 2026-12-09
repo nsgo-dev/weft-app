@@ -1065,7 +1065,7 @@ func (s *runState) cmdTerminfo(ctx context.Context, args []string) error {
 var topLevelCommands = []string{
 	"new", "ls", "list", "run", "exec", "pane", "split", "recipe", "import",
 	"browser", "diff", "view", "markdown",
-	"do", "send", "send-key", "capture",
+	"do", "send", "send-key", "capture", "ports", "process", "ps", "queue", "close",
 	"kill", "open", "cp", "forward", "fwd",
 	"focus", "zoom", "move", "swap", "resize",
 	"session", "window", "block", "client",
@@ -1361,17 +1361,20 @@ Use the ` + "`weft`" + ` CLI to manage persistent Weft sessions, tabs (windows),
 
 ### Running & Controlling Terminals
 - ` + "`weft run --wait [--keep-open] [--dir DIR] [--label NAME] -- <cmd>`" + ` — run in a new block and wait for exit code (` + "`--keep-open`" + ` retains scrollback after exit)
-- ` + "`weft exec [-b BLOCK] [--timeout 30s] -- <cmd>`" + ` / ` + "`weft pane exec ...`" + ` — run a command inside an existing interactive shell pane and return structured output + exit code
+- ` + "`weft exec [-b BLOCK] [--timeout-sec 30] -- <cmd>`" + ` / ` + "`weft pane exec ...`" + ` — run a command inside an existing interactive shell pane and return structured output + exit code
 - ` + "`weft send [-b BLOCK] [--newline | --submit | --submit-now] \"text\"`" + ` — type input or queue a FIFO follow-up prompt safely (` + "`--submit`" + ` waits if the agent is working or awaiting approval)
+- ` + "`weft queue <list|clear|add> [-b BLOCK] [TEXT]`" + ` — inspect, clear, or add queued follow-up prompts
+- ` + "`weft ports [-b BLOCK] --json`" + ` / ` + "`weft process [-b BLOCK] --json`" + ` — inspect listening TCP ports and process trees owned by Weft terminal panes
+- ` + "`weft close [BLOCK]`" + ` — close a block/pane (auto-pruning empty windows)
 - ` + "`weft send-key [-b BLOCK] ctrl+c`" + ` — send control or navigation keys
 - ` + "`weft capture [-b BLOCK] [--lines N] [--scrollback] [--trim] [--format text|ansi|html]`" + ` — read terminal screen
 - ` + "`weft wait [-b BLOCK] [--status done,blocked,error] [--timeout 5m]`" + ` — wait for exit or OSC 7501 status
 - ` + "`weft events [-s SESSION] [--type TYPE] --json`" + ` — stream NDJSON server events
 
 ### Built-in Panes, Recipes & Config Import
-- ` + "`weft browser <URL>`" + ` / ` + "`weft diff [DIR]`" + ` / ` + "`weft markdown <FILE>`" + ` / ` + "`weft view <FILE>`" + ` — open native Browser, live Git Diff, Markdown, or File Viewer split panes
+- ` + "`weft browser <URL>`" + ` / ` + "`weft diff [DIR] [--staged|--branch]`" + ` / ` + "`weft markdown <FILE>`" + ` / ` + "`weft view <FILE>`" + ` — open native Browser, live Git Diff, Markdown, or File Viewer split panes
 - ` + "`weft recipe list|save|open|delete`" + ` — save and instantiate multi-pane workspace layout recipes
-- ` + "`weft import <ghostty|kitty|alacritty> [PATH] [--write]`" + ` — convert existing terminal config to Weft Lua
+- ` + "`weft import <ghostty|kitty|alacritty> [--path FILE] [--apply]`" + ` — convert existing terminal config to Weft Lua
 
 ### Layout, Actions & Remote Operations
 - ` + "`weft focus [TARGET | --direction left|right|up|down|next|prev]`" + `

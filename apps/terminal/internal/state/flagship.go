@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/base/terminal"
+	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/weft-app/pkg/config"
 	"github.com/nsgo-dev/weft-app/pkg/layout"
 	"github.com/nsgo-dev/weft-app/pkg/protocol"
@@ -60,7 +62,8 @@ func (s *Store) createSpecialBlockWithID(blockID, flavor, label, urlStr, filePat
 }
 
 // OpenSpecialPane opens a built-in non-terminal split pane (browser, diff, markdown, or file)
-// beside the currently focused pane.
+// beside the currently focused pane. When connected to a Weft server, the block is created
+// authoritatively on the server via split.new so remote sync preserves it and remote RPCs work.
 func (s *Store) OpenSpecialPane(flavor, label, urlOrPath, diffSource string) *BlockState {
 	sess := s.ActiveSession()
 	win := s.ActiveWindow()
@@ -87,6 +90,59 @@ func (s *Store) OpenSpecialPane(flavor, label, urlOrPath, diffSource string) *Bl
 	}
 
 	target := win.Layout.FocusedBlockID
+	if rs, ok := s.backend.(RemoteSyncer); ok && target != "" {
+		args := map[string]any{}
+		switch flavor {
+		case "browser":
+			args["url"] = urlStr
+		case "markdown", "file":
+			args["path"] = filePath
+		case "diff":
+			args["source"] = diffSource
+		}
+		params := map[string]any{
+			"target_block_id": target,
+			"direction":       "right",
+			"flavor":          flavor,
+			"label":           label,
+			"dir":             pwd,
+			"args":            args,
+			"focus":           true,
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		res, err := rs.SyncRawCall(ctx, "split.new", sess.SessionID, params)
+		cancel()
+		if err == nil && res != nil {
+			if raw, merr := json.Marshal(res); merr == nil {
+				var bv protocol.BlockView
+				if uerr := json.Unmarshal(raw, &bv); uerr == nil && bv.BlockID != "" {
+					blk := s.createSpecialBlockWithID(bv.BlockID, flavor, label, urlStr, filePath, diffSource, pwd)
+					if bv.Title != "" {
+						blk.Title = bv.Title
+					}
+					if bv.URL != "" {
+						blk.URL = bv.URL
+					}
+					if bv.FilePath != "" {
+						blk.FilePath = bv.FilePath
+					}
+					if bv.DiffSource != "" {
+						blk.DiffSource = bv.DiffSource
+					}
+					if win.Layout.Tiled.Tree == nil {
+						win.Layout.Tiled.Tree = layout.NewTree(blk.BlockID)
+					} else {
+						_ = win.Layout.Tiled.Tree.Split(target, layout.DirRight, blk.BlockID)
+					}
+					win.Layout.FocusedBlockID = blk.BlockID
+					win.Layout.ZoomedBlockID = ""
+					s.bump()
+					return blk
+				}
+			}
+		}
+	}
+
 	blk := s.createSpecialBlockWithID(protocol.NewBlockID(), flavor, label, urlStr, filePath, diffSource, pwd)
 	if win.Layout.Tiled.Tree == nil {
 		win.Layout.Tiled.Tree = layout.NewTree(blk.BlockID)
@@ -97,6 +153,26 @@ func (s *Store) OpenSpecialPane(flavor, label, urlOrPath, diffSource string) *Bl
 	win.Layout.ZoomedBlockID = ""
 	s.bump()
 	return blk
+}
+
+// HasRemoteServer reports whether the Store is currently connected to a Weft server daemon/host.
+func (s *Store) HasRemoteServer() bool {
+	s.mu.Lock()
+	_, ok := s.backend.(RemoteSyncer)
+	s.mu.Unlock()
+	return ok
+}
+
+// CallServerRPC invokes an RPC method on the connected Weft server for the active session.
+func (s *Store) CallServerRPC(ctx context.Context, method string, params map[string]any) (any, error) {
+	s.mu.Lock()
+	rs, ok := s.backend.(RemoteSyncer)
+	s.mu.Unlock()
+	if !ok {
+		return nil, fmt.Errorf("not connected to remote server")
+	}
+	sessID := core.Untracked(s.cx, s.ActiveSessionID.Get)
+	return rs.SyncRawCall(ctx, method, sessID, params)
 }
 
 // JumpNextUnread focuses the highest-priority unread/attention pane across all sessions & tabs
@@ -183,14 +259,25 @@ func (s *Store) QueuePrompt(blockID, text string, submitNow bool) error {
 	if rs, ok := s.backend.(RemoteSyncer); ok {
 		sessID := s.ActiveSessionID.Get()
 		go func() {
-			_, err := rs.SyncRawCall(context.Background(), "weft.terminal.queue_prompt", sessID, map[string]any{
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			res, err := rs.SyncRawCall(ctx, "weft.terminal.queue_prompt", sessID, map[string]any{
 				"block_id": blockID,
 				"text":     text,
 				"now":      submitNow,
 				"source":   "gui",
 			})
+			cancel()
 			if err != nil {
 				s.post(func() { s.Notify(err.Error()) })
+				return
+			}
+			s.refreshBlockPromptQueueAsync(sessID, blockID)
+			if m, ok := res.(map[string]any); ok {
+				if st, _ := m["status"].(string); st == "queued" {
+					if qf, ok := m["queued"].(float64); ok {
+						s.post(func() { s.Notify(fmt.Sprintf("Queued prompt (%d pending)", int(qf))) })
+					}
+				}
 			}
 		}()
 		return nil
@@ -454,6 +541,30 @@ func (s *Store) snapshotLocalRecipeNode(n *layout.Node) *config.RecipeNode {
 
 // OpenRecipe applies a named workspace layout recipe into the current session.
 func (s *Store) OpenRecipe(name string) {
+	if rs, ok := s.backend.(RemoteSyncer); ok {
+		sessID := s.ActiveSessionID.Get()
+		pwd := ""
+		if blk := s.ActiveBlock(); blk != nil && blk.Pwd != "" && blk.Pwd != "~" {
+			pwd = blk.Pwd
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			_, err := rs.SyncRawCall(ctx, "recipe.open", sessID, map[string]any{
+				"name": name,
+				"dir":  pwd,
+			})
+			cancel()
+			s.post(func() {
+				if err != nil {
+					s.Notify(err.Error())
+					return
+				}
+				s.scheduleRemoteSync()
+				s.Notify("Opened recipe \"" + name + "\"")
+			})
+		}()
+		return
+	}
 	recipe, ok, err := config.GetRecipe("", name)
 	if err != nil || !ok {
 		s.Notify("Recipe not found: " + name)
@@ -468,6 +579,48 @@ func (s *Store) OpenRecipe(name string) {
 		s.applyLocalRecipeSplits(w, w.Layout.FocusedBlockID, rw.Tree)
 	}
 	s.Notify("Opened recipe \"" + recipe.Name + "\"")
+}
+
+func (s *Store) refreshBlockPromptQueueAsync(sessionID, blockID string) {
+	if blockID == "" {
+		return
+	}
+	s.mu.Lock()
+	rs, ok := s.backend.(RemoteSyncer)
+	s.mu.Unlock()
+	if !ok {
+		return
+	}
+	if sessionID == "" {
+		sessionID = core.Untracked(s.cx, s.ActiveSessionID.Get)
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		res, err := rs.SyncRawCall(ctx, "weft.terminal.queue_list", sessionID, map[string]any{"block_id": blockID})
+		cancel()
+		if err != nil || res == nil {
+			return
+		}
+		raw, merr := json.Marshal(res)
+		if merr != nil {
+			return
+		}
+		var payload struct {
+			Prompts []protocol.QueuedPrompt `json:"prompts"`
+		}
+		if uerr := json.Unmarshal(raw, &payload); uerr != nil {
+			return
+		}
+		s.post(func() {
+			if s.closed.Load() {
+				return
+			}
+			if blk := s.Blocks[blockID]; blk != nil {
+				blk.QueuedPrompts = payload.Prompts
+				s.bumpStatus()
+			}
+		})
+	}()
 }
 
 func (s *Store) applyLocalRecipeSplits(w *WindowState, anchorBlockID string, node *config.RecipeNode) {

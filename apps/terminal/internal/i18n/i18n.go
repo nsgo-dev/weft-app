@@ -273,6 +273,40 @@ type Strings struct {
 	Select             string
 	Delete             string
 	DirectConnect      string
+
+	// Ports, Inspector, Special Panes & Palette localization
+	Ports               string
+	SessionTab          string
+	HostLabel           string
+	AgentLabel          string
+	StatusLabel         string
+	PaneIDLabel         string
+	PromptQueue         string
+	QueuePlaceholder    string
+	QueueAction         string
+	QueuedPrefix        string
+	AgentInbox          string
+	Clear               string
+	NextUnread          string
+	GitDiff             string
+	Browser             string
+	Recipes             string
+	OpenBrowserSplit    string
+	OpenDiffSplit       string
+	SaveRecipe          string
+	ToggleQuickTerminal string
+	JumpNextUnread      string
+	AgentsAndHooks      string
+	Unstaged            string
+	Staged              string
+	LastCommit          string
+	FloatLabel          string
+	ColorBlue           string
+	ColorPurple         string
+	ColorGreen          string
+	ColorAmber          string
+	ColorRose           string
+	ColorCyan           string
 }
 
 var en = Strings{
@@ -520,6 +554,39 @@ var en = Strings{
 	Select:             "Select",
 	Delete:             "Delete",
 	DirectConnect:      "Direct Connect",
+
+	Ports:               "PORTS",
+	SessionTab:          "Session / Tab",
+	HostLabel:           "Host",
+	AgentLabel:          "Agent",
+	StatusLabel:         "Status",
+	PaneIDLabel:         "Pane ID",
+	PromptQueue:         "Prompt Queue",
+	QueuePlaceholder:    "Queue follow-up prompt...",
+	QueueAction:         "Queue",
+	QueuedPrefix:        "Queued",
+	AgentInbox:          "Agent Inbox",
+	Clear:               "Clear",
+	NextUnread:          "Next Unread",
+	GitDiff:             "Git Diff",
+	Browser:             "Browser",
+	Recipes:             "Recipes",
+	OpenBrowserSplit:    "Open Built-in Browser Split",
+	OpenDiffSplit:       "Open Live Git Diff Split",
+	SaveRecipe:          "Save Current Layout as Recipe",
+	ToggleQuickTerminal: "Toggle Quick Terminal",
+	JumpNextUnread:      "Jump to Next Unread Agent",
+	AgentsAndHooks:      "AI Coding Agents & Hooks…",
+	Unstaged:            "Unstaged",
+	Staged:              "Staged",
+	LastCommit:          "Last Commit",
+	FloatLabel:          "Float",
+	ColorBlue:           "Blue",
+	ColorPurple:         "Purple",
+	ColorGreen:          "Green",
+	ColorAmber:          "Amber",
+	ColorRose:           "Rose",
+	ColorCyan:           "Cyan",
 }
 
 var zh = Strings{
@@ -767,6 +834,39 @@ var zh = Strings{
 	Select:             "确认",
 	Delete:             "删除",
 	DirectConnect:      "直连服务器",
+
+	Ports:               "端口",
+	SessionTab:          "会话 / 标签",
+	HostLabel:           "主机",
+	AgentLabel:          "Agent",
+	StatusLabel:         "状态",
+	PaneIDLabel:         "窗格 ID",
+	PromptQueue:         "提示词队列",
+	QueuePlaceholder:    "输入待发送的后续指令...",
+	QueueAction:         "入队",
+	QueuedPrefix:        "队列",
+	AgentInbox:          "Agent 收件箱",
+	Clear:               "清空",
+	NextUnread:          "下一条未读",
+	GitDiff:             "Git 差异",
+	Browser:             "浏览器",
+	Recipes:             "工作区模板",
+	OpenBrowserSplit:    "打开内置浏览器分屏",
+	OpenDiffSplit:       "打开实时 Git 差异分屏",
+	SaveRecipe:          "将当前布局保存为模板",
+	ToggleQuickTerminal: "切换快捷终端",
+	JumpNextUnread:      "跳转到下一条未读 Agent",
+	AgentsAndHooks:      "AI 编程 Agent 与 Hook…",
+	Unstaged:            "未暂存",
+	Staged:              "已暂存",
+	LastCommit:          "最近提交",
+	FloatLabel:          "浮动",
+	ColorBlue:           "蓝色",
+	ColorPurple:         "紫色",
+	ColorGreen:          "绿色",
+	ColorAmber:          "琥珀",
+	ColorRose:           "玫红",
+	ColorCyan:           "青色",
 }
 
 // Resolve returns the localized Strings for override or the active scope locale.
