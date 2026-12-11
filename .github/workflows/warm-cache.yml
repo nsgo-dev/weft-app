@@ -1,0 +1,137 @@
+name: Warm release cache
+
+# A tag's run reads only the caches saved on the default branch, so without this every release compiles every target from scratch. This runs the release builds on main and saves the Go build and module caches the release workflow restores. Nothing is signed, notarized or published.
+on:
+  push:
+    branches: [main]
+    paths:
+      - go.mod
+      - go.sum
+      - .github/workflows/warm-cache.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warm-cache
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: Warm macOS (DMG + CLI)
+    # Same runner, Go version and build commands as the release job, so the cached build matches what it compiles.
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      GOFLAGS: -trimpath
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+          cache: false
+
+      - name: Locate Go caches
+        id: go-cache
+        run: |
+          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "mod=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+
+      # The key is unique per run so every warm-up saves; the restore keys pick up the newest earlier one.
+      - name: Restore Go caches
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ steps.go-cache.outputs.build }}
+            ${{ steps.go-cache.outputs.mod }}
+          key: release-go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          restore-keys: |
+            release-go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-
+            release-go-${{ runner.os }}-${{ runner.arch }}-
+
+      # Unsigned: code signing and notarization do not change what Go compiles.
+      - name: Build macOS apps (arm64 + x64)
+        run: |
+          (cd apps/terminal && go tool nsgo build \
+            -target macos_arm64,macos_x64 \
+            -version 0.1.0 \
+            -output "$RUNNER_TEMP/packages")
+
+      - name: Build macOS weft CLI (arm64 + amd64)
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          for arch in arm64 amd64; do
+            GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/cli-$arch/weft" ./cmd/weft
+          done
+
+      - name: Save Go caches
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ steps.go-cache.outputs.build }}
+            ${{ steps.go-cache.outputs.mod }}
+          key: release-go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+
+  linux-and-windows:
+    name: Warm Linux & Windows (Installers + CLI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GOFLAGS: -trimpath
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+          cache: false
+
+      - name: Locate Go caches
+        id: go-cache
+        run: |
+          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "mod=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Go caches
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ steps.go-cache.outputs.build }}
+            ${{ steps.go-cache.outputs.mod }}
+          key: release-go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          restore-keys: |
+            release-go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-
+            release-go-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install NSIS for Windows installers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nsis
+
+      - name: Build Windows & Linux desktop installers via nsgo build
+        run: |
+          (cd apps/terminal && go tool nsgo build \
+            -target windows_x64,windows_arm64,linux_x64,linux_arm64 \
+            -version 0.1.0 \
+            -output "$RUNNER_TEMP/packages")
+
+      - name: Build Linux & Windows weft CLI
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          for spec in "linux amd64 ''" "linux arm64 ''" "windows amd64 .exe"; do
+            read -r goos goarch ext <<< "$spec"
+            ext="${ext//\'/}"
+            GOOS="$goos" GOARCH="$goarch" go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/cli-${goos}-${goarch}/weft${ext}" ./cmd/weft
+          done
+
+      - name: Save Go caches
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ steps.go-cache.outputs.build }}
+            ${{ steps.go-cache.outputs.mod }}
+          key: release-go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
