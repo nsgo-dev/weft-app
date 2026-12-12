@@ -208,7 +208,8 @@ jobs:
 
   linux-and-windows:
     name: Build Linux & Windows (Installers + CLI)
-    runs-on: ubuntu-latest
+    # Same runner as warm-cache.yml's job, so the cache it saved restores here: NSGO_TEST_RUNNER=cirun-linux moves both to a GCP Spot VM defined in nsgo-dev/.cirun. It only builds; publish stays on a hosted runner.
+    runs-on: ${{ vars.NSGO_TEST_RUNNER && format('{0}--{1}', vars.NSGO_TEST_RUNNER, github.run_id) || 'ubuntu-latest' }}
     timeout-minutes: 30
     permissions:
       contents: read
