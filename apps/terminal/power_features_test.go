@@ -180,7 +180,7 @@ func TestLayoutPresetsPaneSwapInspectorAndQuickSelect(t *testing.T) {
 	// Quick-Select overlay with real URL in active terminal scrollback.
 	scopeRun(a, store, func() {
 		blk := store.ActiveBlock()
-		blk.Terminal.Feed([]byte("preview ready: https://weft.nsgo.dev/docs/mobile\r\n"))
+		blk.Terminal.Feed([]byte("preview ready: https://nsgo.dev/weft/docs/mobile/\r\n"))
 	})
 	a.Press("id:statusbar-quickselect")
 	a.Find("id:quickselect-modal")

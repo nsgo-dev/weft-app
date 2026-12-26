@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nsgo.dev"><img alt="Website" src="https://img.shields.io/badge/Website-nsgo.dev-0969da"></a>
+  <a href="https://nsgo.dev/weft/"><img alt="Website" src="https://img.shields.io/badge/Website-nsgo.dev%2Fweft-0969da"></a>
   <a href="https://nsgo.dev/sponsors/"><img alt="Sponsors" src="https://img.shields.io/badge/Sponsors-nsgo.dev-ea4aaa?logo=githubsponsors&logoColor=white"></a>
 </p>
 
@@ -27,7 +27,7 @@
 
 ## Features
 
-- A background `weft` server owns shells, tabs and splits, so closing or restarting a client never stops them.
+- With the CLI installed, a background `weft` server owns shells, tabs and splits, so quitting the app never stops them.
 - Native apps on macOS, Windows, Linux, iOS, Android and Web/WASM; phones pair with a desktop through a QR code.
 - Live status for AI coding agents, with hooks for Claude Code, Codex CLI and Gemini CLI.
 - A per-pane prompt queue and an agent inbox, so follow-up prompts wait until an agent is idle.
@@ -37,20 +37,17 @@
 
 ## Install
 
-Download the app for your platform from [GitHub Releases](https://github.com/nsgo-dev/nsgo-terminal/releases/latest). Each release ships these assets with SHA-256 checksums:
+Download the app for your platform from [GitHub Releases](https://github.com/nsgo-dev/nsgo-terminal/releases/latest). v0.1.2 ships these assets with SHA-256 checksums:
 
 | Platform | Release assets |
 | --- | --- |
 | macOS | DMG and CLI (arm64, x64) |
-| Windows | Installer and CLI (x64, arm64) |
+| Windows | Installer (x64, arm64) and CLI (x64) |
 | Linux | Desktop packages and CLI (x64, arm64) |
-| Android | arm64 APK |
-| iOS | arm64 device IPA |
-| Web/WASM | Static client ZIP to serve over HTTP(S) |
 
-The mobile and web clients connect to a Weft server running elsewhere.
+v0.1.2 has no iOS, Android or web client, so [build them from source](#development) for now. They connect to a Weft server running elsewhere.
 
-To install only the CLI on macOS or Linux:
+Install the CLI too: without it, the app runs the server itself and sessions end when you quit. On macOS or Linux:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nsgo-dev/nsgo-terminal/main/scripts/install.sh | sh
@@ -81,7 +78,7 @@ curl -fsSL https://raw.githubusercontent.com/nsgo-dev/nsgo-terminal/main/scripts
 
 4. Pair a phone with `weft pair open`, or import an existing config with `weft import ghostty --apply`.
 
-Run `weft help` for every command; the [guides](docs/public/en/index.md) cover configuration, agents and mobile pairing.
+Run `weft help` for every command; the [guides](https://nsgo.dev/weft/docs/) cover configuration, agents and mobile pairing.
 
 ## Build your own terminal app
 
@@ -92,6 +89,8 @@ Weft is built from the Go packages in this repository, and your NSGo app can imp
 | A finished terminal app under your own name | `pkg/app` |
 | Terminals with tabs and splits inside your own app | `pkg/workspace` |
 | Only the server, client, protocol or layout | The other packages under `pkg/` |
+
+`pkg/app` and `pkg/workspace` are not in v0.1.2, so get them from `main`:
 
 ```sh
 go get github.com/nsgo-dev/nsgo-terminal@main
@@ -126,17 +125,16 @@ func Root(cx *core.Scope) core.Node {
 
 Panes run the user's shell by default. Set `Options.Open` to connect them to any `io.ReadWriteCloser` instead, such as a session on a remote server. This also works on phones and the web.
 
-Read the [embedding guide](docs/public/en/embed.md) for sessions, saved layouts and settings. Run `go tool nsgo dev` in [`examples/minimal`](examples/minimal) or [`examples/embedded`](examples/embedded) to try each one.
+Read the [embedding guide](https://nsgo.dev/weft/docs/embed/) for sessions, saved layouts and settings. Run `go tool nsgo dev` in [`examples/minimal`](examples/minimal) or [`examples/embedded`](examples/embedded) to try each one.
 
 ## Development
 
-Requires Go 1.27.5. iOS builds need a Mac with Xcode; the website needs Bun.
+Requires Go 1.27.5. iOS builds need a Mac with Xcode.
 
 ```sh
 make install-cli    # build the weft CLI into ~/.local/bin
 make test-all       # cross-platform go vet, race tests and headless NSGo UI tests
 make test-macos     # native macOS visual acceptance suite
-make website        # typecheck and build the website
 ```
 
 Run the app from source with `go tool nsgo dev` in `apps/terminal`, or an example in its directory. Build a platform package with `make build-macos`, `build-windows`, `build-linux`, `build-android`, `build-ios` or `build-web`.

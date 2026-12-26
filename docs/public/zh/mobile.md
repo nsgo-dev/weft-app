@@ -5,6 +5,8 @@ description: 通过二维码、6 位验证码、自动重连、一键 Agent 审�
 
 Weft 通过纯 Go WebSocket（`ws://` / `wss://`）将桌面端的持久化终端会话无缝延伸至 **iOS** 与 **Android**。在局域网或 Tailscale 下扫一扫二维码即可接入，切网自动重连，随时查看并审批运行中的 AI 编程 Agent。
 
+v0.1.2 没有 iOS 与 Android 版下载，目前需要[从源码构建移动应用](quick-start.md#ios-与-android)。
+
 ## 配对原理
 
 桌面端与移动端采用**短时效配对会话 + 6 位验证码确认 + 单设备独立令牌**机制：

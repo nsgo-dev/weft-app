@@ -2,11 +2,6 @@
 bin/
 dist/
 apps/terminal/dist/
-apps/website/dist/
-apps/website/node_modules/
-apps/website/.output/
-apps/website/.vinxi/
-apps/website/.tanstack/
 .nsgo/
 *.exe
 *.app

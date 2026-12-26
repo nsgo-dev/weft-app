@@ -11,6 +11,8 @@ Everything you see in Weft is available as Go packages, and Weft itself is built
 | Terminals with tabs and splits inside an app of your own | `github.com/nsgo-dev/nsgo-terminal/pkg/workspace` |
 | The server, client, protocol, layout or OSC parser alone | The other packages under `pkg/` |
 
+`pkg/app` and `pkg/workspace` are not in v0.1.2, so get them from `main`:
+
 ```sh
 go get github.com/nsgo-dev/nsgo-terminal@main
 go get -tool github.com/nsgo-dev/nsgo/cmd/nsgo

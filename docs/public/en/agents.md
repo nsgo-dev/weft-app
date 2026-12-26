@@ -251,6 +251,8 @@ Example `block.status_changed` event payload:
 
 ## Make agents aware of Weft at startup
 
+In v0.1.2, `weft skill setup` only installs one skill file. The options, agent detection and hooks below are newer.
+
 Make sure the updated `weft` is on the agent's `PATH`. Preview the affected files before installing. In Codex, review and trust the Weft command in `/hooks`, then start a new session inside a Weft pane.
 
 ```bash

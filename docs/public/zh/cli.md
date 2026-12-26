@@ -5,6 +5,8 @@ description: Weft 全部命令行子命令、全局连接参数与 JSON 自动�
 
 `weft` CLI 通过 JSON-RPC 控制协议与本地或远程 Weft 服务端通信。所有子命令均支持 `--json` 结构化输出，便于 Shell 脚本与 AI 编程 Agent 调用。
 
+标有“v0.1.2 尚未包含”的命令比该版本新，需要[从源码构建 CLI](quick-start.md#从源码构建) 才能使用。
+
 ## 全局参数
 
 | 参数 | 环境变量 | 说明 |
@@ -63,9 +65,11 @@ weft pane run -b blk_01j9 -- git status -sb
 weft pane list --json
 weft pane capture blk_01j9 --lines 80
 weft pane split --split=right
+weft pane close blk_01j9
+
+# v0.1.2 尚未包含
 weft pane rename blk_01j9 logs
 weft pane zoom blk_01j9 --on
-weft pane close blk_01j9
 ```
 
 ### `weft split`
@@ -90,7 +94,7 @@ weft recipe delete my-stack
 在终端旁打开内置非终端分屏窗格（`--split right|down`，默认 `right`）：
 
 - `weft browser open <url> [--split right|down]` — 打开原生 WebView 浏览器窗格（默认地址 `http://127.0.0.1:3000`）。
-- `weft diff [--staged|--branch] [--split right|down] [--dir PATH]` — 打开实时 Git Diff 视图窗格（默认查看未暂存变更）。
+- `weft diff [--staged|--branch] [--split right|down] [--dir PATH]` — 打开实时 Git Diff 视图窗格（默认查看未暂存变更）。`--branch` 只显示最近一次提交，不是整个分支的改动。
 - `weft view <file> [--split right|down]` — 打开带行号的只读文件查看器（`.md` / `.markdown` 文件自动切换为 Markdown 预览）。
 - `weft markdown <file> [--split right|down]` — 打开渲染后的 Markdown 预览窗格。
 
@@ -231,11 +235,15 @@ weft resize -b blk_01j9 --direction right --ratio 0.6
 ```bash
 weft session inspect dev --json
 weft session rename dev api-refactor
-weft session move api-refactor --index 1
 weft session undo-close
+
+# v0.1.2 尚未包含
+weft session move api-refactor --index 1
 ```
 
 ### `weft tab` / `weft window`
+v0.1.2 只有 `weft window`，没有 `next`、`previous` 和 `--env`，移动标签页用 `move [WINDOW] INDEX` 或 `--to-session SESSION`。
+
 用 `weft tab` 或 `weft window` 管理标签页。可以传入 ID、名称或从 1 开始的序号。重命名时优先使用指定的标签页，其次是调用窗格所属的标签页，最后才是当前活动标签页。也可以写成 `weft rename tab`。
 
 移动标签页和会话时，`--index` 从 1 开始。用 `--to` 跨会话移动时保留目标会话的当前标签，加 `--focus` 可选中移入的标签页。
@@ -251,7 +259,7 @@ weft window focus --next
 ```
 
 ### `weft app`
-用 `weft app` 控制桌面应用窗口，用 `weft zoom` 放大单个窗格。有多个图形客户端时，用 `weft client ls` 查看完整 ID，通过 `-C` 或 `WEFT_CLIENT` 选择。客户端需要允许远程控制。`app restore` 还原最大化前的大小，`app fullscreen --off` 退出全屏。
+v0.1.2 尚未包含。用 `weft app` 控制桌面应用窗口，用 `weft zoom` 放大单个窗格。有多个图形客户端时，用 `weft client ls` 查看完整 ID，通过 `-C` 或 `WEFT_CLIENT` 选择。客户端需要允许远程控制。`app restore` 还原最大化前的大小，`app fullscreen --off` 退出全屏。
 
 ```bash
 weft app maximize
@@ -342,6 +350,8 @@ weft api session.list '{}'
 
 ```bash
 weft actions --json
+
+# v0.1.2 尚未包含
 weft do client.tab.rename label=logs
 weft do pane.split.down
 weft do pane.focus.up
@@ -415,9 +425,11 @@ weft keymap --mode repeat
 ```bash
 weft hosts ls
 weft hosts add prod ssh://ops@10.0.4.12
+weft hosts remove prod
+
+# v0.1.2 尚未包含
 weft hosts edit prod --label staging
 weft hosts check staging
-weft hosts remove staging
 ```
 
 ### `weft whoami`
@@ -431,6 +443,9 @@ weft whoami --json
 查看或安装终端类型定义（`status`、`show`、`setup`/`install`）。
 
 ```bash
+weft terminfo install
+
+# v0.1.2 尚未包含
 weft terminfo status
 weft terminfo setup
 ```
@@ -443,6 +458,8 @@ weft completion zsh > "${fpath[1]}/_weft"
 ```
 
 ### `weft skill`
+v0.1.2 的 `setup`、`show` 和 `remove` 只管理一个 Skill 文件，没有下面的选项和 Hook。
+
 检测 Agent 并安装 Skill。Claude Code 和 Codex 还会安装 `SessionStart` Hook。用 `--agent` 选择目标，可重复指定。Codex 用户需在 `/hooks` 中核对并信任命令。
 
 ```bash

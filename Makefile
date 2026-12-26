@@ -1,4 +1,4 @@
-.PHONY: build-cli install-cli build-macos build-windows build-linux build-android build-ios build-web doctor test test-headless test-macos test-all vet-all website clean
+.PHONY: build-cli install-cli build-macos build-windows build-linux build-android build-ios build-web doctor test test-headless test-macos test-all vet-all clean
 
 INSTALL_DIR ?= $(HOME)/.local/bin
 
@@ -48,8 +48,5 @@ vet-all:
 	GOOS=windows CGO_ENABLED=0 go vet ./pkg/... ./internal/... ./cmd/... ./apps/terminal/... ./examples/...
 	GOOS=js GOARCH=wasm go vet ./pkg/protocol/... ./pkg/layout/... ./pkg/osc/... ./pkg/config/... ./pkg/client/... ./pkg/workspace/... ./pkg/app/... ./internal/... ./apps/terminal/... ./examples/...
 
-website:
-	cd apps/website && bun install && bun run check && bun run build
-
 clean:
-	rm -rf bin dist dist-desktop apps/terminal/dist apps/website/dist
+	rm -rf bin dist dist-desktop apps/terminal/dist

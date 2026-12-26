@@ -11,13 +11,13 @@ description: Weft 概览——基于 NSGo 与 libghostty-vt 打造的跨平台�
 
 Weft 用一套纯 Go 零 cgo 架构将两者合二为一：
 
-- **持久化服务端守护进程（`weft server`）与快照恢复**：统一托管所有 PTY、二分分屏树、浮动图层、回滚缓冲区与 OSC/Agent 状态流，支持多客户端实时镜像同步，并在重启后恢复分屏布局与暗化历史回滚上下文。
+- **持久化服务端守护进程（`weft server`）**：统一托管所有 PTY、二分分屏树、浮动图层、回滚缓冲区与 OSC/Agent 状态流，支持多客户端实时镜像同步。会话在服务端运行期间一直存在：装有 `weft` CLI 时，桌面应用把会话交给后台服务端；没有安装时由应用自己运行服务端，退出应用会话就会结束。
 - **原生 `libghostty-vt` 仿真与自动 Shell 集成**：完整支持现代终端协议（24 位真彩色、Kitty 图形与键盘协议、同步刷新、超链接、宽字符字素簇），全平台零 cgo；并为 `zsh`、`bash`、`fish` 自动注入免改 dotfiles 的 OSC 133 + OSC 7 Shell 集成（可通过 `WEFT_SHELL_INTEGRATION=0` 退出）。
 - **8 款 AI Agent 实时检测、提示词队列与注意力管理**：内置零配置检测（`pkg/agent`）覆盖 Claude Code、Codex、Gemini CLI、OpenCode、Aider、Goose、Amp 与 Cursor Agent，支持原生 Hook、OSC 7501/26/99/7577、桌面/移动端一键 **允许（`y`）** / **拒绝（`n`）**、单窗格 FIFO 提示词队列（`weft send --submit`）、多 Agent 收件箱（`weft agent message`）、通知边框环以及 `Cmd+Shift+U` 跳转下一个未读 Agent。
 - **内置非终端分屏窗格与实时侧边栏上下文**：在任意分屏树中原生打开 **WebView 浏览器**（`weft browser`）、实时 **Git Diff**（`weft diff`）、**Markdown 预览**（`weft markdown`）与 **文件查看器**（`weft view`）；侧边栏实时展示 Git 分支/脏状态与可点击的 **监听端口**（点击即开内置浏览器分屏），并支持拖拽重排会话与标签页。
-- **工作区模板、Quick Terminal 与效率工具**：支持可复用布局模板（`weft recipe`，内置 `agent-dev`、`agent-review`、`web-preview`）、桌面全局下拉 Quick Terminal（`Alt+\``）、菜单栏托盘图标、远程控制守卫（`allow_remote_control`）、Terminal Inspector、命令片段（Snippets）、Quick-Select、广播输入、只读锁定、布局预设与 Vim 复制模式。
+- **工作区模板、Quick Terminal 与效率工具**：支持可复用布局模板（`weft recipe`，内置 `agent-dev`、`agent-review`、`web-preview`）、桌面全局下拉 Quick Terminal（``Alt+` ``）、菜单栏托盘图标、远程控制守卫（`allow_remote_control`）、Terminal Inspector、命令片段（Snippets）、Quick-Select、广播输入、只读锁定、布局预设与 Vim 复制模式。
 - **可编程 Lua 5.1 配置与配置导入**：在 `~/.config/weft/init.lua` 中配置实时生效选项（`weft.setting`）、和弦快捷键（`ctrl+a>|`）、独占模式（`repeat`）、Ghostty 配色主题与 JSON-RPC 自定义动作，并支持通过 `weft import` 一键导入 Ghostty、Kitty 或 Alacritty 配置。
-- **多传输协议互联**：本地走 Unix Domain Socket，远程支持 TCP、WebSocket（`ws://` / `wss://` 配合扫码配对与单设备 Bearer Token）以及桌面端 OpenSSH stdio 桥接（`ssh -T ... weft server stdio`），内置远端一键部署（`weft server install`）、端口转发（`weft forward`）与文件传输（`weft cp`）。
+- **多传输协议互联**：本地走 Unix Domain Socket，远程支持凭已配对的设备或服务端令牌通过 TCP、WebSocket（`ws://` / `wss://`）连接，以及桌面端 OpenSSH stdio 桥接（`ssh -T ... weft server stdio`），内置远端一键部署（`weft server install`）、端口转发（`weft forward`）与文件传输（`weft cp`）。
 
 ## 跨平台支持
 
@@ -27,10 +27,12 @@ Weft 用一套纯 Go 零 cgo 架构将两者合二为一：
 | --- | --- | --- |
 | **macOS**（Apple Silicon 与 Intel） | NSGo 原生桌面端 + `weft` CLI 与服务端 | Unix Socket、OpenSSH（`ssh://`）、TCP、WebSocket |
 | **Linux**（amd64 与 arm64） | NSGo 原生桌面端 + 无头 `weft server` | Unix Socket、OpenSSH（`ssh://`）、TCP、WebSocket |
-| **Windows**（amd64 与 arm64） | NSGo 原生桌面端 + `weft` CLI 与服务端 | 命名管道 / TCP、OpenSSH（`ssh://`）、WebSocket |
+| **Windows**（amd64 与 arm64） | NSGo 原生桌面端 + `weft` CLI 与服务端 | Unix Socket、OpenSSH（`ssh://`）、TCP、WebSocket |
 | **iOS**（iPhone 与 iPad） | NSGo 原生触控客户端 | WebSocket（`ws://` / `wss://` + 扫码配对与 Token） |
 | **Android**（arm64） | NSGo 原生触控客户端 | WebSocket（`ws://` / `wss://` + 扫码配对与 Token） |
-| **Web / WASM** | 浏览器端 NSGo 客户端 | WebSocket（`ws://` / `wss://`） |
+| **Web / WASM** | 浏览器端 NSGo 客户端 | WebSocket（`ws://` / `wss://` + Token，来源须经允许） |
+
+v0.1.2 提供桌面应用与 CLI 的下载，但没有 Windows arm64 版 CLI。iOS、Android 与 Web 客户端目前需要[从源码构建](quick-start.md#从源码构建)。
 
 :::tip[一个服务端，多块屏幕实时同步]
 macOS 桌面端、通过 WebSocket 配对连接的手机和平板以及后台自动化 CLI 可以同时附着到同一个 Weft 会话。每个客户端均通过 `base/terminal.Mirror` 实时同步终端帧状态。
@@ -47,10 +49,10 @@ Weft 将工作区抽象为四个层次：
 
 ## 下一步
 
-- 阅读[快速开始](quick-start/)，安装 Weft、启动服务端并创建第一个会话。
-- 查看[移动端与扫码配对](mobile/)，将 iOS 或 Android 设备快速接入桌面端。
-- 查阅[CLI 参考](cli/)，了解全部子命令与 `--json` 自动化参数。
-- 通过[Lua 配置与快捷键](config/)定制实时配置、和弦键位、独占模式与 Ghostty 主题。
-- 查看[AI Agent 集成与 OSC 7501](agents/)，启用 8 款 Agent 状态监测与原生 Hook。
-- 深入[架构与终端镜像](architecture/)，理解服务端镜像、传输层与零 cgo 设计。
-- 用同一套 Go 包[构建自己的终端应用](embed/)。
+- 阅读[快速开始](quick-start.md)，安装 Weft、启动服务端并创建第一个会话。
+- 查看[移动端与扫码配对](mobile.md)，将 iOS 或 Android 设备快速接入桌面端。
+- 查阅[CLI 参考](cli.md)，了解全部子命令与 `--json` 自动化参数。
+- 通过[Lua 配置与快捷键](config.md)定制实时配置、和弦键位、独占模式与 Ghostty 主题。
+- 查看[AI Agent 集成与 OSC 7501](agents.md)，启用 8 款 Agent 状态监测与原生 Hook。
+- 深入[架构与终端镜像](architecture.md)，理解服务端镜像、传输层与零 cgo 设计。
+- 用同一套 Go 包[构建自己的终端应用](embed.md)。

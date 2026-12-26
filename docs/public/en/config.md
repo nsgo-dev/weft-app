@@ -195,13 +195,15 @@ Recipes can also be opened and saved directly from the GUI Command Palette (`cli
 
 ### Scrollback Snapshot Recovery
 
-When the Weft server persists workspace snapshots across restarts, each terminal pane stores its split tree position, working directory, launch command, and up to 150 lines (24 KB) of recent scrollback. On restart, Weft restores the layout and feeds the previous scrollback transcript dimmed above a `--- restored session ---` divider so you keep context immediately.
+`weft server` keeps sessions only while it runs. Stopping or restarting it ends them, and nothing is restored.
+
+A desktop app that finds no `weft` CLI runs the server itself. That server saves a snapshot when it is stopped with `weft server stop`, but not when the app quits. The next time the app runs its own server, tabs, splits and working directories come back with new shells, below up to 150 lines (24 KB) of dimmed earlier output and a `--- restored session ---` divider. Commands are not run again, and floating panes are not restored.
 
 ## Built-In Workspace Panes & Live Sidebar Context
 
 Weft extends split panes and the desktop sidebar beyond plain shells:
 
-- **Built-In Non-Terminal Split Panes**: Open a native WebView **Browser** (`weft browser open <url>`), live **Git Diff** viewer (`weft diff [--staged|--branch]` with Unstaged / Staged / Last Commit tabs and copy/refresh controls), **Markdown** preview (`weft markdown <file>`), or numbered **File Viewer** (`weft view <file>`) directly inside any split tree.
+- **Built-In Non-Terminal Split Panes**: Open a native WebView **Browser** (`weft browser open <url>`), live **Git Diff** viewer (`weft diff [--staged|--branch]` with Unstaged / Staged / Last Commit tabs and copy/refresh controls; `--branch` opens Last Commit), **Markdown** preview (`weft markdown <file>`), or numbered **File Viewer** (`weft view <file>`) directly inside any split tree.
 - **Live Sidebar Git & Listening Ports**: Each sidebar tab displays the active pane's live Git branch and dirty indicator (`*`), while the sidebar **PORTS** section surfaces local listening ports as clickable chips (`:3000`, `:5173`, etc.) that open a built-in WebView Browser split for `http://127.0.0.1:<port>`.
 - **Drag-and-Drop Reordering**: Drag sessions vertically in the sidebar or tabs horizontally in the tab bar (and vertically in the sidebar tree) to reorder your workspace without disturbing running processes.
 

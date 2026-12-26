@@ -195,13 +195,15 @@ weft recipe delete backend-dev
 
 ### 回滚快照恢复（Scrollback Snapshot Recovery）
 
-Weft 服务端持久化工作区快照时，会为每个终端窗格保存分屏树结构、工作目录、启动命令以及最近最多 150 行（24 KB）的回滚输出。服务端重启恢复后，Weft 会自动重建分屏布局并将历史输出以暗化样式回放至 `--- restored session ---` 分隔线之前，避免上下文丢失。
+`weft server` 只在运行期间保留会话。停止或重启它会结束所有会话，之后不会恢复。
+
+桌面应用找不到 `weft` CLI 时会自己运行服务端。用 `weft server stop` 停止这个服务端会保存快照，退出应用则不会。应用下次自己运行服务端时，会用新的 Shell 恢复标签页、分屏与工作目录，并在 `--- restored session ---` 分隔线之前以暗化样式显示最多 150 行（24 KB）的历史输出。原来的命令不会重新运行，浮动窗格也不会恢复。
 
 ## 内置工作区窗格与实时侧边栏信息
 
 Weft 将分屏树与侧边栏能力延伸到纯终端之外：
 
-- **内置非终端分屏窗格**：在任意分屏树中直接打开原生 WebView **浏览器**（`weft browser open <url>`）、实时 **Git Diff** 查看器（`weft diff [--staged|--branch]`，支持 Unstaged / Staged / Last Commit 切换与复制/刷新）、**Markdown 预览**（`weft markdown <file>`）以及带行号的 **只读文件查看器**（`weft view <file>`）。
+- **内置非终端分屏窗格**：在任意分屏树中直接打开原生 WebView **浏览器**（`weft browser open <url>`）、实时 **Git Diff** 查看器（`weft diff [--staged|--branch]`，支持 Unstaged / Staged / Last Commit 切换与复制/刷新，`--branch` 打开 Last Commit）、**Markdown 预览**（`weft markdown <file>`）以及带行号的 **只读文件查看器**（`weft view <file>`）。
 - **侧边栏实时 Git 与监听端口**：侧边栏每个标签页自动展示当前聚焦窗格的 Git 分支名与脏工作区标记（`*`）；侧边栏 **PORTS** 区域实时列出本机监听端口筹码（如 `:3000`、`:5173`），点击即可在内置 WebView 浏览器分屏中打开对应 `http://127.0.0.1:<port>`。
 - **拖拽重排会话与标签页**：在侧边栏纵向拖拽会话或标签页、在顶部标签栏横向拖拽标签页，即可在不中断进程的前提下调整工作区顺序。
 
