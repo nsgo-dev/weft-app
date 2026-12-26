@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nsgo.dev"><img alt="官网" src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-nsgo.dev-0969da"></a>
+  <a href="https://nsgo.dev/zh/weft/"><img alt="官网" src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-nsgo.dev%2Fweft-0969da"></a>
   <a href="https://nsgo.dev/sponsors/"><img alt="赞助" src="https://img.shields.io/badge/%E8%B5%9E%E5%8A%A9-nsgo.dev-ea4aaa?logo=githubsponsors&logoColor=white"></a>
 </p>
 
@@ -27,7 +27,7 @@
 
 ## 功能
 
-- 后台 `weft` 服务端托管 Shell、标签页与分屏，关闭或重启客户端都不会中断它们。
+- 安装 CLI 后，后台 `weft` 服务端托管 Shell、标签页与分屏，退出应用不会中断它们。
 - macOS、Windows、Linux、iOS、Android 与 Web/WASM 原生应用；手机扫二维码即可与桌面配对。
 - 实时显示 AI 编码代理状态，并为 Claude Code、Codex CLI 与 Gemini CLI 提供 Hook。
 - 每个窗格都有提示词队列与代理收件箱，后续提示词会等代理空闲后再发送。
@@ -37,20 +37,17 @@
 
 ## 安装
 
-从 [GitHub Releases](https://github.com/nsgo-dev/nsgo-terminal/releases/latest) 下载对应平台的应用。每个版本都附带以下产物及 SHA-256 校验文件：
+从 [GitHub Releases](https://github.com/nsgo-dev/nsgo-terminal/releases/latest) 下载对应平台的应用。v0.1.2 附带以下产物及 SHA-256 校验文件：
 
 | 平台 | 发布产物 |
 | --- | --- |
 | macOS | DMG 与 CLI（arm64、x64） |
-| Windows | 安装包与 CLI（x64、arm64） |
+| Windows | 安装包（x64、arm64）与 CLI（x64） |
 | Linux | 桌面安装包与 CLI（x64、arm64） |
-| Android | arm64 APK |
-| iOS | arm64 真机 IPA |
-| Web/WASM | 可通过 HTTP(S) 托管的静态客户端 ZIP |
 
-移动端与 Web 客户端需连接到在其他设备上运行的 Weft 服务端。
+v0.1.2 不包含 iOS、Android 与 Web 客户端，目前需要[从源码构建](#开发)。它们连接到在其他设备上运行的 Weft 服务端。
 
-在 macOS 或 Linux 上只安装 CLI：
+建议同时安装 CLI：没有它时，应用自己运行服务端，退出应用会话就会结束。在 macOS 或 Linux 上：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nsgo-dev/nsgo-terminal/main/scripts/install.sh | sh
@@ -81,7 +78,7 @@ curl -fsSL https://raw.githubusercontent.com/nsgo-dev/nsgo-terminal/main/scripts
 
 4. 用 `weft pair open` 配对手机，或用 `weft import ghostty --apply` 导入现有配置。
 
-运行 `weft help` 查看全部命令；配置、代理与移动端配对见[使用指南](../public/zh/index.md)。
+运行 `weft help` 查看全部命令；配置、代理与移动端配对见[使用指南](https://nsgo.dev/zh/weft/docs/)。
 
 ## 构建自己的终端应用
 
@@ -92,6 +89,8 @@ Weft 就是用本仓库的 Go 包构建的，你的 NSGo 应用也可以直接�
 | 使用自己名称的完整终端应用 | `pkg/app` |
 | 在自己的应用里放入带标签页和分屏的终端 | `pkg/workspace` |
 | 只用服务端、客户端、协议或布局 | `pkg/` 下的其他包 |
+
+v0.1.2 尚未包含 `pkg/app` 和 `pkg/workspace`，请从 `main` 获取：
 
 ```sh
 go get github.com/nsgo-dev/nsgo-terminal@main
@@ -126,17 +125,16 @@ func Root(cx *core.Scope) core.Node {
 
 窗格默认运行用户的 Shell。设置 `Options.Open` 后，可以改为连接任意 `io.ReadWriteCloser`，例如远程服务器上的会话，在手机和 Web 上同样可用。
 
-会话、布局保存和设置见[嵌入指南](../public/zh/embed.md)。在 [`examples/minimal`](../../examples/minimal) 或 [`examples/embedded`](../../examples/embedded) 目录里运行 `go tool nsgo dev`，可以分别体验这两种方式。
+会话、布局保存和设置见[嵌入指南](https://nsgo.dev/zh/weft/docs/embed/)。在 [`examples/minimal`](../../examples/minimal) 或 [`examples/embedded`](../../examples/embedded) 目录里运行 `go tool nsgo dev`，可以分别体验这两种方式。
 
 ## 开发
 
-需要 Go 1.27.5。iOS 构建需要装有 Xcode 的 Mac，官网需要 Bun。
+需要 Go 1.27.5。iOS 构建需要装有 Xcode 的 Mac。
 
 ```sh
 make install-cli    # 构建 weft CLI 并安装到 ~/.local/bin
 make test-all       # 跨平台 go vet、竞态测试与 NSGo 无头界面测试
 make test-macos     # macOS 原生视觉验收测试
-make website        # 类型检查并构建官网
 ```
 
 在 `apps/terminal` 或某个示例的目录运行 `go tool nsgo dev`，即可从源码启动它。用 `make build-macos`、`build-windows`、`build-linux`、`build-android`、`build-ios` 或 `build-web` 构建各平台安装包。

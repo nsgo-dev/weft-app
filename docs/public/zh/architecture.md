@@ -17,7 +17,7 @@ Weft 采用清晰的 Go Monorepo 分层架构，在全部桌面端、移动端�
 | `pkg/server` | 持久化 Weft 守护进程：PTY 生命周期、`base/terminal.Mirror` 镜像中心、Block Creators（`weft.terminal.shell`、`weft.fs`、`weft.tunnel.dial`、`weft.tunnel.listen`、`weft.onboarding`）、事件总线、设备配对、端口转发、文件传输、关闭撤销与焦点历史 |
 | `pkg/client` | 多传输客户端（Unix、TCP、WebSocket、OpenSSH stdio 桥接）以及对接 `base/terminal.Options.Conn` 的 `MirrorConn` 适配器 |
 | `pkg/cli` 与 `cmd/weft` | 统一 CLI 工具与无头服务端二进制 |
-| `pkg/workspace` 与 `pkg/app` | 可嵌入的标签页、分屏与浮动窗格，以及围绕它们的现成应用 |
+| `pkg/workspace` 与 `pkg/app` | 可嵌入的标签页、分屏与浮动窗格，以及围绕它们的现成应用（v0.1.2 尚未包含） |
 | `apps/terminal` | 基于 NSGo 构建的跨平台原生 GUI 应用（macOS、Linux、Windows、iOS、Android、Web/WASM） |
 
 ## 服务端-客户端终端镜像
@@ -53,9 +53,9 @@ Weft 采用清晰的 Go Monorepo 分层架构，在全部桌面端、移动端�
 
 `pkg/client` 与 `pkg/server` 在四种传输协议上复用同一套线协议：
 
-- **Unix Domain Socket**：macOS 与 Linux 本地默认通道，亚毫秒级 IPC 延迟并具备文件系统权限隔离。
-- **TCP**：适合局域网、Tailscale 或 WireGuard 内网直连。
-- **WebSocket（`ws://` / `wss://`）**：iOS、Android 与 Web/WASM 客户端的默认远程传输方式（桌面端内置默认监听端口 `7502`），支持扫码签发的单设备 Bearer Token 或静态令牌鉴权，也可穿透 HTTPS 反向代理。
+- **Unix Domain Socket**：macOS、Linux 与 Windows 本地默认通道，亚毫秒级 IPC 延迟并具备文件系统权限隔离。
+- **TCP**：适合局域网、Tailscale 或 WireGuard 内网直连，使用与 WebSocket 相同的令牌。
+- **WebSocket（`ws://` / `wss://`）**：iOS、Android 与 Web/WASM 客户端的默认远程传输方式（桌面端内置默认监听端口 `7502`），支持扫码签发的单设备 Bearer Token 或静态令牌鉴权，也可穿透 HTTPS 反向代理。网页只能从服务端允许的来源连接。
 - **SSH（`ssh://[user@]host[:port]`）**：桌面端通过系统 OpenSSH 客户端建立 stdio 桥接（`ssh -T [user@]host weft server stdio`），原生复用 `~/.ssh/config`、`ProxyJump`、`ssh-agent` 与硬件密钥，在同一条 SSH 连接上复用终端镜像、`weft cp` 文件传输与 `weft forward` 端口转发。
 
 ## 二分分屏树与浮动图层

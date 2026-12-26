@@ -11,13 +11,13 @@ Traditional terminal emulators couple the UI process to every PTY—closing the 
 
 Weft unifies both worlds in a single pure-Go architecture:
 
-- **Persistent Server Daemon (`weft server`) & Snapshot Recovery**: Owns every PTY, binary split tree, floating layer, scrollback buffer, and OSC/agent state stream. Multiple clients stay in sync simultaneously via live terminal mirroring, and workspace snapshots restore layouts alongside dimmed scrollback transcripts across restarts.
+- **Persistent Server Daemon (`weft server`)**: Owns every PTY, binary split tree, floating layer, scrollback buffer, and OSC/agent state stream. Multiple clients stay in sync simultaneously via live terminal mirroring. Sessions last as long as the server runs: the desktop app leaves them to a background server when the `weft` CLI is installed, and otherwise runs the server itself and ends them when it quits.
 - **Native `libghostty-vt` Emulation & Automatic Shell Integration**: Modern VT emulation (24-bit color, Kitty graphics & keyboard protocols, synchronized updates, hyperlinks, wide graphemes) with zero cgo across all targets, plus zero-dotfile OSC 133 + OSC 7 shell integration for `zsh`, `bash`, and `fish` (opt-out via `WEFT_SHELL_INTEGRATION=0`).
 - **8-Agent Live Status, Prompt Queue & Attention Management**: Zero-config detection (`pkg/agent`) for Claude Code, Codex, Gemini CLI, OpenCode, Aider, Goose, Amp, and Cursor Agent—plus native hooks, OSC 7501/26/99/7577 support, one-tap **Approve (`y`)** / **Deny (`n`)**, a per-pane FIFO Prompt Queue (`weft send --submit`), multi-agent inbox (`weft agent message`), Notification Ring borders, and `Cmd+Shift+U` Next Unread Agent jump.
 - **Built-In Workspace Panes & Live Context**: Open native WebView **Browser** (`weft browser`), live **Git Diff** (`weft diff`), **Markdown** (`weft markdown`), and **File Viewer** (`weft view`) panes inside any split tree. Sidebar tabs show live Git branch/dirty badges, clickable **Listening Ports** chips open Browser splits, and sessions/tabs support drag-and-drop reordering.
-- **Workspace Recipes, Quick Terminal & Productivity Tools**: Reusable layout templates (`weft recipe` with built-in `agent-dev`, `agent-review`, and `web-preview`), desktop Global Quick Terminal (`Alt+\``), optional Menu Bar Tray icon, Remote Control Guard (`allow_remote_control`), Terminal Inspector, Command Snippets, Quick-Select, Broadcast Input, Read-Only Lock, Layout Presets, and Vim Copy Mode.
+- **Workspace Recipes, Quick Terminal & Productivity Tools**: Reusable layout templates (`weft recipe` with built-in `agent-dev`, `agent-review`, and `web-preview`), desktop Global Quick Terminal (``Alt+` ``), optional Menu Bar Tray icon, Remote Control Guard (`allow_remote_control`), Terminal Inspector, Command Snippets, Quick-Select, Broadcast Input, Read-Only Lock, Layout Presets, and Vim Copy Mode.
 - **Programmable Lua 5.1 Config & Config Import**: Live settings (`weft.setting`), chord keymaps (`ctrl+a>|`), exclusive modal bindings (`repeat`), Ghostty themes, custom JSON-RPC actions in `~/.config/weft/init.lua`, and one-command import from Ghostty, Kitty, or Alacritty (`weft import`).
-- **Multi-Transport Connectivity**: Local Unix domain sockets, TCP, WebSocket (`ws://` / `wss://` with QR pairing and per-device bearer tokens), and desktop OpenSSH stdio bridging (`ssh -T ... weft server stdio`)—with remote server bootstrap (`weft server install`), port forwarding (`weft forward`), and file transfer (`weft cp`).
+- **Multi-Transport Connectivity**: Local Unix domain sockets, TCP and WebSocket (`ws://` / `wss://`) with a paired device or the server's token, and desktop OpenSSH stdio bridging (`ssh -T ... weft server stdio`)—with remote server bootstrap (`weft server install`), port forwarding (`weft forward`), and file transfer (`weft cp`).
 
 ## Cross-Platform Support
 
@@ -27,10 +27,12 @@ Because the entire stack—server, client transports, layout engine, Lua VM, and
 | --- | --- | --- |
 | **macOS** (Apple Silicon & Intel) | Native NSGo GUI + `weft` CLI & Server | Unix Socket, OpenSSH (`ssh://`), TCP, WebSocket |
 | **Linux** (amd64 & arm64) | Native NSGo GUI + Headless `weft server` | Unix Socket, OpenSSH (`ssh://`), TCP, WebSocket |
-| **Windows** (amd64 & arm64) | Native NSGo GUI + `weft` CLI & Server | Named Pipe / TCP, OpenSSH (`ssh://`), WebSocket |
+| **Windows** (amd64 & arm64) | Native NSGo GUI + `weft` CLI & Server | Unix Socket, OpenSSH (`ssh://`), TCP, WebSocket |
 | **iOS** (iPhone & iPad) | Native NSGo Touch Client | WebSocket (`ws://` / `wss://` + QR pairing & token) |
 | **Android** (arm64) | Native NSGo Touch Client | WebSocket (`ws://` / `wss://` + QR pairing & token) |
-| **Web / WASM** | Browser NSGo Client | WebSocket (`ws://` / `wss://`) |
+| **Web / WASM** | Browser NSGo Client | WebSocket (`ws://` / `wss://` + token, from an allowed origin) |
+
+The v0.1.2 downloads cover the desktop apps and the CLI, except a Windows arm64 CLI. Build the iOS, Android and web clients [from source](quick-start.md#build-from-source) for now.
 
 :::tip[Single Server, Multiple Attached Screens]
 Multiple clients—such as your macOS desktop app, an iPhone or Android device paired over WebSocket, and a headless CLI script—can attach to the same Weft session simultaneously. Every client receives synchronized terminal frames via `base/terminal.Mirror`.
@@ -47,10 +49,10 @@ Weft organizes your workspace into four primitives:
 
 ## Next Steps
 
-- Follow the [Quick Start](quick-start/) guide to install Weft, launch the server, and open your first session.
-- Pair your phone in seconds with [Mobile & QR Pairing](mobile/).
-- Browse the [CLI Reference](cli/) for every subcommand and JSON automation flag.
-- Customize live settings, chord keymaps, and themes in [Lua Configuration](config/).
-- Set up 8-agent live detection and hooks in [AI Agent Integration](agents/).
-- Explore the internal protocol and mirroring design in [Architecture & Mirroring](architecture/).
-- [Build your own terminal app](embed/) from the same Go packages.
+- Follow the [Quick Start](quick-start.md) guide to install Weft, launch the server, and open your first session.
+- Pair your phone in seconds with [Mobile & QR Pairing](mobile.md).
+- Browse the [CLI Reference](cli.md) for every subcommand and JSON automation flag.
+- Customize live settings, chord keymaps, and themes in [Lua Configuration](config.md).
+- Set up 8-agent live detection and hooks in [AI Agent Integration](agents.md).
+- Explore the internal protocol and mirroring design in [Architecture & Mirroring](architecture.md).
+- [Build your own terminal app](embed.md) from the same Go packages.

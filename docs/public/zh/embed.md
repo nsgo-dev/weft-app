@@ -11,6 +11,8 @@ description: 以 Go 包的形式引入 Weft 的终端——既可以得到一个
 | 在自己的应用里放入带标签页与分屏的终端 | `github.com/nsgo-dev/nsgo-terminal/pkg/workspace` |
 | 单独使用服务端、客户端、协议、布局或 OSC 解析器 | `pkg/` 下的其他包 |
 
+v0.1.2 尚未包含 `pkg/app` 和 `pkg/workspace`，请从 `main` 获取：
+
 ```sh
 go get github.com/nsgo-dev/nsgo-terminal@main
 go get -tool github.com/nsgo-dev/nsgo/cmd/nsgo

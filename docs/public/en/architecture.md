@@ -17,7 +17,7 @@ Weft is structured as a monorepo of composable Go packages with **zero cgo** acr
 | `pkg/server` | Persistent Weft daemon: PTY lifecycle, `base/terminal.Mirror` hub, block creators (`weft.terminal.shell`, `weft.fs`, `weft.tunnel.dial`, `weft.tunnel.listen`, `weft.onboarding`), pub/sub event bus, QR device pairing, port tunnels, file transfer, undo-close, and focus history |
 | `pkg/client` | Multi-transport client (Unix, TCP, WebSocket, OpenSSH stdio bridge) and `MirrorConn` adapter for `base/terminal.Options.Conn` |
 | `pkg/cli` & `cmd/weft` | Unified CLI and headless server binary |
-| `pkg/workspace` & `pkg/app` | Embeddable tabs, splits and floating panes, and the ready-made app around them |
+| `pkg/workspace` & `pkg/app` | Embeddable tabs, splits and floating panes, and the ready-made app around them (not in v0.1.2) |
 | `apps/terminal` | Native cross-platform NSGo GUI client (macOS, Linux, Windows, iOS, Android, Web/WASM) |
 
 ## Server-Client Terminal Mirroring
@@ -53,9 +53,9 @@ Instead of forwarding raw escape sequences through a nested multiplexer layer li
 
 `pkg/client` and `pkg/server` share the exact same wire protocol across four transports:
 
-- **Unix Domain Sockets**: Default on macOS and Linux for sub-millisecond local IPC with filesystem permission isolation.
-- **TCP**: Direct LAN or VPN attachment (e.g., over Tailscale or WireGuard).
-- **WebSocket (`ws://` / `wss://`)**: Default transport for iOS, Android, and Web/WASM clients (default desktop embedded port `7502`), authenticated via QR-paired per-device bearer tokens or static bearer tokens, and compatible with HTTPS reverse proxies.
+- **Unix Domain Sockets**: Local default on macOS, Linux and Windows for sub-millisecond local IPC with filesystem permission isolation.
+- **TCP**: Direct LAN or VPN attachment (e.g., over Tailscale or WireGuard), with the same tokens as WebSocket.
+- **WebSocket (`ws://` / `wss://`)**: Default transport for iOS, Android, and Web/WASM clients (default desktop embedded port `7502`), authenticated via QR-paired per-device bearer tokens or static bearer tokens, and compatible with HTTPS reverse proxies. Web pages connect only from origins the server allows.
 - **SSH (`ssh://[user@]host[:port]`)**: On desktop, Weft bridges the framed protocol over your system OpenSSH client via `ssh -T [user@]host weft server stdio`. This automatically inherits `~/.ssh/config`, `ProxyJump`, `ssh-agent`, and hardware keys while multiplexing terminal mirroring, `weft cp` file transfers, and `weft forward` tunnels over the same SSH connection.
 
 ## Binary Split Trees & Floating Layers

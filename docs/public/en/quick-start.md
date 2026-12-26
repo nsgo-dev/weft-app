@@ -5,24 +5,46 @@ description: Install Weft, start the persistent server daemon, launch the native
 
 Get Weft running on macOS, Linux, Windows, iOS, Android, or Web/WASM in a few minutes.
 
-## Prerequisites
+## Install
 
-- **Go 1.24+** (pure Go—no C compiler or `CGO_ENABLED=1` required)
-- **NSGo toolchain** (`go tool nsgo`, automatically resolved via `go.mod`)
+Install the desktop app on macOS, Debian, Ubuntu or Arch Linux:
 
-## Install the CLI & Server
+```bash
+curl -fsSL https://github.com/nsgo-dev/nsgo-terminal/releases/latest/download/install.sh | sh
+```
 
-Clone the repository and build the unified `weft` CLI and persistent server binary:
+On Windows, run this in PowerShell:
+
+```powershell
+irm https://github.com/nsgo-dev/nsgo-terminal/releases/latest/download/install.ps1 | iex
+```
+
+Or download the app, including an AppImage for other Linux distributions, from [GitHub Releases](https://github.com/nsgo-dev/nsgo-terminal/releases/latest).
+
+Then install the `weft` CLI on macOS or Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nsgo-dev/nsgo-terminal/main/scripts/install.sh | sh
+```
+
+On Windows x64, unpack `weft_windows_amd64.zip` from the release into a directory on your `PATH`. v0.1.2 has no Windows arm64 CLI.
+
+:::note[Why install the CLI]
+With the CLI installed, the app leaves sessions to a background server, so they go on after you quit the app. Without it, the app runs the server itself, and sessions end with the app. Quit and reopen the app after installing the CLI.
+
+Update the app and the CLI together, then run `weft server stop`: a running server stays on the old version. This ends open sessions.
+:::
+
+### Build from Source
+
+You need Go 1.27.5 or newer, but no C compiler. The iOS, Android and web clients are not in v0.1.2, so build them this way for now.
 
 ```bash
 git clone https://github.com/nsgo-dev/nsgo-terminal.git
 cd nsgo-terminal
 
-# Build the CLI & headless server binary (pure Go, zero cgo)
-CGO_ENABLED=0 go build -o ./bin/weft ./cmd/weft
-
-# Optionally install to your PATH
-go install ./cmd/weft
+# Build the CLI and install it to ~/.local/bin
+make install-cli
 ```
 
 Verify the installation:
@@ -33,7 +55,7 @@ weft version
 
 ## Start the Persistent Server
 
-Start the background Weft daemon. On macOS and Linux, the server listens on a user-scoped Unix domain socket by default (and can also expose TCP or WebSocket endpoints):
+Start the background Weft daemon. The server listens on a user-scoped Unix domain socket by default (and can also expose TCP or WebSocket endpoints):
 
 ```bash
 # Start the local daemon in the background
@@ -58,7 +80,7 @@ weft server run \
   --ws 0.0.0.0:7502
 ```
 
-Every WebSocket and TCP connection needs a credential, also from the same computer: a paired device, or the token the server was started with. Set one as `WEFT_TOKEN` for the server and its clients, or [pair each device](mobile/). The Unix socket and SSH need none.
+Every WebSocket and TCP connection needs a credential, also from the same computer: a paired device, or the token the server was started with. Set one as `WEFT_TOKEN` for the server and its clients, or [pair each device](mobile.md). The Unix socket and SSH need none.
 
 On desktop, you can also attach to remote Linux/macOS hosts over SSH without exposing extra ports—`weft --server ssh://user@hostname` (or `WEFT_SERVER=ssh://user@hostname`) bridges traffic through your local OpenSSH client via `ssh -T user@hostname weft server stdio`.
 
@@ -79,7 +101,7 @@ weft ls
 
 ## Launch the Native GUI App
 
-Launch the NSGo native application from `apps/terminal`. On desktop, it starts or attaches to your local Weft server and listens on WebSocket port `7502` for mobile QR pairing:
+Open the installed app, or run it from the source checkout as below. On desktop, it starts or attaches to your local Weft server and listens on WebSocket port `7502` for mobile QR pairing:
 
 ### macOS, Linux, and Windows
 
@@ -115,7 +137,7 @@ make build-ios
 make build-android
 ```
 
-Pair your phone via **Settings → Devices** (or the toolbar **Pair** button) on desktop, or by running `weft pair open`. See [Mobile & QR Pairing](mobile/).
+Pair your phone via **Settings → Devices** (or the toolbar **Pair** button) on desktop, or by running `weft pair open`. See [Mobile & QR Pairing](mobile.md).
 
 ## Shell Integration & Agent Hooks
 
@@ -141,4 +163,4 @@ weft config init
 weft config check
 ```
 
-See [Lua Configuration](config/) for `weft.setting`, `weft.bind`, `weft.mode`, and `weft.action`.
+See [Lua Configuration](config.md) for `weft.setting`, `weft.bind`, `weft.mode`, and `weft.action`.

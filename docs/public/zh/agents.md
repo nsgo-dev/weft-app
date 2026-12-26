@@ -251,6 +251,8 @@ weft events --type block.status_changed,block.resume_recorded,block.notification
 
 ## 让 Agent 在启动时识别 Weft
 
+v0.1.2 的 `weft skill setup` 只安装一个 Skill 文件，下面的选项、Agent 检测和 Hook 都是之后新增的。
+
 先确保 Agent 的 `PATH` 能找到新版 `weft`。用 `--dry-run` 预览将改动的文件，再安装。安装后在 Codex 的 `/hooks` 中核对并信任 Weft 命令，然后在 Weft 窗格里开启新会话。
 
 ```bash

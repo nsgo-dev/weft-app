@@ -5,6 +5,8 @@ description: Pair iOS or Android with your desktop Weft server over WebSocket vi
 
 Weft extends your persistent desktop terminal sessions to **iOS** and **Android** over WebSockets (`ws://` / `wss://`). Pair your phone with your workstation in seconds over your local network or Tailscale, reattach automatically across network switches, and monitor or approve AI coding agents from anywhere.
 
+v0.1.2 has no iOS or Android download, so [build the mobile app from source](quick-start.md#ios--android) for now.
+
 ## How Pairing Works
 
 Desktop-to-mobile pairing uses a short-lived pairing session backed by a **6-digit verification code** and **per-device bearer tokens**:

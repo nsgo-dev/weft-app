@@ -5,6 +5,8 @@ description: Complete reference for every Weft CLI subcommand, global connection
 
 The `weft` CLI controls local and remote Weft servers over the JSON-RPC control protocol. Every command supports structured `--json` output for scripting and AI coding agents.
 
+Commands marked "not in v0.1.2" are newer than that release. To use them, [build the CLI from source](quick-start.md#build-from-source).
+
 ## Global Flags
 
 | Flag | Environment | Description |
@@ -63,9 +65,11 @@ weft pane run -b blk_01j9 -- git status -sb
 weft pane list --json
 weft pane capture blk_01j9 --lines 80
 weft pane split --split=right
+weft pane close blk_01j9
+
+# Not in v0.1.2
 weft pane rename blk_01j9 logs
 weft pane zoom blk_01j9 --on
-weft pane close blk_01j9
 ```
 
 ### `weft split`
@@ -90,7 +94,7 @@ weft recipe delete my-stack
 Open built-in non-terminal split panes alongside your terminals (`--split right|down`, default `right`):
 
 - `weft browser open <url> [--split right|down]` — open a native WebView browser pane (defaults to `http://127.0.0.1:3000`).
-- `weft diff [--staged|--branch] [--split right|down] [--dir PATH]` — open a live Git Diff viewer (defaults to unstaged changes).
+- `weft diff [--staged|--branch] [--split right|down] [--dir PATH]` — open a live Git Diff viewer (defaults to unstaged changes). `--branch` shows only the last commit, not everything on the branch.
 - `weft view <file> [--split right|down]` — open a read-only file viewer with line numbers (`.md` / `.markdown` files automatically use Markdown preview).
 - `weft markdown <file> [--split right|down]` — open a rendered Markdown preview pane.
 
@@ -231,11 +235,15 @@ Manage sessions (`new`, `ls`/`list`, `inspect`, `rename`, `move`, `kill`, `undo-
 ```bash
 weft session inspect dev --json
 weft session rename dev api-refactor
-weft session move api-refactor --index 1
 weft session undo-close
+
+# Not in v0.1.2
+weft session move api-refactor --index 1
 ```
 
 ### `weft tab` / `weft window`
+In v0.1.2, only `weft window` exists. It has no `next`, `previous` or `--env`, and moves a tab with `move [WINDOW] INDEX` or `--to-session SESSION`.
+
 Use `weft tab` or `weft window` to manage tabs. Pass a tab ID, label or one-based position. When renaming, an explicit tab takes priority over the caller’s pane, then the active tab. `weft rename tab` is also accepted.
 
 For tab and session moves, `--index` starts at 1. Moving with `--to` keeps the destination’s current tab selected unless you pass `--focus`.
@@ -251,7 +259,7 @@ weft window focus --next
 ```
 
 ### `weft app`
-Control a native desktop window. Use `weft zoom` to enlarge a single pane. With multiple GUI clients, choose the full client ID from `weft client ls` using `-C` or `WEFT_CLIENT`. The app must allow remote control. `app restore` reverses maximization. Use `app fullscreen --off` to leave full screen.
+Not in v0.1.2. Control a native desktop window. Use `weft zoom` to enlarge a single pane. With multiple GUI clients, choose the full client ID from `weft client ls` using `-C` or `WEFT_CLIENT`. The app must allow remote control. `app restore` reverses maximization. Use `app fullscreen --off` to leave full screen.
 
 ```bash
 weft app maximize
@@ -342,6 +350,8 @@ List server, Lua config, block, and client (`-C`) actions with their description
 
 ```bash
 weft actions --json
+
+# Not in v0.1.2
 weft do client.tab.rename label=logs
 weft do pane.split.down
 weft do pane.focus.up
@@ -415,9 +425,11 @@ Manage saved remote host shortcuts (`ls`/`list`, `add`, `edit`, `check`, `remove
 ```bash
 weft hosts ls
 weft hosts add prod ssh://ops@10.0.4.12
+weft hosts remove prod
+
+# Not in v0.1.2
 weft hosts edit prod --label staging
 weft hosts check staging
-weft hosts remove staging
 ```
 
 ### `weft whoami`
@@ -431,6 +443,9 @@ weft whoami --json
 Inspect or install the terminal info definition (`status`, `show`, `setup`/`install`).
 
 ```bash
+weft terminfo install
+
+# Not in v0.1.2
 weft terminfo status
 weft terminfo setup
 ```
@@ -443,6 +458,8 @@ weft completion zsh > "${fpath[1]}/_weft"
 ```
 
 ### `weft skill`
+In v0.1.2, `setup`, `show` and `remove` manage a single skill file, without the options and hooks below.
+
 Detect agents and install the skill. Claude Code and Codex also get a `SessionStart` hook. Repeat `--agent` to select specific agents. Review and trust the command in Codex with `/hooks`.
 
 ```bash

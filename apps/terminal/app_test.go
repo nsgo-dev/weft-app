@@ -755,7 +755,7 @@ func TestMobileNativeSnippetsAndQuickSelect(t *testing.T) {
 	a.Find("id:mobile-terminal-topbar")
 	scopeRun(a, store, func() {
 		if blk := store.ActiveBlock(); blk != nil && blk.Terminal != nil {
-			blk.Terminal.Feed([]byte("Check https://weft.nsgo.dev/docs for details\r\n"))
+			blk.Terminal.Feed([]byte("Check https://nsgo.dev/weft/docs/ for details\r\n"))
 		}
 	})
 
