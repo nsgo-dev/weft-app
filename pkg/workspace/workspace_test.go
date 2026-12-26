@@ -668,6 +668,17 @@ func TestSettingsMatchWeft(t *testing.T) {
 	}
 }
 
+// A contrast ratio is at least that of a color with itself and at most that of black with white.
+func TestSettingsMinimumContrast(t *testing.T) {
+	for set, want := range map[float64]float64{0: 0, 4.5: 4.5, -1: 0, 30: 21} {
+		got := state.DefaultSettings()
+		Settings{MinimumContrast: set}.apply(&got)
+		if got.MinimumContrast != want {
+			t.Errorf("a minimum contrast of %v became %v, want %v", set, got.MinimumContrast, want)
+		}
+	}
+}
+
 func TestEveryShortcutParses(t *testing.T) {
 	for action, spec := range actions {
 		if spec.key == "" {
