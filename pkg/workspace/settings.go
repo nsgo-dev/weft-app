@@ -53,7 +53,9 @@ type Settings struct {
 	Cursor   Cursor
 	// SteadyCursor stops the cursor from blinking.
 	SteadyCursor bool
-	Headers      PaneHeaders
+	// MinimumContrast is the least contrast ratio, from 1 to 21, of a program's text to what is behind it; text below it is drawn lighter or darker. Zero keeps the colors as the program chose them.
+	MinimumContrast float64
+	Headers         PaneHeaders
 	// NoDimming draws inactive panes like the active one.
 	NoDimming bool
 	// ScrollbackMB is how much output a new pane keeps: 10 when zero.
@@ -94,6 +96,7 @@ func (s Settings) apply(st *state.Settings) {
 	}
 	st.CursorStyle = [...]string{"bar", "block", "underline"}[s.Cursor]
 	st.CursorBlink = !s.SteadyCursor
+	st.MinimumContrast = min(max(s.MinimumContrast, 0), 21)
 	st.PaneHeaders = [...]string{"auto", "always", "never"}[s.Headers]
 	st.InactivePaneDimming = !s.NoDimming
 	st.ScrollbackMB = defaults.ScrollbackMB
